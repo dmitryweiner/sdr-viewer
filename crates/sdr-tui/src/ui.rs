@@ -424,6 +424,7 @@ mod tests {
                     }),
                 },
             ],
+            codes: vec![],
             seed: 5,
         });
         app.source = generator.info();

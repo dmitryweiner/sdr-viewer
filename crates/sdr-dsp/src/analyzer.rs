@@ -158,6 +158,7 @@ mod tests {
             center_hz: CENTER,
             noise_dbfs,
             tones,
+            codes: vec![],
             seed: 3,
         });
         let mut buf = vec![Iq::new(0.0, 0.0); samples];
@@ -208,6 +209,7 @@ mod tests {
             center_hz: CENTER,
             noise_dbfs: None,
             tones: vec![tone(100_000.0, 0.0)],
+            codes: vec![],
             seed: 3,
         });
         let mut buf = vec![Iq::new(0.0, 0.0); 3 * N + N / 2];
@@ -283,6 +285,7 @@ mod tests {
             center_hz: CENTER,
             noise_dbfs: Some(-40.0),
             tones: vec![tone(50_000.0, -10.0)],
+            codes: vec![],
             seed: 3,
         });
         let mut analyzer = Analyzer::new(AnalyzerConfig {

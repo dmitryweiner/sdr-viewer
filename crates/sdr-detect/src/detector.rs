@@ -721,6 +721,13 @@ mod tests {
                 detector.push(&frame, |event| events.push(event));
             });
         }
+        // The remote: pressed at 3.5 s, five frames in 0.3 s at 433.95 MHz.
+        let remote: Vec<Event> = events
+            .extract_if(.., |event| (event.peak_hz - 433.95e6).abs() < 50_000.0)
+            .collect();
+        assert_eq!(remote.len(), 1, "{remote:?}");
+        assert!((remote[0].start.as_secs_f64() - 3.5).abs() <= frame_s);
+        assert!((remote[0].duration.as_secs_f64() - 0.3).abs() <= 2.0 * frame_s);
         // The burst: 0.3 s every 2.04 s at 434.2 MHz, -25 dBFS.
         assert_eq!(events.len(), 3, "{events:?}");
         for (event, start_s) in events.iter().zip([0.0, 2.04, 4.08]) {

@@ -498,16 +498,19 @@ mod tests {
         .unwrap();
         let screen: Vec<&str> = text.lines().take(30).collect();
         assert!(
-            screen[1].contains("2 channels · 1 s a column · the last 5 s"),
+            screen[1].contains("3 channels · 1 s a column · the last 5 s"),
             "{text}"
         );
         // On all the time, and on at the end.
         assert!(screen[2].starts_with("!R  the carrier"), "{text}");
         assert!(screen[2].contains("█████"), "{text}");
         assert!(screen[2].ends_with("100%   now"), "{text}");
+        // The remote, pressed at 3.5 s.
+        assert!(screen[3].starts_with("    433.950 MHz"), "{text}");
+        assert!(screen[3].contains("···▂··"), "{text}");
         // 0.3 s of every 2.04: at 0, 2.04 and 4.08 s.
-        assert!(screen[3].starts_with("    434.200 MHz"), "{text}");
-        assert!(screen[3].contains("▂·▂·▂"), "{text}");
+        assert!(screen[4].starts_with("    434.200 MHz"), "{text}");
+        assert!(screen[4].contains("▂·▂·▂"), "{text}");
     }
 
     #[test]
@@ -545,7 +548,9 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(text.lines().nth(3).unwrap().contains("  2.04 s "), "{text}");
+        // The remote pressed every 7 s, the burst every 2.04.
+        assert!(text.lines().nth(3).unwrap().contains("  7.00 s "), "{text}");
+        assert!(text.lines().nth(4).unwrap().contains("  2.04 s "), "{text}");
         assert!(!text.lines().nth(2).unwrap().contains(" s "), "{text}");
     }
 
