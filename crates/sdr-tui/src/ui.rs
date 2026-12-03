@@ -60,8 +60,13 @@ const MESH_KEYS: [(&str, &str); 6] = [
     ("X, X", "erase every node: those heard again come back"),
 ];
 
-const PANORAMA_KEYS: [(&str, &str); 3] = [
+const PANORAMA_KEYS: [(&str, &str); 5] = [
     ("s", "sweep the range; again, back where it listened before"),
+    ("f", "type a range: 430-440 (MHz)"),
+    (
+        "[, ]",
+        "the band before, after (of the table; the whole tuner)",
+    ),
     ("←, →", "move the cursor (Shift: faster)"),
     ("Enter", "listen at the cursor"),
 ];
@@ -132,7 +137,9 @@ pub fn draw(frame: &mut Frame, app: &App) {
         }
         Screen::Log => crate::log_ui::draw(frame, &app.log, app.picture(), body),
         Screen::Mesh => crate::mesh_ui::draw(frame, &app.mesh, body),
-        Screen::Panorama => crate::panorama_ui::draw(frame, &app.panorama, body),
+        Screen::Panorama => {
+            crate::panorama_ui::draw(frame, &app.panorama, app.input.as_deref(), body);
+        }
         screen => frame.render_widget(placeholder(screen), body),
     }
     draw_status(frame, app, status);
@@ -772,6 +779,28 @@ mod tests {
         // The status line tells the sweep in place of the frequency.
         let status = text.lines().last().unwrap();
         assert!(status.contains("sweeping 430.000–440.000 MHz"), "{status}");
+    }
+
+    #[test]
+    fn the_panorama_names_a_band_of_the_table_and_takes_a_range_typed() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let mut app = app_on_the_panorama();
+        // 430–440 MHz is the 70 cm band.
+        let text = render_text(&app, 80, 24);
+        let header = text.lines().nth(1).unwrap();
+        assert!(
+            header.starts_with(" amateur 70 cm · 430.000–440.000 MHz · pass 2"),
+            "{header}"
+        );
+        for key in ['f', '9', '0', '2', '-', '9'] {
+            app.on_key(KeyEvent::from(KeyCode::Char(key)));
+        }
+        let text = render_text(&app, 80, 24);
+        let header = text.lines().nth(1).unwrap();
+        assert!(
+            header.starts_with(" range 902-9▏  e.g. 430-440 (MHz)"),
+            "{header}"
+        );
     }
 
     #[test]

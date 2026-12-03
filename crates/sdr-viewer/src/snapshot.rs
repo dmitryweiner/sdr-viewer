@@ -320,7 +320,9 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         // Six pieces of 55 ms and the reads' rounding: 0.4 s a pass.
         assert!(
-            lines[1].starts_with(" 430.000–440.000 MHz · pass 7 · 0.4 s a pass · sweeping"),
+            lines[1].starts_with(
+                " amateur 70 cm · 430.000–440.000 MHz · pass 7 · 0.4 s a pass · sweeping"
+            ),
             "{text}"
         );
         // The carrier at 433.5 MHz stands out of the max hold.
@@ -345,7 +347,7 @@ mod tests {
             text.lines()
                 .nth(1)
                 .unwrap()
-                .starts_with(" 430.000–440.000 MHz"),
+                .starts_with(" amateur 70 cm · 430.000–440.000 MHz"),
             "{text}"
         );
     }
