@@ -9,14 +9,14 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use crate::axis::TimeAxis;
+
 use sdr_mesh::update::{
     Content, DeviceMetrics, LocalStats, MeshUpdate, Node, NodeUser, Packet, Position, Ready,
 };
 
-/// Seconds to a column of the pulse.
-pub const SCALES: [u64; 6] = [10, 30, 60, 300, 900, 3600];
-
-/// The scale the pulse opens with: a node speaks every few minutes.
+/// The scale the pulse opens with, of `axis::SCALES`: a node speaks
+/// every few minutes.
 const FIRST_SCALE: usize = 2;
 
 /// A node is active when it was heard in the last so many seconds: a
@@ -38,13 +38,6 @@ const EARTH_M: f64 = 6_371_000.0;
 /// The numbers of the node's last packets sent, so that one told twice
 /// (queued, then its copy) is one.
 const SENT_IDS: usize = 32;
-
-/// The clock's marks on the axis are this far apart, the first of these
-/// that is a whole number of columns, and enough of them.
-const MARK_STEPS: [u64; 12] = [
-    60, 120, 300, 600, 900, 1800, 3600, 7200, 10_800, 21_600, 43_200, 86_400,
-];
-const MARK_COLUMNS: u64 = 12;
 
 /// The connection to `meshtasticd`.
 #[derive(Debug, Clone, PartialEq)]
@@ -211,9 +204,7 @@ pub struct MeshView {
     /// The list was started afresh then: nothing before it is shown.
     since: Option<u64>,
     selected: Option<u32>,
-    scale: usize,
-    now: u64,
-    utc_offset_s: i32,
+    axis: TimeAxis,
 }
 
 impl MeshView {
@@ -234,9 +225,7 @@ impl MeshView {
             active_only: false,
             since: None,
             selected: None,
-            scale: FIRST_SCALE,
-            now: 0,
-            utc_offset_s: 0,
+            axis: TimeAxis::new(FIRST_SCALE),
         }
     }
 
@@ -250,13 +239,13 @@ impl MeshView {
                 self.row_mut(ready.me);
                 self.ready = Some(ready);
                 if !matches!(self.listened.last(), Some((_, None))) {
-                    self.listened.push((self.now, None));
+                    self.listened.push((self.axis.now(), None));
                 }
             }
             MeshUpdate::Lost(why) => {
                 self.link = Link::Lost(why);
                 if let Some((_, end @ None)) = self.listened.last_mut() {
-                    *end = Some(self.now);
+                    *end = Some(self.axis.now());
                 }
             }
             MeshUpdate::Node(node) => self.on_node(node),
@@ -425,9 +414,9 @@ impl MeshView {
         self.texts.clear();
         self.listened.retain(|&(_, off)| off.is_none());
         for (on, _) in &mut self.listened {
-            *on = self.now;
+            *on = self.axis.now();
         }
-        self.erased = Some(self.now);
+        self.erased = Some(self.axis.now());
         self.selected = None;
         gone
     }
@@ -465,23 +454,26 @@ impl MeshView {
 
     /// The wall clock, Unix seconds: where the pulse's right edge is.
     pub fn set_now(&mut self, now: u64) {
-        self.now = now;
+        self.axis.set_now(now);
     }
 
     pub fn now(&self) -> u64 {
-        self.now
+        self.axis.now()
     }
 
     /// The offset of the local time from UTC, for the clock's marks.
     pub fn set_utc_offset(&mut self, seconds: i32) {
-        self.utc_offset_s = seconds;
+        self.axis.set_utc_offset(seconds);
+    }
+
+    /// The pulse's time axis.
+    pub fn axis(&self) -> &TimeAxis {
+        &self.axis
     }
 
     /// "14:30": the local time of day at `unix_s`.
     pub fn time_of_day(&self, unix_s: u64) -> String {
-        let local = unix_s as i64 + i64::from(self.utc_offset_s);
-        let of_day = local.rem_euclid(86_400);
-        format!("{:02}:{:02}", of_day / 3600, of_day % 3600 / 60)
+        self.axis.time_of_day(unix_s)
     }
 
     /// The node itself first, then the others that are shown, in the
@@ -510,7 +502,9 @@ impl MeshView {
 
     /// Nodes heard before this are not shown, if any are not.
     fn shown_from(&self) -> Option<u64> {
-        let active = self.active_only.then(|| self.now.saturating_sub(ACTIVE_S));
+        let active = self
+            .active_only
+            .then(|| self.axis.now().saturating_sub(ACTIVE_S));
         active.max(self.since)
     }
 
@@ -564,31 +558,16 @@ impl MeshView {
         let from = self.since.unwrap_or(0).max(self.day_ago());
         times
             .iter()
-            .filter(|&&time| (from..=self.now).contains(&time))
+            .filter(|&&time| (from..=self.axis.now()).contains(&time))
             .count()
     }
 
     fn day_ago(&self) -> u64 {
-        self.now.saturating_sub(HISTORY_S)
+        self.axis.now().saturating_sub(HISTORY_S)
     }
 
     fn count(&self, times: &VecDeque<u64>, columns: usize) -> Vec<u32> {
-        let scale = self.seconds_per_column();
-        let from = self.since.unwrap_or(0);
-        let mut cells = vec![0; columns];
-        for &time in times
-            .iter()
-            .filter(|&&time| (from..=self.now).contains(&time))
-        {
-            let back = usize::try_from(self.now / scale - time / scale).unwrap_or(usize::MAX);
-            if let Some(cell) = columns
-                .checked_sub(back.saturating_add(1))
-                .and_then(|c| cells.get_mut(c))
-            {
-                *cell += 1;
-            }
-        }
-        cells
+        self.axis.count(times, self.since.unwrap_or(0), columns)
     }
 
     /// Which of `columns` the app was listening in, for a while at least:
@@ -598,42 +577,20 @@ impl MeshView {
         let from = self.since.unwrap_or(0);
         (0..columns)
             .map(|column| {
-                let (start, end) = self.column_span(column, columns);
+                let (start, end) = self.axis.column_span(column, columns);
                 end > from
                     && self
                         .listened
                         .iter()
-                        .any(|&(on, off)| on < end && off.unwrap_or(self.now) >= start)
+                        .any(|&(on, off)| on < end && off.unwrap_or(self.axis.now()) >= start)
             })
             .collect()
-    }
-
-    /// The seconds `column` of `columns` stands for, the last one holding
-    /// now: [start, end).
-    fn column_span(&self, column: usize, columns: usize) -> (u64, u64) {
-        let scale = self.seconds_per_column();
-        let back = (columns - 1 - column) as u64;
-        let start = (self.now / scale).saturating_sub(back) * scale;
-        (start, start + scale)
     }
 
     /// The clock on the axis: the columns of `columns` that begin on a
     /// round time of day, and that time.
     pub fn marks(&self, columns: usize) -> Vec<(usize, String)> {
-        let scale = self.seconds_per_column();
-        let step = MARK_STEPS
-            .into_iter()
-            .find(|step| step % scale == 0 && step / scale >= MARK_COLUMNS);
-        let Some(step) = step else {
-            return Vec::new();
-        };
-        (0..columns)
-            .filter_map(|column| {
-                let (start, _) = self.column_span(column, columns);
-                let local = start as i64 + i64::from(self.utc_offset_s);
-                (local.rem_euclid(step as i64) == 0).then(|| (column, self.time_of_day(start)))
-            })
-            .collect()
+        self.axis.marks(columns)
     }
 
     /// How many nodes a packet was heard from, in the last day or since
@@ -644,24 +601,20 @@ impl MeshView {
     }
 
     pub fn seconds_per_column(&self) -> u64 {
-        SCALES[self.scale]
+        self.axis.seconds_per_column()
     }
 
     /// "10 s", "5 m", "1 h": what a column stands for.
     pub fn scale_name(&self) -> String {
-        match self.seconds_per_column() {
-            s if s < 60 => format!("{s} s"),
-            s if s < 3600 => format!("{} m", s / 60),
-            s => format!("{} h", s / 3600),
-        }
+        self.axis.scale_name()
     }
 
     pub fn zoom_in(&mut self) {
-        self.scale = self.scale.saturating_sub(1);
+        self.axis.zoom_in();
     }
 
     pub fn zoom_out(&mut self) {
-        self.scale = (self.scale + 1).min(SCALES.len() - 1);
+        self.axis.zoom_out();
     }
 
     pub fn order(&self) -> Order {
@@ -692,7 +645,7 @@ impl MeshView {
     /// Shows only the nodes heard from now on, and their packets: as if the
     /// app had started now. Nothing is forgotten — names stay known.
     pub fn start_afresh(&mut self) {
-        self.since = Some(self.now);
+        self.since = Some(self.axis.now());
     }
 
     /// The node that relayed a packet, told by the last byte of its
