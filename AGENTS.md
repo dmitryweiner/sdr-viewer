@@ -21,11 +21,11 @@ Phases of the plan (its section 14 has the detail):
 | 4 Accumulators | done: the spectral density (screen 4) and the channel strip (screen 2) were tried by the user on the air on the device and approved (2026-11-14) — with what that trial asked for: the detector's stuck events fixed, the receiver's spike kept off the strip, `X` twice on the strip and on the log, the band's name in the spectrum's header. Periodicity (screen 3, and the period in the strip's rows), built as the user decided (the plan's section 12), was tried by them on the air and "works well" (2026-11-15); its tab was then moved right after the channels', which it reads (it was screen 4, the density 3) |
 | 5 Meshtastic | done (2026-11-20), every part tried and approved by the user on the device. `meshtasticd` runs on the device's LoRa radio and the node is set up (`docs/hardware.md`, section 6); the user's decisions for the app are in the plan's section 12. Built: the client (`sdr-mesh`) and the pulse (`--mesh`, screen 6), tried by the user on the device (2026-11-15); what that trial asked for is built (the plan's section 12: the reminder to start `meshtasticd`, the axis on top with the time of day, the pulse stepping at once, no dots where the app was not listening, `s` `a` `m`; PR #32, merged into #31's branch) and the user found it "working great" (2026-11-20). On `main` (PR #31). The node's own row as the user decided (2026-11-20): what the node hands the app alone is a dim mark, not heard; what it sends of its own a tick in its colour, its own count of it in the card (PR #34, seen working by the user on the device, ticks too; merged). The mesh's packets in the database, as the user decided: `events.db` layout 2, on by default with `--mesh`, the pulse starting with the last day of it (PR #35, the history seen by the user on the device; merged). Texts, telemetry and positions as the user decided: the card's battery, airtime, position and distance, the feed of texts under the list; with what the user asked after seeing it on the device: `X` twice erases every node (layout 3 keeps when), and the feed has the selected node's texts alone (PR #36, "works great"; merged) |
 | 6 Sweep and novelty | alerts and recording on an event done (2026-12-03), as the user decided (the plan's section 12), and checked by the user on the device ("functionality checked"): the rules of `alerts.toml`, the status line and the tone (PR #38); `!` on the strip and the log appends a rule (#39); recording the event's own band, narrowed, no wider than the rule's, with the limit and 4 at once (#40); `!` again removes a rule, `R` twice makes it record, `R` once stops it, the strip marks `!` and `!R` (#41) — all merged. The novelty detector as the user decided (2026-12-03): the log's marks (`✦`, "N new", `n`; layout 4 of `events.db`) — PR #42, merged, tried by the user on the device with `novelty-yesterday.py` ("works beautifully"; nothing new on the air yet: it needs a second day at the same hours); the strip's marks (`✦`, yellow columns, `n`) — PR #44, merged (2026-12-03); with #43 between them (a channel's alert rules found by its centre, after the user could not remove a rule made in the log). The panorama as the user decided (2026-12-03): the sweep and the screen — PR #45, merged, tried by the user on the device with the receiver ("works great"); the range keys (`f`, `[` `]`) — PR #46, merged ("works awesome"). **Phase 6 done** (2026-12-03) |
-| 7 Decoders | started (2026-12-03): the user's decisions are in the plan's section 12 ("The decoders") — the `rtl_433` bridge on a 250 kHz window, screen 8 as devices with their ticks and a feed, the messages in `events.db` for 7 days, the log's mark; then ADS-B |
+| 7 Decoders | started (2026-12-03): the user's decisions are in the plan's section 12 ("The decoders") — the `rtl_433` bridge on a 250 kHz window, screen 8 as devices with their ticks and a feed, the messages in `events.db` for 7 days, the log's mark; then ADS-B. The first pull request, the bridge with screen 8 in memory and `d`, is built (branch `rtl433-bridge`), waiting for the user's trial on the device |
 | 8 | not started |
 
-Next: phase 7's first pull request, the bridge to `rtl_433` with screen 8
-(in memory), then the messages in `events.db`, then the log's mark, then
+Next: the user tries the bridge on the device (screen 8 on the air at
+433.92 MHz); then the messages in `events.db`, then the log's mark, then
 ADS-B — as the plan's section 12 ("The decoders") has it. `rtl_433` is
 installed on the device (25.02) and on the Mac (25.12).
 Open questions are in the plan's section 13. SDR and LoRa stay apart
@@ -67,6 +67,12 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   (screen 7) sweeping that range from the start; `--snapshot 160x45
   --screen 7 --secs 10` prints it after the seconds (a range by
   `--sweep`, or the band around `--center`).
+- With any source `rtl_433` (when installed) decodes a 250 kHz window of
+  the band for screen 8; `--no-rtl433` runs none. `--snapshot 160x45
+  --screen 8 --secs 12` waits for it and lists what it decoded (the
+  generator's remote: at 3.5 and 10.5 s).
+- `cargo test -p sdr-decode -- --ignored --nocapture live_` — the demo
+  through the bridge to the `rtl_433` installed: one message a press.
 - `cargo run --release -- --mesh[=HOST[:PORT]]` — the Meshtastic pulse
   from `meshtasticd`'s API (4403); alone it opens no receiver, beside a
   file or `--rtlsdr` both run. The device's node answers the Mac too:
@@ -256,7 +262,7 @@ A Cargo workspace under `crates/` (the plan's section 4 lists all eight;
 a crate is added in the phase that needs it):
 
 - `sdr-core` — `Source` trait (`read`, `tune`, `set_gain`,
-  `lost_samples`) and `Iq` samples; `clip` (samples at full scale); `generator` (seeded tones, gated bursts, noise; a tone beyond its band is not heard, as a receiver's filters keep it out), `file` (raw IQ
+  `lost_samples`) and `Iq` samples; `clip` (samples at full scale); `generator` (seeded tones, gated bursts, noise; `Code`s: carriers keyed pulse by pulse with 20 µs edges, `Code::ev1527` a remote — the demo presses one at 433.95 MHz every 7 s from 3.5 s; a tone beyond its band is not heard, as a receiver's filters keep it out), `file` (raw IQ
   formats, looping), `pace` (real-time playback, `Clock` trait), `rate`
   (`RateMeter`), `units` (parse/format Hz), `bands` (`band_at`: the name of the band a
   frequency is in, from a table compiled in), `frame` (`SpectrumFrame`: dBFS
@@ -266,7 +272,8 @@ a crate is added in the phase that needs it):
   those a sweep did not keep).
 - `sdr-dsp` — `ddc` (`Downconverter`: a signal moved to zero and
   narrowed — a third-order CIC's taps, then a Blackman sinc for the last
-  factor of up to 4; `decimation_for` a width), `analyzer`: Hann window, FFT, power averaged over a number
+  factor of up to 4, each sum in eight lanes; `decimation_for` a width,
+  `decimation_to` and `to_rate` a least rate), `analyzer`: Hann window, FFT, power averaged over a number
   of blocks into one `SpectrumFrame` (2048 bins); `average`:
   `FrameAverager`, fast frames into slow ones (`clear`); the analyser's
   `skip` moves the time of the frames after samples not analysed; `period`:
@@ -326,8 +333,26 @@ a crate is added in the phase that needs it):
   queued for the air), `session::read` (a kept `Payload`'s `Content`),
   `client` (`run`: connect,
   read, heartbeat a minute, connect again after 5 s; `tcp`).
+- `sdr-decode` — `Message` (a device — model, channel, id — its fields
+  as text, frequency, level, the decoder's JSON line, its start in the
+  stream), `rtl433` (`args`: 16-bit samples from stdin, the window given
+  as a file's name, JSON with the level, least level −50 dB; `parse`),
+  `window` (`WIDTH_HZ`, `holds`, `center`: 433.92 MHz, a window chosen,
+  or the band's middle), `timeline` (`Timeline`: the decoder's positions
+  against the stream's samples, through gaps), `repeats` (`Repeats`: a
+  transmission's copies within 1 s are one message), `bridge` (`Feed`:
+  the reader's end, `hand` without waiting, counting what is left out,
+  `hand_waiting` for snapshots; `run`: narrows each `Piece` to its
+  window, writes `rtl_433`'s input, a thread per `rtl_433` reads its
+  lines; `DecoderUpdate`; a new window or band starts it afresh; `Spawn`,
+  `spawn_rtl433`; `MISSING` ends the bridge).
 - `sdr-tui` — `app` (state, keys and the `Command`s they ask of the
   source; no drawing), `ui` (frame of the interface, `render_text`),
+  `axis` (`TimeAxis`: the wall clock's columns on round times, their
+  counts, the clock's marks, the scale — the pulse's and the decoders'),
+  `axis_ui`, `decoders` (`DecodersView`: the devices, each one's ticks
+  of the last day and last message, the feed in time order, the link,
+  `behind_s`, the selection; `summary`, `id_of`), `decoders_ui`,
   `alerts` (`AlertsView`: the rules, those whose band holds a
   channel's or an event's centre (`covering`; which of them `!` and `R`
   act on — the narrow ones first — is `App::rules_at`), what `!` and `R`
@@ -395,7 +420,9 @@ a crate is added in the phase that needs it):
   `for_the_pulse`: the kept history as the view takes it; the pulse's
   snapshot), `sweep` (`Sweep`: the range cut into pieces of 0.8 of the rate, each
   measured after 5 ms for five 10 ms frames into a `Hop`; the next
-  centre to tune to), `snapshot` (`--snapshot`; screen 7 sweeps), `main` (`Reception`: the
+  centre to tune to), `snapshot` (`--snapshot`; screen 7 sweeps;
+  screen 8 hands every sample to the bridge and waits for it), `decode`
+  (the bridge's thread, its updates as `Update::Decoder`), `main` (`Reception`: the
   threads of a source; the terminal loop, redraws only when something
   changed, and once a second on the pulse; the mesh's updates handed on
   to its writer, and at the end the time the app quit).
@@ -534,6 +561,14 @@ a crate is added in the phase that needs it):
 - The help shows the open screen's keys and the global ones: all keys at
   once do not fit 80×24 (a test renders every screen's help there).
 - `unsafe_code = "forbid"` across the workspace.
+- The decoders' bridge never holds reception up: the reader hands it a
+  copy of each read with `try_send` and leaves out what it has no room
+  for (counted, and told as `Behind`); the narrowing is the bridge's
+  thread's, the decoding `rtl_433`'s process. Nothing is handed while
+  the panorama sweeps. `rtl_433` is told its window once, as it starts;
+  another window or band starts a new one. A message's start is placed
+  by its position in the samples the decoder was given (`Timeline`),
+  never by when its line came; a transmission's copies are one message.
 - The app transmits nothing on the mesh: it asks `meshtasticd` for its
   configuration and sends heartbeats, nothing else. Nothing of the
   protobuf messages leaves `sdr-mesh`: the interface gets plain types,
@@ -606,6 +641,7 @@ Measured on the dev Mac (Apple Silicon), release build:
 | The Meshtastic pulse on the CM4 (`smoke.py --keys 6`, and with two downs, 160×45, 15 s, `-- --mesh=127.0.0.1`; 17 nodes) | **0%** of a core (0.05 s in 15 s), 16–17 KiB to the terminal |
 | The novelty detector on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, PR #41's build and PR #42's side by side, twice, each with a fresh `--db`) | nothing measurable: spectrum (`--keys 1`) 39 and 38% before, 38 and 38% with it; log (`--keys 5`) 27 and 27% before, 27 and 28% with it. Judging some 60 events a second against a day's history (the demo above) is in the same noise |
 | The strip's novelty on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, `smoke.py --keys 2`, PR #43's build and PR #44's side by side, twice, each on a copy of one database made "yesterday": some 25–65 channels with something new) | nothing measurable: 26 and 25% of a core before, 26 and 26% with the marks and the yellow columns |
+| The decoders' bridge on the Mac (generator, the window to 300 kS/s) | the narrowing 6.6 ns a sample = 1.6% of a P-core (12.5 before the filters' eight lanes); `rtl_433` on the window some 2% of a core; a 20 s snapshot of screen 8: user 1.32 s against 0.55 s with `--no-rtl433`. The app live on screen 8 (`smoke.py --keys 8`): 20–29% against 16–17% without, in four runs — the Mac's cores make it noisy: measure on the CM4. `rtl_433` over the device's `capture-433.cu8` at the whole 2.4 MS/s: 0.98 s of a CM4 core for its 10 s |
 | Static aarch64 binary from CI | 6.0 MB with the novelty detector; 5.9 MB with the mesh's database; 5.7 MB with the mesh client; 5.3 MB with periodicity; 5.1 MB before (4.8 before the `toml` crate, 2.4 before SQLite) |
 
 Before phasors and the noise table the generator took 70% of a CM4 core:
@@ -660,4 +696,14 @@ measure on the device, the Mac's numbers do not scale.
   75 ms in which no samples come: the panorama's first build counted
   samples alone and said 0.4 s a pass for 0.8; the stream's time after a
   sweep would have been behind. Measure on the device with the receiver.
+- **`rtl_433` on its standard input**: with `-f` it decoded nothing; the
+  window's frequency and rate go in the input's name
+  (`-r cs16:433.92M:300k:-`). Its default least level took nothing under
+  −25 dBFS from the generator's quiet window (`-Y minlevel=-50` now).
+  Try a new option on a file first: `rtl_433 -r cs16:…:file.cs16`.
+- **A light thread's CPU on the Mac is noise.** The bridge's cost read
+  20, 29, 32% in runs side by side: macOS moves a thread between its
+  efficiency and performance cores. A bench of the code (`bench_`) or
+  an unpaced `--snapshot` under `time` is steady; the app's own cost is
+  for the CM4 to tell.
 - **zsh**: `"$H:path"` applies a modifier to `$H`; write `"${H}:path"`.
