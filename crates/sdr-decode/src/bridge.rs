@@ -659,6 +659,38 @@ mod tests {
         assert_eq!(firsts, [(0, 0), (10, 0), (20, 0), (30, 0), (40, 0)]);
     }
 
+    /// The bridge's own cost per sample, the decoder only reading:
+    /// `cargo test --release -p sdr-decode -- --ignored --nocapture bench_`
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn bench_bridge() {
+        use sdr_core::Source;
+        use sdr_core::generator::{Generator, GeneratorConfig};
+
+        let mut generator = Generator::new(GeneratorConfig::demo());
+        let info = generator.info();
+        let seconds = 10;
+        let reads = seconds * info.sample_rate as usize / (16 * 1024);
+        let (mut feed, inlet) = channel(reads);
+        let mut buf = vec![Iq::new(0.0, 0.0); 16 * 1024];
+        let mut first = 0;
+        for _ in 0..reads {
+            let n = generator.read(&mut buf).unwrap();
+            assert!(feed.hand(&buf[..n], first, &info, 433.95e6));
+            first += n as u64;
+        }
+        drop(feed);
+        let (started_tx, _) = mpsc::channel();
+        let started = std::time::Instant::now();
+        run(inlet, fake("cat > /dev/null", started_tx), |_| {});
+        let per_sample = started.elapsed().as_secs_f64() / first as f64;
+        println!(
+            "bridge: {:.1} ns/sample = {:.1}% of a core at 2.4 MS/s",
+            per_sample * 1e9,
+            per_sample * 2.4e6 * 100.0
+        );
+    }
+
     #[test]
     fn a_bridge_behind_tells_each_whole_second_left_out() {
         let (feed, inlet) = channel(4);

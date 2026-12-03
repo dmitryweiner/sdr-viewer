@@ -72,7 +72,9 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   --screen 8 --secs 12` waits for it and lists what it decoded (the
   generator's remote: at 3.5 and 10.5 s).
 - `cargo test -p sdr-decode -- --ignored --nocapture live_` — the demo
-  through the bridge to the `rtl_433` installed: one message a press.
+  through the bridge to the `rtl_433` installed: one message a press;
+  `cargo test --release -p sdr-decode -- --ignored --nocapture bench_` —
+  the bridge's cost a sample (`cat` in place of `rtl_433`).
 - `cargo run --release -- --mesh[=HOST[:PORT]]` — the Meshtastic pulse
   from `meshtasticd`'s API (4403); alone it opens no receiver, beside a
   file or `--rtlsdr` both run. The device's node answers the Mac too:
@@ -107,6 +109,11 @@ request gets no run: open a draft one to get a binary.
   builds side by side in one sitting. Builds before PR #29 have the
   density on `3` and the periodicity on `4`, as the table below was
   measured.
+- `scripts/bench-on-device.sh CRATE [FILTER]` — a crate's `bench_` tests
+  built here for `aarch64-unknown-linux-musl` (linked by `rust-lld`; once:
+  `rustup target add aarch64-unknown-linux-musl`) and run on the device
+  in `~/sdr-viewer-check/`, twice; no receiver. The Mac's numbers do not
+  scale to the CM4: measure DSP there.
 - `scripts/term-check.sh` — can this terminal show truecolor, bars, half
   blocks, Braille.
 - `scripts/hub-speed.sh` — for the user's device, installed there as
@@ -641,7 +648,7 @@ Measured on the dev Mac (Apple Silicon), release build:
 | The Meshtastic pulse on the CM4 (`smoke.py --keys 6`, and with two downs, 160×45, 15 s, `-- --mesh=127.0.0.1`; 17 nodes) | **0%** of a core (0.05 s in 15 s), 16–17 KiB to the terminal |
 | The novelty detector on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, PR #41's build and PR #42's side by side, twice, each with a fresh `--db`) | nothing measurable: spectrum (`--keys 1`) 39 and 38% before, 38 and 38% with it; log (`--keys 5`) 27 and 27% before, 27 and 28% with it. Judging some 60 events a second against a day's history (the demo above) is in the same noise |
 | The strip's novelty on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, `smoke.py --keys 2`, PR #43's build and PR #44's side by side, twice, each on a copy of one database made "yesterday": some 25–65 channels with something new) | nothing measurable: 26 and 25% of a core before, 26 and 26% with the marks and the yellow columns |
-| The decoders' bridge on the Mac (generator, the window to 300 kS/s) | the narrowing 6.6 ns a sample = 1.6% of a P-core (12.5 before the filters' eight lanes); `rtl_433` on the window some 2% of a core; a 20 s snapshot of screen 8: user 1.32 s against 0.55 s with `--no-rtl433`. The app live on screen 8 (`smoke.py --keys 8`): 20–29% against 16–17% without, in four runs — the Mac's cores make it noisy: measure on the CM4. `rtl_433` over the device's `capture-433.cu8` at the whole 2.4 MS/s: 0.98 s of a CM4 core for its 10 s |
+| The decoders' bridge on the CM4 (`bench-on-device.sh`, at full clock) | the bridge (narrowing, 16-bit pairs, the pipe) **39 ns a sample = 9.4%** of a core at 2.4 MS/s with the window off the band's middle; the downconverter alone 35.4 ns for it, **27.9 with the window in the middle** (nothing turned: the usual `--center 433.92M`), 57.8 for a 200 kHz band (86 before the filters' eight lanes), 17.9 for a narrow one (23.5). Tried and not taken, as they gained nothing there: the samples' parts apart with fused multiply-adds in vectors, four phasors, one pass for both parts. `rtl_433` itself on the window some 3% of a core. Live, the recording looped on screen 8 (`smoke.py`), the bridge's thread read 17% and `rtl_433` 3%: a light load runs at the governor's lower clock. `rtl_433` over `capture-433.cu8` at the whole 2.4 MS/s: 0.98 s of a core for its 10 s. On the Mac the bridge is 7 ns a sample |
 | Static aarch64 binary from CI | 6.0 MB with the novelty detector; 5.9 MB with the mesh's database; 5.7 MB with the mesh client; 5.3 MB with periodicity; 5.1 MB before (4.8 before the `toml` crate, 2.4 before SQLite) |
 
 Before phasors and the noise table the generator took 70% of a CM4 core:
@@ -706,4 +713,16 @@ measure on the device, the Mac's numbers do not scale.
   efficiency and performance cores. A bench of the code (`bench_`) or
   an unpaced `--snapshot` under `time` is steady; the app's own cost is
   for the CM4 to tell.
+- **The CM4's "% of one core" is at its governor's clock.** `ondemand`
+  runs a light load at 600–900 MHz, not 1.5 GHz: the bridge's thread read
+  17% live and its work 9.4% at full clock. Compare builds side by side
+  (the same load, the same clock), and size DSP by its ns a sample at full
+  clock (`scripts/bench-on-device.sh`).
+- **What vectorizes on the Mac may not on the CM4, and the asm may lie.**
+  The Mac's target is tuned for Apple's cores; the device's is generic
+  aarch64 (`aarch64-linux-android`, installed, emits the same code). With
+  the release profile's thin LTO, `--emit asm` shows the code before the
+  link, where nothing is vectorized: emit with
+  `CARGO_PROFILE_RELEASE_LTO=false`. And a vectorized loop gained nothing
+  on the A72 here: measure there before keeping the complexity.
 - **zsh**: `"$H:path"` applies a modifier to `$H`; write `"${H}:path"`.
