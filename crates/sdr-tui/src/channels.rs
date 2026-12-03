@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use sdr_detect::{Channel, Channels, Event};
 
+use crate::log::is_new;
 use crate::period::{Analysis, Bursts, Period};
 
 /// Seconds of occupancy kept per channel: what the coarsest scale shows
@@ -27,6 +28,10 @@ pub const OPEN_LONG_ENOUGH: Duration = Duration::from_secs(1);
 struct Occupancy {
     /// Milliseconds of signal in each second, the oldest first.
     busy_ms: VecDeque<u16>,
+    /// Whether a signal judged new was on in each of those seconds.
+    new: VecDeque<bool>,
+    /// How many of them are.
+    new_seconds: usize,
     /// The second of the stream the first of them is.
     first: u64,
     /// When its latest event ended.
@@ -39,7 +44,8 @@ struct Occupancy {
 }
 
 impl Occupancy {
-    fn add(&mut self, start: Duration, end: Duration) {
+    /// A signal from `start` to `end`, judged `new` or not.
+    fn add(&mut self, start: Duration, end: Duration, new: bool) {
         self.last_end = Some(self.last_end.map_or(end, |last| last.max(end)));
         let (start_ms, end_ms) = (start.as_millis() as u64, end.as_millis() as u64);
         self.bursts.add(start_ms, end_ms);
@@ -49,9 +55,13 @@ impl Occupancy {
         let last_second = end_ms.saturating_sub(1) / 1000;
         while self.first + (self.busy_ms.len() as u64) <= last_second {
             self.busy_ms.push_back(0);
+            self.new.push_back(false);
         }
         while self.busy_ms.len() as u64 > HISTORY_S {
             self.busy_ms.pop_front();
+            if self.new.pop_front() == Some(true) {
+                self.new_seconds -= 1;
+            }
             self.first += 1;
         }
         for second in (start_ms / 1000).max(self.first)..=last_second {
@@ -61,7 +71,19 @@ impl Occupancy {
             // Two events of one channel may overlap; a second is no
             // busier than full.
             *slot = (u64::from(*slot) + to.saturating_sub(from)).min(1000) as u16;
+            let was_new = &mut self.new[(second - self.first) as usize];
+            if new && !*was_new {
+                *was_new = true;
+                self.new_seconds += 1;
+            }
         }
+    }
+
+    /// Whether a new signal was on in any of these seconds.
+    fn new_in(&self, seconds: Range<u64>) -> bool {
+        let from = seconds.start.max(self.first) - self.first;
+        let to = (seconds.end.max(self.first) - self.first).min(self.new.len() as u64);
+        (from..to).any(|slot| self.new[slot as usize])
     }
 
     /// Milliseconds of signal in these seconds of the stream.
@@ -121,6 +143,8 @@ pub struct ChannelsView {
     band_before: Option<Band>,
     /// The channel whose period is worked out next: one a frame.
     period_next: usize,
+    /// Only the channels with something new have rows.
+    only_new: bool,
 }
 
 impl ChannelsView {
@@ -282,7 +306,8 @@ impl ChannelsView {
             let Some(index) = self.admit(event) else {
                 continue;
             };
-            self.history[index].add(event.start, event.start + event.duration);
+            let end = event.start + event.duration;
+            self.history[index].add(event.start, end, is_new(event));
             // It is no longer going on, whatever the last word was.
             self.open.retain(|&open| open != (index, event.start));
         }
@@ -328,11 +353,38 @@ impl ChannelsView {
         all.filter(|&index| self.idle_made(index)).count()
     }
 
-    /// The rows from the lowest frequency up; hidden channels have none.
+    /// Whether a signal judged new was on channel `index` in the hours
+    /// the strip keeps.
+    pub fn has_new(&self, index: usize) -> bool {
+        self.history[index].new_seconds > 0
+    }
+
+    /// The channels with a row that have something new.
+    pub fn with_new(&self) -> usize {
+        let list = self.channels.list().iter().enumerate();
+        let shown = list.filter(|(_, channel)| !channel.hidden);
+        shown.filter(|(index, _)| self.has_new(*index)).count()
+    }
+
+    pub fn only_new(&self) -> bool {
+        self.only_new
+    }
+
+    /// Only the channels with something new have rows, or all again. A
+    /// selected channel left without a row gives way to the first row.
+    pub fn toggle_only_new(&mut self) {
+        self.only_new = !self.only_new;
+        if self.selected.is_some() && self.selected_row().is_none() {
+            self.selected = self.rows().first().map(|row| row.index);
+        }
+    }
+
+    /// The rows from the lowest frequency up; hidden channels have none,
+    /// nor those without anything new while only those are asked for.
     pub fn rows(&self) -> Vec<Row<'_>> {
         let list = self.channels.list().iter().enumerate();
         let mut rows: Vec<Row> = list
-            .filter(|(_, channel)| !channel.hidden)
+            .filter(|(index, channel)| !channel.hidden && (!self.only_new || self.has_new(*index)))
             .map(|(index, channel)| Row { channel, index })
             .collect();
         rows.sort_by(|a, b| a.channel.center_hz.total_cmp(&b.channel.center_hz));
@@ -377,16 +429,43 @@ impl ChannelsView {
     /// multiples of the scale, so a bar never changes once its column is
     /// full.
     pub fn cells(&self, index: usize, columns: usize) -> Vec<Option<f32>> {
+        self.spans(columns)
+            .into_iter()
+            .map(|span| {
+                let (from, to) = span?;
+                let span_ms = (to.as_millis() as u64 - from * 1000).max(1);
+                let busy = self.busy_ms(index, from, to);
+                Some((busy as f32 / span_ms as f32).min(1.0))
+            })
+            .collect()
+    }
+
+    /// Whether a signal judged new was on channel `index` in each of
+    /// `columns` columns, as `cells` has them. One still going on is not
+    /// judged yet.
+    pub fn news(&self, index: usize, columns: usize) -> Vec<bool> {
+        let spans = self.spans(columns).into_iter();
+        spans
+            .map(|span| {
+                span.is_some_and(|(from, to)| {
+                    let to_s = (to.as_millis() as u64).div_ceil(1000);
+                    self.history[index].new_in(from..to_s)
+                })
+            })
+            .collect()
+    }
+
+    /// The time of each of `columns` columns, the oldest first: from a
+    /// whole second, to a moment no later than now; nothing for a column
+    /// from before the stream began.
+    fn spans(&self, columns: usize) -> Vec<Option<(u64, Duration)>> {
         let scale = self.seconds_per_column();
         let newest = self.newest_column();
         (0..columns as u64)
             .map(|column| {
                 let column = (newest + 1 + column).checked_sub(columns as u64)?;
                 let from = column * scale;
-                let to = Duration::from_secs(from + scale).min(self.now);
-                let span_ms = (to.as_millis() as u64 - from * 1000).max(1);
-                let busy = self.busy_ms(index, from, to);
-                Some((busy as f32 / span_ms as f32).min(1.0))
+                Some((from, Duration::from_secs(from + scale).min(self.now)))
             })
             .collect()
     }
@@ -644,6 +723,76 @@ mod tests {
         // An event from before what is kept changes nothing.
         view.on_events(&[event(10_000, 500, 433.5e6)]);
         assert_eq!(view.history[0].busy_ms(0..u64::MAX), 500);
+    }
+
+    fn new(event: Event) -> Event {
+        Event {
+            novelty: Some(sdr_detect::Verdict::New),
+            ..event
+        }
+    }
+
+    #[test]
+    fn a_new_event_marks_its_channel_and_the_columns_it_was_in() {
+        let mut view = ChannelsView::default();
+        view.on_events(&[
+            event(500, 40, 433.5e6),
+            new(event(2_250, 1_500, 433.5e6)),
+            event(300, 40, 434.2e6),
+            Event {
+                novelty: Some(sdr_detect::Verdict::Usual),
+                ..event(1_300, 40, 434.2e6)
+            },
+        ]);
+        view.set_now(secs(5));
+        assert!(view.has_new(0));
+        assert!(!view.has_new(1));
+        assert_eq!(view.with_new(), 1);
+        // The first column is from before the stream began.
+        assert_eq!(view.news(0, 6), [false, false, false, true, true, false]);
+        assert_eq!(view.news(1, 6), [false; 6]);
+        // Ten seconds a column: the one that holds it.
+        view.zoom_out();
+        assert_eq!(view.news(0, 3), [false, false, true]);
+    }
+
+    #[test]
+    fn n_leaves_only_the_channels_with_something_new() {
+        let mut view = ChannelsView::default();
+        view.on_events(&[
+            event(0, 40, 433.5e6),
+            new(event(100, 40, 433.6e6)),
+            event(200, 40, 433.7e6),
+            new(event(300, 40, 433.8e6)),
+        ]);
+        view.move_selection(1);
+        view.move_selection(1);
+        assert_eq!(view.selected_index(), Some(1));
+        assert!(!view.only_new());
+        view.toggle_only_new();
+        assert!(view.only_new());
+        let rows: Vec<usize> = view.rows().iter().map(|row| row.index).collect();
+        assert_eq!(rows, [1, 3]);
+        assert_eq!(view.with_new(), 2);
+        // The selected channel is still shown and stays selected.
+        assert_eq!(view.selected_row(), Some(0));
+        view.toggle_only_new();
+        view.move_selection(1);
+        assert_eq!(view.selected_index(), Some(2));
+        // One that is not shown gives way to the first that is.
+        view.toggle_only_new();
+        assert_eq!(view.selected_index(), Some(1));
+    }
+
+    #[test]
+    fn the_mark_goes_with_the_hours_the_strip_keeps() {
+        let mut view = ChannelsView::default();
+        view.on_events(&[new(event(0, 500, 433.5e6))]);
+        assert!(view.has_new(0));
+        let late = (HISTORY_S + 100) * 1000;
+        view.on_events(&[event(late, 500, 433.5e6)]);
+        assert!(!view.has_new(0));
+        assert_eq!(view.with_new(), 0);
     }
 
     #[test]

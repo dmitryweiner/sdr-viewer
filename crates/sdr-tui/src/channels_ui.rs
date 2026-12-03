@@ -1,8 +1,9 @@
 //! Drawing the channel strip: one row per channel, its name or frequency
 //! on the left — after `!` when an alert watches its band, `!R` when the
-//! alert records — how busy it was through time in the middle — all rows on
-//! one time axis, now at the right — and on the right its share of that
-//! time and how long it has been quiet.
+//! alert records, `✦` when it had something new — how busy it was through
+//! time in the middle, yellow where it was new — all rows on one time
+//! axis, now at the right — and on the right its share of that time and
+//! how long it has been quiet.
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -18,8 +19,8 @@ use crate::density_ui::percent;
 use crate::period::format_period;
 use crate::spectrum::BARS;
 
-/// Columns for the alert's mark: "!R" and a space.
-const MARK: u16 = 3;
+/// Columns for the marks: the alert's "!R", "✦" and a space.
+const MARK: u16 = 4;
 
 /// Columns for the mark and the channel's name: "1090.000 MHz" and a
 /// space.
@@ -28,13 +29,18 @@ const LABEL: u16 = MARK + 13;
 /// Columns right of the strip: "  2.04 s 12.3%  now".
 const FIGURES: u16 = 20;
 
-const BUSY: Color = Color::Rgb(90, 200, 120);
+pub(crate) const BUSY: Color = Color::Rgb(90, 200, 120);
 
+/// What was new, in the marks and the columns.
+const NEW: Color = Color::Yellow;
+
+/// The strip; `judged` when there is a database, so events are judged new
+/// or not.
 pub(crate) fn draw(
     frame: &mut Frame,
-    view: &ChannelsView,
-    alerts: &AlertsView,
+    (view, alerts): (&ChannelsView, &AlertsView),
     source: &SourceInfo,
+    judged: bool,
     area: Rect,
 ) {
     let [header, list, axis] = Layout::vertical([
@@ -45,9 +51,13 @@ pub(crate) fn draw(
     .areas(area);
     let rows = view.rows();
     let columns = usize::from(area.width - LABEL - FIGURES);
-    frame.render_widget(header_line(view, rows.len(), columns), header);
+    frame.render_widget(header_line(view, rows.len(), columns, judged), header);
     if rows.is_empty() {
-        let text = "No channels yet: one is made where a signal is found.";
+        let text = if view.only_new() {
+            "No channel has had anything new yet."
+        } else {
+            "No channels yet: one is made where a signal is found."
+        };
         frame.render_widget(Paragraph::new(text).centered().dark_gray(), list);
         return;
     }
@@ -76,16 +86,28 @@ pub(crate) fn draw(
     draw_axis(frame, view, columns, axis);
 }
 
-fn header_line(view: &ChannelsView, rows: usize, columns: usize) -> Line<'static> {
+fn header_line(view: &ChannelsView, rows: usize, columns: usize, judged: bool) -> Line<'static> {
     let dim = |text: String| Span::raw(text).dark_gray();
-    Line::from(vec![
+    let mut spans = vec![
         Span::raw(format!(" {rows}")).bold(),
         dim(format!(" channel{}", if rows == 1 { "" } else { "s" })),
+    ];
+    if judged {
+        let new = view.with_new();
+        spans.push(dim(" · ".into()));
+        spans.push(match (view.only_new(), new) {
+            (true, _) => Span::raw(format!("only the {new} with new")).fg(NEW).bold(),
+            (false, 0) => Span::raw("0 with new"),
+            (false, _) => Span::raw(format!("{new} with new")).fg(NEW),
+        });
+    }
+    spans.extend([
         dim(" · ".into()),
         Span::raw(format!("{} s", view.seconds_per_column())),
         dim(" a column · the last ".into()),
         Span::raw(format_ago(view.window(columns))),
-    ])
+    ]);
+    Line::from(spans)
 }
 
 fn draw_row(
@@ -124,9 +146,12 @@ fn draw_row(
         (false, false) => "!",
     };
     let alert = plain.fg(Color::Red).add_modifier(Modifier::BOLD);
+    let new = if view.has_new(row.index) { "✦" } else { " " };
     let mark = Line::from(vec![
         Span::styled(mark, alert),
-        Span::styled(" ".repeat(usize::from(MARK) - mark.len()), plain),
+        Span::styled(" ".repeat(2 - mark.len()), plain),
+        Span::styled(new, plain.fg(NEW)),
+        Span::styled(" ", plain),
     ]);
     let quiet = match (active, view.quiet_for(row.index)) {
         (true, _) => "now".to_string(),
@@ -153,22 +178,25 @@ fn draw_row(
             ..area
         },
     );
-    for (column, cell) in view.cells(row.index, columns).into_iter().enumerate() {
+    let cells = view.cells(row.index, columns).into_iter();
+    let news = view.news(row.index, columns).into_iter();
+    for (column, (cell, new)) in cells.zip(news).enumerate() {
         if let Some(share) = cell {
-            draw_bar(frame, share, area.x + LABEL + column as u16, area.y);
+            let colour = if new { NEW } else { BUSY };
+            draw_bar(frame, share, colour, area.x + LABEL + column as u16, area.y);
         }
     }
 }
 
-/// One column of a channel's time: a bar for the share of it the channel
-/// was on, a dot for none.
-pub(crate) fn draw_bar(frame: &mut Frame, share: f32, x: u16, y: u16) {
+/// One column of a channel's time: a bar in `colour` for the share of it
+/// the channel was on, a dot for none.
+pub(crate) fn draw_bar(frame: &mut Frame, share: f32, colour: Color, x: u16, y: u16) {
     let at = &mut frame.buffer_mut()[(x, y)];
     if share > 0.0 {
         // The shortest burst still shows as the lowest bar.
         let eighths = ((share * 8.0).round() as usize).clamp(1, 8);
         at.set_symbol(BARS[eighths])
-            .set_style(Style::new().fg(BUSY));
+            .set_style(Style::new().fg(colour));
     } else {
         at.set_symbol("·")
             .set_style(Style::new().fg(Color::DarkGray));

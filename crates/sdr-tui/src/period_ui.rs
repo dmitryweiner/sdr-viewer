@@ -10,7 +10,7 @@ use ratatui::widgets::Paragraph;
 use sdr_core::units::format_hz;
 
 use crate::channels::{ChannelsView, format_ago};
-use crate::channels_ui::draw_bar;
+use crate::channels_ui::{BUSY, draw_bar};
 use crate::period::{Analysis, ENOUGH, Period, TURNS, format_period};
 
 /// The plot's top is all of the signal coming again; under nothing there
@@ -63,7 +63,7 @@ pub(crate) fn draw(frame: &mut Frame, view: &ChannelsView, scale: usize, area: R
         .enumerate()
     {
         if let Some(share) = share {
-            draw_bar(frame, *share, envelope.x + column as u16, envelope.y);
+            draw_bar(frame, *share, BUSY, envelope.x + column as u16, envelope.y);
         }
     }
     draw_ends(

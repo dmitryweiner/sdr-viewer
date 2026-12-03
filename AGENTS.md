@@ -20,7 +20,7 @@ Phases of the plan (its section 14 has the detail):
 | 3 Detector and log | done, and found working on the air on the device by the user (2026-11-13): the noise floor, the detector, the log screen, the SQLite event database (7 days kept), the log's history with wall-clock time, the detector's threshold line on the spectrum, the IQ ring buffer, the picture of the selected event and "save IQ" in the log work; the detector's regression tests on a piece of real air (`testdata/lpd433.cu8`) pass; the status line tells overload and lost samples |
 | 4 Accumulators | done: the spectral density (screen 4) and the channel strip (screen 2) were tried by the user on the air on the device and approved (2026-11-14) — with what that trial asked for: the detector's stuck events fixed, the receiver's spike kept off the strip, `X` twice on the strip and on the log, the band's name in the spectrum's header. Periodicity (screen 3, and the period in the strip's rows), built as the user decided (the plan's section 12), was tried by them on the air and "works well" (2026-11-15); its tab was then moved right after the channels', which it reads (it was screen 4, the density 3) |
 | 5 Meshtastic | done (2026-11-20), every part tried and approved by the user on the device. `meshtasticd` runs on the device's LoRa radio and the node is set up (`docs/hardware.md`, section 6); the user's decisions for the app are in the plan's section 12. Built: the client (`sdr-mesh`) and the pulse (`--mesh`, screen 6), tried by the user on the device (2026-11-15); what that trial asked for is built (the plan's section 12: the reminder to start `meshtasticd`, the axis on top with the time of day, the pulse stepping at once, no dots where the app was not listening, `s` `a` `m`; PR #32, merged into #31's branch) and the user found it "working great" (2026-11-20). On `main` (PR #31). The node's own row as the user decided (2026-11-20): what the node hands the app alone is a dim mark, not heard; what it sends of its own a tick in its colour, its own count of it in the card (PR #34, seen working by the user on the device, ticks too; merged). The mesh's packets in the database, as the user decided: `events.db` layout 2, on by default with `--mesh`, the pulse starting with the last day of it (PR #35, the history seen by the user on the device; merged). Texts, telemetry and positions as the user decided: the card's battery, airtime, position and distance, the feed of texts under the list; with what the user asked after seeing it on the device: `X` twice erases every node (layout 3 keeps when), and the feed has the selected node's texts alone (PR #36, "works great"; merged) |
-| 6 Sweep and novelty | alerts and recording on an event done (2026-12-03), as the user decided (the plan's section 12), and checked by the user on the device ("functionality checked"): the rules of `alerts.toml`, the status line and the tone (PR #38); `!` on the strip and the log appends a rule (#39); recording the event's own band, narrowed, no wider than the rule's, with the limit and 4 at once (#40); `!` again removes a rule, `R` twice makes it record, `R` once stops it, the strip marks `!` and `!R` (#41) — all merged. The novelty detector as the user decided (2026-12-03): the log's marks (`✦`, "N new", `n`; layout 4 of `events.db`) — PR #42, merged, tried by the user on the device with `novelty-yesterday.py` ("works beautifully"; nothing new on the air yet: it needs a second day at the same hours); the strip's marks next. Not started: the panorama |
+| 6 Sweep and novelty | alerts and recording on an event done (2026-12-03), as the user decided (the plan's section 12), and checked by the user on the device ("functionality checked"): the rules of `alerts.toml`, the status line and the tone (PR #38); `!` on the strip and the log appends a rule (#39); recording the event's own band, narrowed, no wider than the rule's, with the limit and 4 at once (#40); `!` again removes a rule, `R` twice makes it record, `R` once stops it, the strip marks `!` and `!R` (#41) — all merged. The novelty detector as the user decided (2026-12-03): the log's marks (`✦`, "N new", `n`; layout 4 of `events.db`) — PR #42, merged, tried by the user on the device with `novelty-yesterday.py` ("works beautifully"; nothing new on the air yet: it needs a second day at the same hours); the strip's marks (`✦`, yellow columns, `n`) built in their own PR. Not started: the panorama |
 | 7–8 | not started |
 
 Next: the novelty detector, as the user decided on 2026-12-03 (the
@@ -28,7 +28,8 @@ plan's section 12: frequency × time of day, ±1 h, learnt from the week
 of `events.db` and where the app listened; 30 minutes listened before
 anything is marked; `✦` in the log and on the channel strip, the
 strip's new columns yellow, `n` shows only the new). The log's part is
-merged (PR #42); next the strip's, its own pull request. After it the panorama (5.7):
+merged (PR #42); the strip's is built, its own pull request, for the
+user to try. After it the panorama (5.7):
 nothing about how it looks is decided — ask the user first.
 Open questions are in the plan's section 13. SDR and LoRa stay apart
 (asked again on 2026-11-20: never together).
@@ -146,7 +147,10 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-03 `sdr-viewer` there is PR #43's build (a channel's
+  Since 2026-12-03 `sdr-viewer` there is PR #44's build (novelty on the
+  strip: with `--db test-strip.db` made "yesterday" by
+  `novelty-yesterday.py`, the recording looped showed `65 with new`, `n`
+  leaving those; removed after); PR #43's is `sdr-viewer.before-strip` (a channel's
   rules by its centre: its `--snapshot --screen 2` with a rule of
   434.199 MHz, 18.8 kHz, marked the generator's 434.200 MHz channel `!`,
   the build before did not); PR #42's is `sdr-viewer.before-centre` (novelty in the
@@ -324,8 +328,10 @@ a crate is added in the phase that needs it):
   spectra around one event, and their reduction to pixels; `Picture`:
   waiting, gone or ready), `density` (a `DensityMap` reduced to the
   pixels of a plot, a share of time as a brightness), `density_ui`, `channels` (`ChannelsView`: the channels, each one's
-  busy milliseconds per second of the last 4 h, the selection, the time
-  scale; each channel's `Bursts` and its period), `channels_ui`, `period`
+  busy milliseconds per second of the last 4 h and which of those
+  seconds a new event was on in (`has_new`, `news`), the selection, the
+  time scale, `only_new`; each channel's `Bursts` and its period),
+  `channels_ui` (the marks four columns wide: `!R✦ `), `period`
   (`Bursts`: when a channel was on; the envelope of a range of `DELAYS`,
   its `Analysis`, the channel's `Period`), `period_ui`, `mesh`
   (`MeshView`: the link, what the node told, a `NodeRow` per node with
@@ -562,6 +568,7 @@ Measured on the dev Mac (Apple Silicon), release build:
 | The Meshtastic pulse on the Mac (`smoke.py --keys $'6\x1b[B\x1b[B-+?1' --secs 8 -- --mesh=192.168.1.246`, the device's node over the LAN) | 0% of one core, 23 KiB to the terminal in 8 s |
 | The Meshtastic pulse on the CM4 (`smoke.py --keys 6`, and with two downs, 160×45, 15 s, `-- --mesh=127.0.0.1`; 17 nodes) | **0%** of a core (0.05 s in 15 s), 16–17 KiB to the terminal |
 | The novelty detector on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, PR #41's build and PR #42's side by side, twice, each with a fresh `--db`) | nothing measurable: spectrum (`--keys 1`) 39 and 38% before, 38 and 38% with it; log (`--keys 5`) 27 and 27% before, 27 and 28% with it. Judging some 60 events a second against a day's history (the demo above) is in the same noise |
+| The strip's novelty on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, `smoke.py --keys 2`, PR #43's build and PR #44's side by side, twice, each on a copy of one database made "yesterday": some 25–65 channels with something new) | nothing measurable: 26 and 25% of a core before, 26 and 26% with the marks and the yellow columns |
 | Static aarch64 binary from CI | 6.0 MB with the novelty detector; 5.9 MB with the mesh's database; 5.7 MB with the mesh client; 5.3 MB with periodicity; 5.1 MB before (4.8 before the `toml` crate, 2.4 before SQLite) |
 
 Before phasors and the noise table the generator took 70% of a CM4 core:
