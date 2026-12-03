@@ -341,16 +341,24 @@ sdr-viewer ~/.local/share/sdr-viewer/iq/alerts/20261120T143012.250Z_433.475MHz.s
 name, or its frequency); in the log, for the selected event's band (at
 least 10 kHz wide). It holds at once, and goes to the end of the file
 with every key written, ready to be changed: `min_ms = 0`, `min_db = 10`,
-`record = false`. `!` again on a band that has a rule removes it — every
-rule of exactly that band, from the file too, whatever its keys say.
+`record = false`.
+
+A channel, or an event, has the rules whose band holds its centre — its
+own, or one made in the log for a band a little off the channel's, or one
+written over a whole band. `!` on it then removes them instead of making
+another, from the file too, whatever their keys say: first those that
+watch no other channel; a rule over a wider band, which holds other
+channels' centres too, only after `!` asks once (`! again removes the
+alert on ISM: it watches 40 other channels too`).
 
 On the strip, `R` twice on a channel with a rule makes it record
 (`record = true` in the file: the line changed, or added); `R` once on
 one that records stops it at once. A recording going on then goes on to
 its end; one asked for begins with the rule's next alert, not with a
-signal that is on already. The strip marks the channels whose band has a
-rule with a red `!` before the name, `!R` when it records; a rule over a
-wider band (the whole ISM band, say) marks none.
+signal that is on already. The strip marks a channel that has a rule with
+a red `!` before the name, `!R` when one of its rules records; a rule over
+a whole band marks every channel in it. `R` acts on the same rules as
+`!`: those that watch no other channel, or else the wider ones.
 
 Apart from what `!` and `R` do — a rule's `[[alert]]` table added or
 removed, its `record` line set — the app never changes the file: what

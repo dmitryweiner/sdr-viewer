@@ -593,7 +593,7 @@ mod tests {
             vec![
                 rule("gate", 433.475e6, 25e3, true),
                 rule("far", 144.8e6, 25e3, false),
-                // A wider band than a channel's is no channel's rule.
+                // A rule over a whole band marks every channel in it.
                 rule("ISM", 433.92e6, 1.74e6, true),
             ],
             true,
@@ -603,9 +603,9 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         assert!(lines[2].starts_with("!  a name too"), "{text}");
         assert!(lines[3].starts_with("!R LPD 17"), "{text}");
-        assert!(lines[4].starts_with("   433.700 MHz"), "{text}");
+        assert!(lines[4].starts_with("!R 433.700 MHz"), "{text}");
         let buffer = terminal.backend().buffer();
-        for (x, y) in [(0, 2), (0, 3), (1, 3)] {
+        for (x, y) in [(0, 2), (0, 3), (1, 3), (1, 4)] {
             assert_eq!(buffer[(x, y)].style().fg, Some(Color::Red), "({x}, {y})");
         }
     }

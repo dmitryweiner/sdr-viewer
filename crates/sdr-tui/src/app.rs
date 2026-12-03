@@ -333,6 +333,7 @@ impl App {
         {
             match key {
                 'X' => self.clean_slate(),
+                '!' => self.alert_on_selected(true),
                 _ => self.record_on_selected_channel(true),
             }
             return;
@@ -445,15 +446,7 @@ impl App {
                 }
             },
             KeyCode::Enter => self.tune_to_selected_channel(),
-            KeyCode::Char('!') => match self.channels.selected() {
-                Some(channel) => {
-                    let name =
-                        (channel.name.clone()).unwrap_or_else(|| format_hz(channel.center_hz));
-                    let (center_hz, width_hz) = (channel.center_hz, channel.width_hz);
-                    self.alert_on(name, center_hz, width_hz);
-                }
-                None => self.notice = Some("select a channel first: ↑ ↓".into()),
-            },
+            KeyCode::Char('!') => self.alert_on_selected(false),
             KeyCode::Char('R') => self.record_on_selected_channel(false),
             _ => {}
         }
@@ -466,34 +459,107 @@ impl App {
             self.notice = Some("select a channel first: ↑ ↓".into());
             return;
         };
-        let Some(rule) = self.alerts.rule_on(channel.center_hz, channel.width_hz) else {
+        let (rules, _) = self.rules_at(channel.center_hz);
+        if rules.is_empty() {
             self.notice = Some("no alert on this channel: ! makes one".into());
             return;
-        };
-        if !rule.record && !confirmed {
+        }
+        let recording = rules.iter().any(|rule| rule.record);
+        if !recording && !confirmed {
             self.armed = Some((Screen::Channels, 'R'));
             self.notice = Some(format!(
                 "R again records the signals of {}: their own band, from 1 s before to 1 s after",
-                rule.name
+                names(&rules)
             ));
             return;
         }
-        let band = Rule {
-            record: !rule.record,
-            ..rule.clone()
-        };
-        self.done = Some(self.alerts.set_record(&band));
-        self.commands.push(Command::RecordRule(band));
+        let mut done = Vec::new();
+        for rule in rules {
+            let band = Rule {
+                record: !recording,
+                ..rule
+            };
+            done.push(self.alerts.set_record(&band));
+            self.commands.push(Command::RecordRule(band));
+        }
+        self.done = Some(done.join("; "));
+    }
+
+    /// The band `!` acts on, with the name a rule made of it gets: the
+    /// selected channel's on the strip; in the log the selected event's,
+    /// its centre to the kilohertz and no narrower than a made channel.
+    fn selected_band(&self) -> Option<(String, f64, f64)> {
+        if self.screen == Screen::Log {
+            let event = self.log.selected_event()?;
+            let center_hz = (event.center_hz() / 1e3).round() * 1e3;
+            let width_hz = (event.width_hz().max(MIN_WIDTH_HZ) / 100.0).round() * 100.0;
+            return Some((format_hz(center_hz), center_hz, width_hz));
+        }
+        let channel = self.channels.selected()?;
+        let name = (channel.name.clone()).unwrap_or_else(|| format_hz(channel.center_hz));
+        Some((name, channel.center_hz, channel.width_hz))
+    }
+
+    /// The rules `!` and `R` act on at `center_hz`, of those whose band
+    /// holds it: the narrow ones, which hold the centre of no channel
+    /// that `center_hz` is not in; only when there are none, the wide
+    /// ones, with how many other channels they watch (the most of them).
+    fn rules_at(&self, center_hz: f64) -> (Vec<Rule>, usize) {
+        let shown = self
+            .channels
+            .list()
+            .iter()
+            .filter(|channel| !channel.hidden);
+        let others: Vec<f64> = shown
+            .filter(|channel| !channel.contains(center_hz))
+            .map(|channel| channel.center_hz)
+            .collect();
+        let watched = |rule: &Rule| others.iter().filter(|&&hz| rule.covers(hz)).count();
+        let (narrow, wide): (Vec<&Rule>, Vec<&Rule>) = self
+            .alerts
+            .covering(center_hz)
+            .partition(|rule| watched(rule) == 0);
+        match narrow.is_empty() {
+            false => (narrow.into_iter().cloned().collect(), 0),
+            true => {
+                let most = wide.iter().map(|rule| watched(rule)).max().unwrap_or(0);
+                (wide.into_iter().cloned().collect(), most)
+            }
+        }
     }
 
     /// Makes a rule for the band — an alert on what comes there from now
     /// on, kept in the alerts file when there is one — or, when the band
     /// has one, lets go of it.
-    fn alert_on(&mut self, name: String, center_hz: f64, width_hz: f64) {
-        if let Some(rule) = self.alerts.rule_on(center_hz, width_hz) {
-            let band = rule.clone();
-            self.done = Some(self.alerts.remove(&band));
-            self.commands.push(Command::RemoveRule(band));
+    /// `!` on the strip or in the log: the rules found at the selected
+    /// band's centre go — a wide one only once `confirmed` — or, when
+    /// there are none, a rule of the band is made.
+    fn alert_on_selected(&mut self, confirmed: bool) {
+        let Some((name, center_hz, width_hz)) = self.selected_band() else {
+            let what = match self.screen {
+                Screen::Log => "an event",
+                _ => "a channel",
+            };
+            self.notice = Some(format!("select {what} first: ↑ ↓"));
+            return;
+        };
+        let (rules, others) = self.rules_at(center_hz);
+        if others > 0 && !confirmed {
+            self.armed = Some((self.screen, '!'));
+            let s = if others == 1 { "" } else { "s" };
+            self.notice = Some(format!(
+                "! again removes the alert on {}: it watches {others} other channel{s} too",
+                names(&rules)
+            ));
+            return;
+        }
+        if !rules.is_empty() {
+            let mut done = Vec::new();
+            for rule in rules {
+                done.push(self.alerts.remove(&rule));
+                self.commands.push(Command::RemoveRule(rule));
+            }
+            self.done = Some(done.join("; "));
             return;
         }
         let rule = Rule {
@@ -567,14 +633,7 @@ impl App {
             },
             KeyCode::Char('r') => self.save_selected(),
             // The event's band as a channel made for it would have it.
-            KeyCode::Char('!') => match self.log.selected_event() {
-                Some(event) => {
-                    let center_hz = (event.center_hz() / 1e3).round() * 1e3;
-                    let width_hz = (event.width_hz().max(MIN_WIDTH_HZ) / 100.0).round() * 100.0;
-                    self.alert_on(format_hz(center_hz), center_hz, width_hz);
-                }
-                None => self.notice = Some("select an event first: ↑ ↓".into()),
-            },
+            KeyCode::Char('!') => self.alert_on_selected(false),
             // Not to be undone: asked twice.
             KeyCode::Char('X') => match self.log.ended() {
                 0 => self.notice = Some("the log has no ended events: nothing to erase".into()),
@@ -716,6 +775,12 @@ impl App {
         let index = usize::from(self.screen.key() - 1);
         self.screen = Screen::ALL[(index + by) % Screen::ALL.len()];
     }
+}
+
+/// The rules' names, for a word to the user.
+fn names(rules: &[Rule]) -> String {
+    let names: Vec<&str> = rules.iter().map(|rule| rule.name.as_str()).collect();
+    names.join(", ")
 }
 
 /// "1 channel", "2 channels".
@@ -1298,6 +1363,107 @@ mod tests {
         press(&mut app, KeyCode::Char('2'));
         press(&mut app, KeyCode::End);
         app
+    }
+
+    /// The case found on the device: a rule made with `!` in the log, of
+    /// an event 18.8 kHz wide, and the channel beside it 11.7 kHz wide; a
+    /// rule over a whole band written by hand; a channel inside both.
+    fn app_with_rules_not_of_a_channel_s_band() -> (App, Rule, Rule) {
+        let mut app = app();
+        let channel = |center_hz: f64, width_hz| sdr_detect::Channel {
+            name: None,
+            center_hz,
+            width_hz,
+            hidden: false,
+        };
+        app.channels = ChannelsView::new(vec![
+            channel(913.836e6, 11.7e3),
+            channel(913.849e6, 10e3),
+            channel(915.0e6, 10e3),
+        ]);
+        let rule = |name: &str, low_hz, high_hz| Rule {
+            name: name.into(),
+            low_hz,
+            high_hz,
+            min_duration: Duration::ZERO,
+            min_above_db: 10.0,
+            record: false,
+        };
+        let logged = rule("913.835 MHz", 913.8256e6, 913.8444e6);
+        let band = rule("US 915", 902e6, 928e6);
+        app.alerts = AlertsView::new(vec![logged.clone(), band.clone()], true);
+        press(&mut app, KeyCode::Char('2'));
+        press(&mut app, KeyCode::Home);
+        (app, logged, band)
+    }
+
+    #[test]
+    fn exclamation_on_a_channel_inside_a_rule_s_band_removes_the_narrow_rule_first() {
+        let (mut app, logged, band) = app_with_rules_not_of_a_channel_s_band();
+        assert_eq!(app.channels.selected().unwrap().center_hz, 913.836e6);
+        press(&mut app, KeyCode::Char('!'));
+        assert_eq!(app.commands, [Command::RemoveRule(logged.clone())]);
+        assert_eq!(
+            app.done.as_deref(),
+            Some("alert on 913.835 MHz removed from the alerts file")
+        );
+        assert_eq!(app.alerts.rules(), std::slice::from_ref(&band));
+        // The channel is still in the wide band's rule: asked first, as it
+        // watches the other channels too.
+        app.commands.clear();
+        press(&mut app, KeyCode::Char('!'));
+        assert!(app.commands.is_empty());
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("! again removes the alert on US 915: it watches 2 other channels too")
+        );
+        press(&mut app, KeyCode::Char('!'));
+        assert_eq!(app.commands, [Command::RemoveRule(band.clone())]);
+        assert!(app.alerts.rules().is_empty());
+        assert_eq!(
+            app.alerts.take_changes(),
+            [Change::Removed(logged), Change::Removed(band)]
+        );
+        // Then `!` makes the channel's own.
+        app.commands.clear();
+        press(&mut app, KeyCode::Char('!'));
+        assert!(
+            matches!(&app.commands[..], [Command::AddRule(rule)] if rule.name == "913.836 MHz")
+        );
+    }
+
+    #[test]
+    fn r_on_a_channel_inside_a_rule_s_band_records_with_the_narrow_rule() {
+        let (mut app, logged, _) = app_with_rules_not_of_a_channel_s_band();
+        press(&mut app, KeyCode::Char('R'));
+        press(&mut app, KeyCode::Char('R'));
+        let recording = Rule {
+            record: true,
+            ..logged
+        };
+        assert_eq!(app.commands, [Command::RecordRule(recording)]);
+        // On the channel beside it only the wide band's rule is found.
+        app.commands.clear();
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Char('R'));
+        let notice = app.notice.clone().unwrap();
+        assert!(
+            notice.starts_with("R again records the signals of US 915"),
+            "{notice}"
+        );
+    }
+
+    #[test]
+    fn exclamation_in_the_log_finds_a_rule_by_the_event_s_centre() {
+        use crate::log::tests::event;
+        let (mut app, logged, _) = app_with_rules_not_of_a_channel_s_band();
+        // 433 MHz + 480.835 MHz: the event the rule was made of, 5 kHz wide now.
+        app.log.on_events([event(100, 50, 480_835.0, 20.0)]);
+        press(&mut app, KeyCode::Char('5'));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Char('!'));
+        // After the selection's picture.
+        assert_eq!(app.commands.last(), Some(&Command::RemoveRule(logged)));
     }
 
     #[test]
