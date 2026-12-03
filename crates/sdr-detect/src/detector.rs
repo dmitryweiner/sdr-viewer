@@ -5,6 +5,7 @@ use std::time::Duration;
 use sdr_core::SpectrumFrame;
 
 use crate::floor::{FloorConfig, NoiseFloor};
+use crate::novelty::Verdict;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DetectorConfig {
@@ -66,6 +67,10 @@ pub struct Event {
     pub peak_dbfs: f32,
     /// The peak over the noise floor at its frequency.
     pub above_floor_db: f32,
+    /// Whether it was new where and when it began; none when it was not
+    /// judged (the detector never judges, the reader does, with a
+    /// database).
+    pub novelty: Option<Verdict>,
 }
 
 impl Event {
@@ -75,6 +80,18 @@ impl Event {
 
     pub fn width_hz(&self) -> f64 {
         self.high_hz - self.low_hz
+    }
+
+    /// Whether this is the receiver's own spike, received with a band of
+    /// `sample_rate` around `center_hz`: a few bins wide, with its peak on
+    /// the centre. An RTL-SDR has one always (3.5 kHz wide, 15 dB over
+    /// the noise on the user's device); it is not a signal on the air,
+    /// and after a retune to a channel it sits exactly on that channel.
+    /// The price: a real carrier this narrow, exactly on the centre, is
+    /// not counted either.
+    pub fn is_spike_of(&self, center_hz: f64, sample_rate: u32) -> bool {
+        let rate = f64::from(sample_rate);
+        (self.peak_hz - center_hz).abs() <= rate / 1000.0 && self.width_hz() <= rate / 400.0
     }
 }
 
@@ -343,6 +360,7 @@ impl Detector {
             peak_hz: band.hz(open.strongest.peak_bin),
             peak_dbfs: open.strongest.peak_db,
             above_floor_db: open.strongest.above_db,
+            novelty: None,
         }
     }
 }

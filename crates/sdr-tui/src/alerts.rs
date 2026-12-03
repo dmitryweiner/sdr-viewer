@@ -251,6 +251,7 @@ mod tests {
                 peak_hz: 433.905e6,
                 peak_dbfs: -40.0,
                 above_floor_db: 30.0,
+                novelty: None,
             },
         }
     }

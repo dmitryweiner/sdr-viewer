@@ -5,6 +5,7 @@
 pub mod alerts;
 pub mod channels;
 pub mod mesh;
+pub mod novelty;
 pub mod sigmf;
 
 use std::fmt;
@@ -13,14 +14,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, params};
 use sdr_core::SourceInfo;
-use sdr_detect::Event;
+use sdr_detect::{Event, Verdict};
 
 /// The layout this build reads and writes, kept in SQLite's `user_version`.
 const SCHEMA_VERSION: i64 = LAYOUTS.len() as i64;
 
 /// What each layout adds to the one before: the first the events, the
-/// second the mesh, the third when the mesh was erased.
-const LAYOUTS: [&str; 3] = [EVENTS, mesh::TABLES, mesh::ERASED];
+/// second the mesh, the third when the mesh was erased, the fourth what
+/// the novelty detector learns from.
+const LAYOUTS: [&str; 4] = [EVENTS, mesh::TABLES, mesh::ERASED, novelty::TABLES];
 
 const EVENTS: &str = "
 CREATE TABLE sessions (
@@ -152,8 +154,9 @@ impl Store {
         {
             let mut insert = transaction.prepare_cached(
                 "INSERT INTO events (session_id, start_unix_ms, stream_start_us, duration_us,
-                                     low_hz, high_hz, peak_hz, peak_dbfs, above_floor_db)
-                 SELECT ?1, started_unix_ms + ?2 / 1000, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+                                     low_hz, high_hz, peak_hz, peak_dbfs, above_floor_db,
+                                     novelty)
+                 SELECT ?1, started_unix_ms + ?2 / 1000, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
                  FROM sessions WHERE id = ?1",
             )?;
             for event in events {
@@ -166,7 +169,9 @@ impl Store {
                     event.peak_hz,
                     f64::from(event.peak_dbfs),
                     f64::from(event.above_floor_db),
+                    event.novelty.map(Verdict::code),
                 ])?;
+                novelty::hear(&transaction, session, event)?;
             }
         }
         transaction.commit()?;
@@ -181,9 +186,10 @@ impl Store {
         Ok(u64::try_from(count).unwrap_or(0))
     }
 
-    /// Deletes the events that began before `before`, and the sessions
-    /// left without any; returns how many events went. The file does not
-    /// shrink: SQLite fills the freed pages with what comes next.
+    /// Deletes the events that began before `before` and the bands
+    /// listened to that ended before it, and the sessions left without
+    /// either; returns how many events went. The file does not shrink:
+    /// SQLite fills the freed pages with what comes next.
     pub fn prune(&mut self, before: SystemTime) -> Result<u64, StoreError> {
         let transaction = self.connection.transaction()?;
         let removed = transaction.execute(
@@ -191,19 +197,31 @@ impl Store {
             [unix_ms(before)],
         )?;
         transaction.execute(
+            "DELETE FROM listened WHERE until_unix_ms < ?1",
+            [unix_ms(before)],
+        )?;
+        transaction.execute(
+            "DELETE FROM heard WHERE bucket < ?1",
+            [novelty::bucket_of(before)],
+        )?;
+        transaction.execute(
             "DELETE FROM sessions WHERE started_unix_ms < ?1
-             AND NOT EXISTS (SELECT 1 FROM events WHERE session_id = sessions.id)",
+             AND NOT EXISTS (SELECT 1 FROM events WHERE session_id = sessions.id)
+             AND NOT EXISTS (SELECT 1 FROM listened WHERE session_id = sessions.id)",
             [unix_ms(before)],
         )?;
         transaction.commit()?;
         Ok(removed as u64)
     }
 
-    /// Deletes every event, and every session but `current`, which goes
-    /// on; returns how many events went. The file does not shrink.
+    /// Deletes every event and every band listened to — what is usual
+    /// goes with what was heard — and every session but `current`, which
+    /// goes on; returns how many events went. The file does not shrink.
     pub fn erase(&mut self, current: SessionId) -> Result<u64, StoreError> {
         let transaction = self.connection.transaction()?;
         let removed = transaction.execute("DELETE FROM events", [])?;
+        transaction.execute("DELETE FROM listened", [])?;
+        transaction.execute("DELETE FROM heard", [])?;
         transaction.execute("DELETE FROM sessions WHERE id != ?1", [current.0])?;
         transaction.commit()?;
         Ok(removed as u64)
@@ -214,7 +232,7 @@ impl Store {
     pub fn recent(&self, since: SystemTime, limit: usize) -> Result<Vec<StoredEvent>, StoreError> {
         let mut select = self.connection.prepare_cached(
             "SELECT session_id, start_unix_ms, stream_start_us, duration_us,
-                    low_hz, high_hz, peak_hz, peak_dbfs, above_floor_db
+                    low_hz, high_hz, peak_hz, peak_dbfs, above_floor_db, novelty
              FROM events WHERE start_unix_ms >= ?1
              ORDER BY start_unix_ms DESC, id DESC LIMIT ?2",
         )?;
@@ -231,6 +249,7 @@ impl Store {
                     peak_hz: row.get(6)?,
                     peak_dbfs: row.get::<_, f64>(7)? as f32,
                     above_floor_db: row.get::<_, f64>(8)? as f32,
+                    novelty: row.get::<_, Option<i64>>(9)?.and_then(Verdict::from_code),
                 },
             })
         })?;
@@ -259,11 +278,11 @@ mod tests {
     /// 2026-11-12 12:00:00 UTC.
     const NOON_MS: u64 = 1_794_484_800_000;
 
-    fn noon() -> SystemTime {
+    pub(crate) fn noon() -> SystemTime {
         UNIX_EPOCH + Duration::from_millis(NOON_MS)
     }
 
-    fn source() -> SourceInfo {
+    pub(crate) fn source() -> SourceInfo {
         SourceInfo {
             sample_rate: 2_400_000,
             center_hz: 433.92e6,
@@ -271,7 +290,7 @@ mod tests {
         }
     }
 
-    fn event(start_ms: u64, above: f32) -> Event {
+    pub(crate) fn event(start_ms: u64, above: f32) -> Event {
         Event {
             start: Duration::from_millis(start_ms),
             duration: Duration::from_micros(40_960),
@@ -280,6 +299,7 @@ mod tests {
             peak_hz: 433.425e6,
             peak_dbfs: -57.5,
             above_floor_db: above,
+            novelty: None,
         }
     }
 
@@ -450,7 +470,7 @@ mod tests {
         let err = Store::open(&db.0).err().expect("must be refused");
         assert_eq!(
             err.to_string(),
-            "made by a newer sdr-viewer (layout 7, this build knows 3)"
+            "made by a newer sdr-viewer (layout 7, this build knows 4)"
         );
         let connection = Connection::open(&db.0).unwrap();
         let version: i64 = connection
@@ -460,7 +480,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_of_the_first_layout_keeps_its_events_and_gains_the_mesh() {
+    fn a_file_of_the_first_layout_keeps_its_events_and_gains_the_rest() {
         let db = TempDb::new("layout1");
         {
             let connection = Connection::open(&db.0).unwrap();
@@ -474,11 +494,20 @@ mod tests {
                     [NOON_MS as i64],
                 )
                 .unwrap();
-            let mut store = Store { connection };
-            store.add_events(SessionId(1), &[event(100, 15.0)]).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO events (session_id, start_unix_ms, stream_start_us, duration_us,
+                         low_hz, high_hz, peak_hz, peak_dbfs, above_floor_db)
+                     VALUES (1, ?1, 100000, 40960, 433.42e6, 433.43e6, 433.425e6, -57.5, 15.0)",
+                    [NOON_MS as i64 + 100],
+                )
+                .unwrap();
         }
         let mut store = Store::open(&db.0).unwrap();
         assert_eq!(store.count().unwrap(), 1);
+        // Not judged: it was found before there was a verdict to keep.
+        let kept = store.recent(UNIX_EPOCH, 10).unwrap();
+        assert_eq!(kept[0].event, event(100, 15.0));
         let listening = store.begin_listening(7, 1_000).unwrap();
         store.listened_until(listening, 1_060).unwrap();
         assert_eq!(store.mesh_since(0, 10).unwrap().listened.len(), 1);
@@ -487,7 +516,7 @@ mod tests {
             .unwrap()
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
         let mut store = Store::open(&db.0).unwrap();
         store.erase_mesh(2_000).unwrap();
         assert_eq!(store.mesh_since(0, 10).unwrap().erased, Some(2_000));

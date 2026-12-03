@@ -59,10 +59,11 @@ const MESH_KEYS: [(&str, &str); 6] = [
     ("X, X", "erase every node: those heard again come back"),
 ];
 
-const LOG_KEYS: [(&str, &str); 7] = [
+const LOG_KEYS: [(&str, &str); 8] = [
     ("↑, ↓", "select an event (PgUp, PgDn, Home, End)"),
     ("+, -", "raise, lower the level that hides weak events"),
     ("s", "sort by time, level, duration, frequency"),
+    ("n", "only the new events (✦), or all"),
     ("Enter", "tune to the selected event"),
     ("r", "save the selected event's IQ samples"),
     ("!", "alert on the selected event's band, or no more"),
@@ -938,6 +939,7 @@ mod tests {
                 peak_hz: 433.905e6,
                 peak_dbfs: -40.0,
                 above_floor_db: 30.0,
+                novelty: None,
             },
         };
         assert!(app.on_alerts(&[alert(1.0), alert(2.0)]));
@@ -1066,6 +1068,45 @@ mod tests {
         insta::assert_snapshot!(render(&app, 80, 24).backend());
     }
 
+    #[test]
+    fn new_events_are_marked_and_counted_and_n_shows_only_them() {
+        use crate::log::WallClock;
+        use crate::log::tests::{event, noon};
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        use sdr_detect::Verdict;
+        use std::time::Duration;
+        let judged = |verdict, event: Event| Event {
+            novelty: Some(verdict),
+            ..event
+        };
+        let mut app = app();
+        app.screen = Screen::Log;
+        app.log.set_clock(WallClock {
+            stream_start: noon(),
+            utc_offset_s: 7200,
+        });
+        app.log.load_history([(
+            noon() - Duration::from_secs(86_400),
+            judged(Verdict::New, event(2_040, 307, 1_200.0, 46.2)),
+        )]);
+        app.log.on_events([
+            judged(Verdict::Usual, event(51_000, 48, 475.0, 18.0)),
+            judged(Verdict::New, event(52_700, 307, 1_200.0, 44.8)),
+            judged(Verdict::Learning, event(60_300, 46, 925.0, 21.0)),
+            event(64_500, 10, 924.5, 11.0),
+        ]);
+        app.log.set_open(vec![event(0, 3_725_000, 500.0, 40.3)]);
+        let terminal = render(&app, 80, 24);
+        // The mark is yellow, as is the count of the new.
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(0, 5)].symbol(), "✦");
+        assert_eq!(buffer[(0, 5)].fg, Color::Yellow);
+        assert_eq!(buffer[(36, 1)].fg, Color::Yellow);
+        insta::assert_snapshot!(terminal.backend());
+        app.on_key(KeyEvent::from(KeyCode::Char('n')));
+        insta::assert_snapshot!(render(&app, 80, 24).backend());
+    }
+
     /// The log with its newest row selected and that event's picture: a
     /// burst in the middle of 80 ms, low in a band of 4 kHz.
     fn app_with_a_picture() -> App {
@@ -1133,7 +1174,7 @@ mod tests {
         // Tabs, counts, column names, then the rows.
         assert!(!reversed(3) && reversed(4) && !reversed(5));
         let text = render_text(&app, 100, 24);
-        assert!(text.contains("held, 0 new — Esc follows again"), "{text}");
+        assert!(text.contains("held, 0 more — Esc follows again"), "{text}");
     }
 
     #[test]

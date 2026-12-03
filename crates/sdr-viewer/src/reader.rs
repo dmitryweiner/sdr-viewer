@@ -8,10 +8,12 @@ use std::time::{Duration, Instant};
 
 use sdr_core::rate::RateMeter;
 use sdr_core::{Iq, IqRing, Source, SourceInfo, SpectrumFrame};
+use sdr_detect::novelty::Listening;
 use sdr_detect::{Alert, DensityMap, Event, Levels};
 use sdr_tui::fragment::Fragment;
 use sdr_tui::{Command, SourceState, SourceStatus};
 
+use crate::judge::Judge;
 use crate::pipeline::{Output, Pipeline};
 use crate::record::{self, Recorder, Step};
 
@@ -61,6 +63,11 @@ pub enum Kept {
     Event(Event),
     /// The user erased the log: delete what is kept.
     EraseAll,
+    /// The app began listening to a band: at the start, after a retune,
+    /// after the log was erased.
+    Band(Listening),
+    /// It listened to it until then, Unix milliseconds.
+    Until(u64),
 }
 
 /// Work on an event's samples that is not the reader's to do.
@@ -129,6 +136,9 @@ pub struct Sinks {
     pub ring: IqRing,
     /// Gets the samples cut out for an event, with what to do with them.
     pub jobs: Option<Sender<Job>>,
+    /// Judges the ended events before they go anywhere: whether each was
+    /// new. Only with a database, which keeps what is usual.
+    pub judge: Option<Judge>,
 }
 
 /// Reads until the source ends or fails, or `stop` is set, sending spectrum
@@ -147,6 +157,7 @@ pub fn run(
         events: store,
         mut ring,
         jobs,
+        mut judge,
     } = sinks;
     let started = Instant::now();
     let mut meter = RateMeter::new(REPORT_EVERY);
@@ -175,16 +186,28 @@ pub fn run(
         })
     };
     let share = |clipped: u64, seen: u64| clipped as f64 / seen.max(1) as f64;
-    let keep = |events: Vec<Event>| {
-        if let (Some(store), false) = (&store, events.is_empty()) {
-            let _ = store.send(events.into_iter().map(Kept::Event).collect());
+    let tell = |told: Vec<Kept>| {
+        if let (Some(store), false) = (&store, told.is_empty()) {
+            let _ = store.send(told);
         }
     };
+    let keep = |events: Vec<Event>| tell(events.into_iter().map(Kept::Event).collect());
+    // Samples read: the stream's time.
+    let mut samples = 0u64;
+    let rate = f64::from(source.info().sample_rate);
+    let stream_time = |samples: u64| Duration::from_secs_f64(samples as f64 / rate);
+    if let Some(judge) = &judge {
+        tell(vec![Kept::Band(judge.listening())]);
+    }
     while !stop.load(Ordering::Relaxed) {
         for command in commands.try_iter() {
             let done = match command {
                 Command::Tune(center_hz) => match source.tune(center_hz) {
                     Ok(()) => {
+                        if let Some(judge) = &mut judge {
+                            let band = judge.tuned(stream_time(samples), &source.info());
+                            tell(vec![Kept::Band(band)]);
+                        }
                         // What is held was another band; so is what is
                         // being recorded.
                         recorder.end_all(&mut steps);
@@ -230,9 +253,12 @@ pub fn run(
                     // Those the interface has not taken are erased too;
                     // the store has had them already, before this word.
                     events.clear();
-                    if let Some(store) = &store {
-                        let _ = store.send(vec![Kept::EraseAll]);
+                    let mut told = vec![Kept::EraseAll];
+                    // What was usual goes with what was heard.
+                    if let Some(judge) = &mut judge {
+                        told.push(Kept::Band(judge.erase(stream_time(samples))));
                     }
+                    tell(told);
                     Ok(None)
                 }
                 // The mesh's writer's, not the source's.
@@ -278,6 +304,7 @@ pub fn run(
                 break;
             }
             Ok(n) => {
+                samples += n as u64;
                 clipped += sdr_core::clip::clipped(&buf[..n]) as u64;
                 seen += n as u64;
                 ring.push(&buf[..n]);
@@ -325,6 +352,9 @@ pub fn run(
                         alerts.drain(..extra);
                     }
                 }
+                if let Some(judge) = &mut judge {
+                    judge.judge(&mut fresh);
+                }
                 keep(fresh.clone());
                 events.append(&mut fresh);
                 if !events.is_empty() {
@@ -338,6 +368,9 @@ pub fn run(
                     }
                 }
                 if meter.record(started.elapsed(), n as u64) {
+                    if let Some(judge) = &mut judge {
+                        tell(vec![Kept::Until(judge.until(stream_time(samples)))]);
+                    }
                     let _ = updates.try_send(Update::OpenEvents(pipeline.open_events()));
                     let state = status(
                         SourceState::Running,
@@ -361,7 +394,13 @@ pub fn run(
             }
         }
     }
-    keep(pipeline.finish());
+    let mut last = pipeline.finish();
+    let until = judge.as_mut().map(|judge| {
+        judge.judge(&mut last);
+        judge.until(stream_time(samples))
+    });
+    keep(last);
+    tell(until.map(Kept::Until).into_iter().collect());
     // What is being recorded ends with the reading.
     recorder.end_all(&mut steps);
     hand_steps(&mut steps, &ring, &source.info(), jobs.as_ref());
@@ -451,7 +490,7 @@ mod tests {
     use sdr_core::file::{FileSource, SampleFormat};
     use sdr_core::generator::{Generator, GeneratorConfig};
     use sdr_core::{GainChange, SourceError};
-    use sdr_detect::Rule;
+    use sdr_detect::{Rule, Verdict};
     use std::io::Cursor;
     use std::sync::mpsc::{Sender, channel, sync_channel};
 
@@ -619,8 +658,102 @@ mod tests {
     fn event_of(kept: Kept) -> Event {
         match kept {
             Kept::Event(event) => event,
-            Kept::EraseAll => panic!("nothing was erased"),
+            other => panic!("not an event: {other:?}"),
         }
+    }
+
+    /// 2026-11-12 14:00:00 UTC.
+    const AT_MS: u64 = 1_794_492_000_000;
+
+    /// Judges the demo scene's stream as begun at `AT_MS`, the app having
+    /// listened to its band for an hour yesterday at that time, and heard
+    /// its carrier then.
+    fn judge() -> Judge {
+        use sdr_detect::Novelty;
+        use sdr_detect::novelty::DAY_MS;
+        let mut usual = Novelty::default();
+        let yesterday = AT_MS - DAY_MS;
+        usual.listen(Listening {
+            from_ms: yesterday - 1_800_000,
+            until_ms: yesterday + 1_800_000,
+            low_hz: 432.72e6,
+            high_hz: 435.12e6,
+        });
+        usual.hear(yesterday, 433.495e6, 433.505e6);
+        let start = std::time::UNIX_EPOCH + Duration::from_millis(AT_MS);
+        Judge::new(usual, start, &demo().info())
+    }
+
+    #[test]
+    fn with_a_judge_events_go_out_judged_and_the_store_learns_where_the_app_listened() {
+        let (tx, rx) = sync_channel(1024);
+        let (_command_tx, command_rx) = channel();
+        let (store_tx, store_rx) = channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let sinks = Sinks {
+            judge: Some(judge()),
+            ..events_to(store_tx)
+        };
+        run(demo(), tx, command_rx, stop, sinks);
+        let stored: Vec<Kept> = store_rx.iter().flatten().collect();
+        let listening = Listening {
+            from_ms: AT_MS,
+            until_ms: AT_MS,
+            low_hz: 432.72e6,
+            high_hz: 435.12e6,
+        };
+        assert_eq!(stored[0], Kept::Band(listening));
+        // The burst was not there yesterday; the carrier was.
+        let events: Vec<&Event> = stored
+            .iter()
+            .filter_map(|kept| match kept {
+                Kept::Event(event) => Some(event),
+                _ => None,
+            })
+            .collect();
+        let verdicts: Vec<_> = events.iter().map(|event| event.novelty).collect();
+        assert_eq!(verdicts, [Some(Verdict::New), Some(Verdict::Usual)]);
+        // Listened to the end of the stream, 200 reads of 16k samples.
+        let end = AT_MS + 200 * CHUNK as u64 * 1000 / 2_400_000;
+        assert_eq!(stored.last(), Some(&Kept::Until(end)));
+        // The interface gets the verdicts too.
+        let ended: Vec<Event> = rx
+            .try_iter()
+            .filter_map(|update| match update {
+                Update::Events(events) => Some(events),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert_eq!(ended[0].novelty, Some(Verdict::New));
+    }
+
+    #[test]
+    fn with_a_judge_a_retune_and_erasing_are_bands_listened_to_anew() {
+        let (tx, _rx) = sync_channel(1024);
+        let (command_tx, command_rx) = channel();
+        let (store_tx, store_rx) = channel();
+        command_tx.send(Command::Tune(434.0e6)).unwrap();
+        command_tx.send(Command::EraseEvents).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let sinks = Sinks {
+            judge: Some(judge()),
+            ..events_to(store_tx)
+        };
+        run(Brief(demo().0, 1), tx, command_rx, stop, sinks);
+        let stored: Vec<Kept> = store_rx.iter().flatten().collect();
+        let band = |low_hz, high_hz| {
+            Kept::Band(Listening {
+                from_ms: AT_MS,
+                until_ms: AT_MS,
+                low_hz,
+                high_hz,
+            })
+        };
+        assert_eq!(stored[0], band(432.72e6, 435.12e6));
+        assert_eq!(stored[1], band(432.8e6, 435.2e6));
+        assert_eq!(stored[2], Kept::EraseAll);
+        assert_eq!(stored[3], band(432.8e6, 435.2e6));
     }
 
     #[test]
@@ -912,6 +1045,7 @@ mod tests {
             peak_hz: 434.2e6,
             peak_dbfs: -25.0,
             above_floor_db: 66.0,
+            novelty: None,
         }
     }
 
