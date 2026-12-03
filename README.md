@@ -283,12 +283,16 @@ status line says `sweeping` in place of the frequency) — a tenth of a
 second of each band would make only fragments of events — and the
 receiver's band is not counted as listened to. It sweeps the band of the
 table around the frequency being received (430–440 MHz around 433.92),
-or `--sweep LOW-HIGH` from the start. A recording cannot be swept: it
-cannot be retuned. Only this run is kept, in memory.
+one typed with `f`, one stepped to with `[` `]`, or `--sweep LOW-HIGH`
+from the start; the header names a band of the table. A new range while
+it sweeps is swept at once. A recording cannot be swept: it cannot be
+retuned. Only this run is kept, in memory.
 
 | Key | What |
 |---|---|
 | `s` | sweep the range; again, stop and listen where the receiver was before |
+| `f` | type a range: `430-440` in MHz, or with units (`430M-440M`, `1.2G-1.3G`) |
+| `[` `]` | the band of the table before, after — those at least 1 MHz wide, as far as the tuner reaches — and after the highest the tuner's whole 24–1766 MHz |
 | `←` `→` | move the cursor (`Shift`: faster; `Esc` puts it away) |
 | `Enter` | listen at the cursor: the sweep stops, the spectrum shows it |
 | `m` | start the picture afresh |

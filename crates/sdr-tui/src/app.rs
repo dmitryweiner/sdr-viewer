@@ -15,7 +15,7 @@ use crate::channels::ChannelsView;
 use crate::fragment::{Fragment, Picture};
 use crate::log::LogView;
 use crate::mesh::{Link, MeshView};
-use crate::panorama::PanoramaView;
+use crate::panorama::{PanoramaView, parse_range, step_range};
 use crate::period::{DELAYS, USUAL};
 use crate::spectrum::SpectrumView;
 
@@ -427,6 +427,9 @@ impl App {
                 self.commands.push(Command::Sweep(sweep));
             }
             KeyCode::Char('m') => self.panorama.clear(),
+            KeyCode::Char('f') => self.input = Some(String::new()),
+            KeyCode::Char('[') => self.set_panorama_range(step_range(self.panorama.range(), -1)),
+            KeyCode::Char(']') => self.set_panorama_range(step_range(self.panorama.range(), 1)),
             KeyCode::Enter => match self.panorama.cursor() {
                 Some(at) => {
                     let center_hz = self.panorama.hz(at);
@@ -793,13 +796,24 @@ impl App {
 
     /// Typing a frequency: digits, a point and a k/M/G suffix.
     fn on_input_key(&mut self, key: KeyEvent) {
+        // On the panorama a range is typed, elsewhere a frequency.
+        let range = self.screen == Screen::Panorama;
         let Some(typed) = &mut self.input else { return };
         match key.code {
             KeyCode::Char(c) if c.is_ascii_digit() || ".kKmMgG".contains(c) => typed.push(c),
+            KeyCode::Char('-') if range => typed.push('-'),
             KeyCode::Backspace => {
                 typed.pop();
             }
             KeyCode::Esc => self.input = None,
+            KeyCode::Enter if range => {
+                let typed = self.input.take().unwrap_or_default();
+                match parse_range(&typed) {
+                    Some(range) => self.set_panorama_range(range),
+                    None if typed.is_empty() => {}
+                    None => self.notice = Some(format!("not a range: {typed} (try 430-440)")),
+                }
+            }
             KeyCode::Enter => {
                 let typed = self.input.take().unwrap_or_default();
                 match parse_hz(&typed) {
@@ -809,6 +823,15 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// The panorama's range: a sweep going on goes on over the new one at
+    /// once; otherwise `s` sweeps it.
+    fn set_panorama_range(&mut self, (low_hz, high_hz): (f64, f64)) {
+        self.panorama.set_range(low_hz, high_hz);
+        if self.panorama.sweeping() {
+            self.commands.push(Command::Sweep(Some((low_hz, high_hz))));
         }
     }
 
@@ -1277,6 +1300,56 @@ mod tests {
         // A sweep begun elsewhere (`--sweep`) brings its range.
         app.on_sweep(Some((915e6, 921e6)));
         assert_eq!(app.panorama.range(), (915e6, 921e6));
+    }
+
+    #[test]
+    fn f_on_the_panorama_takes_a_range_typed_in_megahertz() {
+        let mut app = app();
+        press(&mut app, KeyCode::Char('7'));
+        press(&mut app, KeyCode::Char('f'));
+        for key in "902-928".chars() {
+            press(&mut app, KeyCode::Char(key));
+        }
+        assert_eq!(app.input.as_deref(), Some("902-928"));
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.panorama.range(), (902e6, 928e6));
+        // Not sweeping: `s` sweeps it.
+        assert!(app.commands.is_empty());
+        // Sweeping: the new range at once.
+        app.on_sweep(Some((902e6, 928e6)));
+        press(&mut app, KeyCode::Char('f'));
+        for key in "430M-440M".chars() {
+            press(&mut app, KeyCode::Char(key));
+        }
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.commands, [Command::Sweep(Some((430e6, 440e6)))]);
+        // What is not a range is said so.
+        press(&mut app, KeyCode::Char('f'));
+        press(&mut app, KeyCode::Char('4'));
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.notice.as_deref(), Some("not a range: 4 (try 430-440)"));
+        assert_eq!(app.panorama.range(), (430e6, 440e6));
+        // A frequency on the spectrum takes no dash.
+        press(&mut app, KeyCode::Char('1'));
+        press(&mut app, KeyCode::Char('f'));
+        press(&mut app, KeyCode::Char('-'));
+        assert_eq!(app.input.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn brackets_on_the_panorama_step_through_the_bands() {
+        let mut app = app();
+        press(&mut app, KeyCode::Char('7'));
+        assert_eq!(app.panorama.range(), (430e6, 440e6));
+        press(&mut app, KeyCode::Char(']'));
+        assert_eq!(app.panorama.range(), (433.05e6, 434.79e6));
+        press(&mut app, KeyCode::Char('['));
+        press(&mut app, KeyCode::Char('['));
+        assert_eq!(app.panorama.range(), (406.1e6, 470e6));
+        assert!(app.commands.is_empty());
+        app.on_sweep(Some((406.1e6, 470e6)));
+        press(&mut app, KeyCode::Char(']'));
+        assert_eq!(app.commands, [Command::Sweep(Some((430e6, 440e6)))]);
     }
 
     #[test]

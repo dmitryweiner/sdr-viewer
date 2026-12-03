@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use sdr_core::Hop;
 use sdr_core::bands::BANDS;
+use sdr_core::units::parse_hz;
 
 /// The range is kept in this many bins, whatever its width: more than
 /// any terminal's columns.
@@ -27,8 +28,16 @@ const DEFAULT_SPAN_HZ: f64 = 10e6;
 const MIN_BAND_HZ: f64 = 4e6;
 const MAX_BAND_HZ: f64 = 40e6;
 
-/// The lowest frequency an RTL-SDR's tuner reaches.
+/// The lowest and the highest frequency an RTL-SDR's tuner reaches.
 const LOWEST_HZ: f64 = 24e6;
+const HIGHEST_HZ: f64 = 1766e6;
+
+/// `[` and `]` step through the bands of the table at least this wide:
+/// narrower ones are a part of one piece.
+const MIN_STEP_BAND_HZ: f64 = 1e6;
+
+/// Bands whose edges are this close, in hertz, are one.
+const SAME_HZ: f64 = 1.0;
 
 /// One pass over the range: the strongest level per bin, none where it
 /// has not been measured yet.
@@ -204,6 +213,76 @@ impl PanoramaView {
     }
 }
 
+/// A range typed: "430-440" in megahertz, or with units as a frequency
+/// is typed ("430M-440M", "1.2G-1.3G"); the lower first.
+pub fn parse_range(text: &str) -> Option<(f64, f64)> {
+    let hz = |part: &str| {
+        let part = part.trim();
+        match part.chars().last()?.is_ascii_digit() {
+            true => part
+                .parse::<f64>()
+                .ok()
+                .filter(|mhz| mhz.is_finite())
+                .map(|mhz| mhz * 1e6),
+            false => parse_hz(part),
+        }
+    };
+    let (low, high) = text.split_once('-')?;
+    let (low, high) = (hz(low)?, hz(high)?);
+    (0.0 <= low && low < high).then_some((low, high))
+}
+
+/// The ranges `[` and `]` step through, from the lowest: the bands of the
+/// table at least `MIN_STEP_BAND_HZ` wide, as far as the tuner reaches,
+/// then the tuner's whole.
+pub fn ranges() -> Vec<(f64, f64, &'static str)> {
+    let mut ranges: Vec<(f64, f64, &'static str)> = BANDS
+        .iter()
+        .filter(|band| band.high_hz - band.low_hz >= MIN_STEP_BAND_HZ)
+        .filter(|band| band.low_hz < HIGHEST_HZ)
+        .map(|band| (band.low_hz, band.high_hz.min(HIGHEST_HZ), band.name))
+        .collect();
+    ranges.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    ranges.push((LOWEST_HZ, HIGHEST_HZ, "the whole tuner"));
+    ranges
+}
+
+/// The name of a range that is one of `ranges`.
+pub fn range_name(low_hz: f64, high_hz: f64) -> Option<&'static str> {
+    let same = |a: f64, b: f64| (a - b).abs() < SAME_HZ;
+    ranges()
+        .into_iter()
+        .find(|&(low, high, _)| same(low, low_hz) && same(high, high_hz))
+        .map(|(_, _, name)| name)
+}
+
+/// The range after `current` among `ranges` (`by` 1), or before it (-1),
+/// round from the end to the start; one not among them is placed by its
+/// lowest frequency.
+pub fn step_range((low_hz, high_hz): (f64, f64), by: isize) -> (f64, f64) {
+    let ranges = ranges();
+    let count = ranges.len() as isize;
+    let at = |index: isize| {
+        let (low, high, _) = ranges[index.rem_euclid(count) as usize];
+        (low, high)
+    };
+    let same = |a: f64, b: f64| (a - b).abs() < SAME_HZ;
+    if let Some(index) = ranges
+        .iter()
+        .position(|&(low, high, _)| same(low, low_hz) && same(high, high_hz))
+    {
+        return at(index as isize + by);
+    }
+    // Among the bands, in order; the whole tuner comes after them all.
+    let bands = &ranges[..ranges.len() - 1];
+    let after = bands.iter().position(|&(low, _, _)| low > low_hz);
+    let after = after.map_or(count - 1, |index| index as isize);
+    match by {
+        by if by > 0 => at(after + by - 1),
+        by => at(after + by),
+    }
+}
+
 /// "430.000–440.000 MHz": a range, its unit once.
 pub fn format_range(low_hz: f64, high_hz: f64) -> String {
     let low = sdr_core::units::format_hz(low_hz);
@@ -337,6 +416,54 @@ pub(crate) mod tests {
         // A piece outside the range leaves nothing.
         view.on_hop(&hop(0, 0, 430.0, None, 0.0));
         assert!(view.max_hold().iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn a_range_is_typed_in_megahertz_or_with_units() {
+        assert_eq!(parse_range("430-440"), Some((430e6, 440e6)));
+        assert_eq!(parse_range("433.05-434.79"), Some((433.05e6, 434.79e6)));
+        assert_eq!(parse_range("430M-440M"), Some((430e6, 440e6)));
+        assert_eq!(parse_range("1.2G-1300"), Some((1.2e9, 1.3e9)));
+        for wrong in ["440-430", "430", "430-", "-440", "a-b", ""] {
+            assert_eq!(parse_range(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn the_bands_a_megahertz_wide_and_the_whole_tuner_are_stepped_through() {
+        let ranges = ranges();
+        let names: Vec<&str> = ranges.iter().map(|range| range.2).collect();
+        assert!(names.contains(&"ISM 433 / LPD") && names.contains(&"ISM 915"));
+        // Narrower than a megahertz: inside a piece.
+        assert!(!names.contains(&"PMR446") && !names.contains(&"AIS"));
+        assert_eq!(names.last(), Some(&"the whole tuner"));
+        assert!(
+            ranges
+                .windows(2)
+                .take(ranges.len() - 2)
+                .all(|pair| pair[0].0 <= pair[1].0)
+        );
+        assert_eq!(range_name(915e6, 921e6), Some("ISM 915"));
+        assert_eq!(range_name(24e6, 1766e6), Some("the whole tuner"));
+        assert_eq!(range_name(915e6, 920e6), None);
+    }
+
+    #[test]
+    fn stepping_goes_to_the_band_before_or_after_and_round() {
+        // From a band of the table: its neighbours.
+        assert_eq!(step_range((430e6, 440e6), 1), (433.05e6, 434.79e6));
+        assert_eq!(step_range((433.05e6, 434.79e6), -1), (430e6, 440e6));
+        // From a range typed: by its lowest frequency.
+        assert_eq!(step_range((431e6, 432e6), 1), (433.05e6, 434.79e6));
+        assert_eq!(step_range((431e6, 432e6), -1), (430e6, 440e6));
+        // Round: after the whole tuner the lowest band, and back.
+        let first = ranges()[0];
+        assert_eq!(step_range((24e6, 1766e6), 1), (first.0, first.1));
+        assert_eq!(step_range((first.0, first.1), -1), (24e6, 1766e6));
+        // A band reaching beyond the tuner ends where it does; above every
+        // band the next is the whole tuner.
+        assert_eq!(step_range((1700e6, 1705e6), 1), (1710e6, 1766e6));
+        assert_eq!(step_range((1750e6, 1755e6), 1), (24e6, 1766e6));
     }
 
     #[test]

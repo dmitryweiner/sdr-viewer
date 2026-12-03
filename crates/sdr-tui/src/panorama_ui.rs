@@ -11,9 +11,9 @@ use sdr_core::units::format_hz;
 
 use crate::channels_ui::BUSY;
 use crate::density_ui::percent;
-use crate::panorama::{BINS, PanoramaView, format_range as span};
+use crate::panorama::{BINS, PanoramaView, format_range as span, range_name};
 use crate::spectrum::{BARS, bar_eighths, cursor_column, heat, level};
-use crate::spectrum_ui::{GUTTER, draw_scale};
+use crate::spectrum_ui::{BAND, GUTTER, draw_scale};
 
 /// How busy a column was, from never to always.
 const SHADES: [&str; 5] = ["·", "░", "▒", "▓", "█"];
@@ -21,7 +21,8 @@ const SHADES: [&str; 5] = ["·", "░", "▒", "▓", "█"];
 /// The scale reaches at least this far above its bottom.
 const MIN_SPAN_DB: f32 = 30.0;
 
-pub(crate) fn draw(frame: &mut Frame, view: &PanoramaView, area: Rect) {
+/// The panorama; `input`, a range being typed, takes the header's place.
+pub(crate) fn draw(frame: &mut Frame, view: &PanoramaView, input: Option<&str>, area: Rect) {
     let [header, body, axis] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Fill(1),
@@ -31,7 +32,10 @@ pub(crate) fn draw(frame: &mut Frame, view: &PanoramaView, area: Rect) {
     let width = usize::from(area.width.saturating_sub(GUTTER));
     let cursor = view.cursor().map(|at| cursor_column(at, width));
     let held = columns(view.max_hold(), width);
-    frame.render_widget(header_line(view, &held, cursor, width), header);
+    match input {
+        Some(typed) => frame.render_widget(input_line(typed), header),
+        None => frame.render_widget(header_line(view, &held, cursor, width), header),
+    }
     draw_axis(frame, view, cursor, axis);
     let Some(range) = scale(&held) else {
         let (low, high) = view.range();
@@ -72,7 +76,12 @@ fn header_line(
 ) -> Line<'static> {
     let dim = |text: &str| Span::raw(text.to_string()).dark_gray();
     let (low, high) = view.range();
-    let mut spans = vec![Span::raw(format!(" {}", span(low, high))).bold()];
+    let mut spans = Vec::new();
+    if let Some(name) = range_name(low, high) {
+        spans.push(Span::raw(format!(" {name}")).fg(BAND));
+        spans.push(dim(" ·"));
+    }
+    spans.push(Span::raw(format!(" {}", span(low, high))).bold());
     if let Some((pass, took)) = view.pass() {
         spans.push(dim(" · pass "));
         spans.push(Span::raw(pass.to_string()));
@@ -100,6 +109,14 @@ fn header_line(
         }
     }
     Line::from(spans)
+}
+
+fn input_line(typed: &str) -> Line<'static> {
+    Line::from(vec![
+        Span::raw(" range ").dark_gray(),
+        Span::raw(format!("{typed}▏")).bold(),
+        Span::raw("  e.g. 430-440 (MHz) · Enter takes it · Esc cancels").dark_gray(),
+    ])
 }
 
 /// The scale of the bars and the waterfall: from a little under the
