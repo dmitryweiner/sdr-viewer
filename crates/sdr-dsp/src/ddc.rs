@@ -116,8 +116,13 @@ fn sinc_taps(factor: usize) -> Vec<f32> {
 /// `RATE_PER_WIDTH` widths; above `LAST_FACTOR` × 2 a multiple of
 /// `LAST_FACTOR`, so that the second stage has its share.
 pub fn decimation_for(input_rate: u32, width_hz: f64) -> usize {
-    let wanted = (RATE_PER_WIDTH * width_hz).max(MIN_OUTPUT_RATE);
-    let most = (f64::from(input_rate) / wanted).floor().max(1.0) as usize;
+    decimation_to(input_rate, (RATE_PER_WIDTH * width_hz).max(MIN_OUTPUT_RATE))
+}
+
+/// The decimation that keeps the output at `least_rate` at least, out of
+/// `input_rate`; above `LAST_FACTOR` × 2 a multiple of `LAST_FACTOR`.
+pub fn decimation_to(input_rate: u32, least_rate: f64) -> usize {
+    let most = (f64::from(input_rate) / least_rate).floor().max(1.0) as usize;
     if most >= 2 * LAST_FACTOR {
         most / LAST_FACTOR * LAST_FACTOR
     } else {
@@ -144,7 +149,15 @@ impl Downconverter {
     /// For a signal `width_hz` wide at `offset_hz` from the centre of a
     /// band received at `input_rate`.
     pub fn new(input_rate: u32, offset_hz: f64, width_hz: f64) -> Self {
-        let decimation = decimation_for(input_rate, width_hz);
+        Self::with_decimation(input_rate, offset_hz, decimation_for(input_rate, width_hz))
+    }
+
+    /// For a band at `offset_hz` from the centre, at `least_rate` at least.
+    pub fn to_rate(input_rate: u32, offset_hz: f64, least_rate: f64) -> Self {
+        Self::with_decimation(input_rate, offset_hz, decimation_to(input_rate, least_rate))
+    }
+
+    fn with_decimation(input_rate: u32, offset_hz: f64, decimation: usize) -> Self {
         let last = decimation.min(LAST_FACTOR);
         let first = decimation / last;
         let turn = -std::f64::consts::TAU * offset_hz / f64::from(input_rate);
@@ -231,6 +244,18 @@ mod tests {
         assert_eq!(decimation_for(RATE, 2e6), 1);
         // A slow source keeps what it has.
         assert_eq!(decimation_for(250_000, 10e3), 5);
+    }
+
+    #[test]
+    fn a_band_keeps_at_least_the_rate_asked_for() {
+        assert_eq!(decimation_to(RATE, 250e3), 8);
+        let ddc = Downconverter::to_rate(RATE, 0.0, 250e3);
+        assert_eq!(ddc.output_rate(), 300_000.0);
+        assert_eq!(decimation_to(1_024_000, 250e3), 4);
+        assert_eq!(decimation_to(2_048_000, 250e3), 8);
+        // A source no faster than that keeps what it has.
+        assert_eq!(decimation_to(250_000, 250e3), 1);
+        assert_eq!(decimation_to(200_000, 250e3), 1);
     }
 
     #[test]

@@ -1,0 +1,14 @@
+[package]
+name = "sdr-decode"
+description = "Decoders: the bridge to rtl_433, which gets the samples of a window of the band and tells what it decoded."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sdr-core = { workspace = true }
+sdr-dsp = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
