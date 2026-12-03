@@ -51,17 +51,35 @@ impl Decimator {
         let taps = self.taps.len();
         let mut at = 0;
         while at + taps <= self.held.len() {
-            let window = &self.held[at..at + taps];
-            let (mut re, mut im) = (0.0f32, 0.0f32);
-            for (sample, tap) in window.iter().zip(&self.taps) {
-                re += sample.re * tap;
-                im += sample.im * tap;
-            }
-            out.push(Iq::new(re, im));
+            out.push(filtered(&self.held[at..at + taps], &self.taps));
             at += self.factor;
         }
         self.held.drain(..at);
     }
+}
+
+/// How many sums a filter's output is gathered in: one sum must wait for
+/// each addition before the next, so the CPU's lanes stood idle (the
+/// window of `rtl_433`'s bridge took 12.5 ns a sample on the Mac, 6.8 with
+/// these).
+const LANES: usize = 8;
+
+/// The sum of `window` weighted by `taps`, as long as it.
+fn filtered(window: &[Iq], taps: &[f32]) -> Iq {
+    let (mut re, mut im) = ([0.0f32; LANES], [0.0f32; LANES]);
+    let (samples, samples_left) = window.as_chunks::<LANES>();
+    let (weights, weights_left) = taps.as_chunks::<LANES>();
+    for (samples, weights) in samples.iter().zip(weights) {
+        for lane in 0..LANES {
+            re[lane] += samples[lane].re * weights[lane];
+            im[lane] += samples[lane].im * weights[lane];
+        }
+    }
+    for (lane, (sample, tap)) in samples_left.iter().zip(weights_left).enumerate() {
+        re[lane] += sample.re * tap;
+        im[lane] += sample.im * tap;
+    }
+    Iq::new(re.iter().sum(), im.iter().sum())
 }
 
 /// Taps of a third-order CIC filter decimating by `factor`: three moving
@@ -293,9 +311,15 @@ mod tests {
     #[test]
     #[ignore = "a measurement, not a check"]
     fn bench_downconverter() {
-        for width_hz in [10e3, 200e3] {
+        // A narrow signal, a wide one, and rtl_433's window (to 300 kS/s).
+        let made: [(f64, fn() -> Downconverter); 3] = [
+            (10e3, || Downconverter::new(RATE, 300e3, 10e3)),
+            (200e3, || Downconverter::new(RATE, 300e3, 200e3)),
+            (250e3, || Downconverter::to_rate(RATE, 300e3, 250e3)),
+        ];
+        for (width_hz, make) in made {
             let input = tone(305e3, 0.3, 0.5);
-            let mut ddc = Downconverter::new(RATE, 300e3, width_hz);
+            let mut ddc = make();
             let mut out = Vec::new();
             let started = std::time::Instant::now();
             for part in input.chunks(16 * 1024) {
