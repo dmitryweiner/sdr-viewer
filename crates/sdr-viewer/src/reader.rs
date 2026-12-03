@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError};
 use std::time::{Duration, Instant};
 
 use sdr_core::rate::RateMeter;
-use sdr_core::{Iq, IqRing, Source, SourceInfo, SpectrumFrame};
+use sdr_core::{Hop, Iq, IqRing, Source, SourceInfo, SpectrumFrame};
 use sdr_detect::novelty::Listening;
 use sdr_detect::{Alert, DensityMap, Event, Levels};
 use sdr_tui::fragment::Fragment;
@@ -16,6 +16,7 @@ use sdr_tui::{Command, SourceState, SourceStatus};
 use crate::judge::Judge;
 use crate::pipeline::{Output, Pipeline};
 use crate::record::{self, Recorder, Step};
+use crate::sweep::{Sweep, SweepClock};
 
 /// Samples per read: ~7 ms at 2.4 MS/s.
 const CHUNK: usize = 16 * 1024;
@@ -26,6 +27,9 @@ const REPORT_EVERY: Duration = Duration::from_millis(500);
 /// Ended events, and alerts, kept for an interface that is not taking
 /// them; beyond this the oldest are lost.
 const MAX_WAITING_EVENTS: usize = 10_000;
+
+/// The same for a sweep's pieces: some 6 kB each.
+const MAX_WAITING_HOPS: usize = 1_000;
 
 /// What the reader tells the interface.
 #[derive(Debug, PartialEq)]
@@ -54,6 +58,10 @@ pub enum Update {
     Mesh(sdr_mesh::update::MeshUpdate),
     /// The alerts' recordings have reached their limit: no more are made.
     RecordingsFull,
+    /// Pieces of the sweep's range, in the order they were measured.
+    Hops(Vec<Hop>),
+    /// The sweep of this range has begun; with none, it has stopped.
+    Sweep(Option<(f64, f64)>),
 }
 
 /// What the store is told, in the order it happened.
@@ -199,11 +207,20 @@ pub fn run(
     if let Some(judge) = &judge {
         tell(vec![Kept::Band(judge.listening())]);
     }
+    // The sweep going on, the pieces the interface has not taken, and
+    // the centre the sweep began from: where stopping it returns.
+    let mut sweep: Option<(Sweep, SweepClock)> = None;
+    let mut hops: Vec<Hop> = Vec::new();
+    let mut before_sweep = source.info().center_hz;
     while !stop.load(Ordering::Relaxed) {
         for command in commands.try_iter() {
             let done = match command {
                 Command::Tune(center_hz) => match source.tune(center_hz) {
                     Ok(()) => {
+                        // A sweep ends: the receiver listens there.
+                        if sweep.take().is_some() {
+                            let _ = updates.send(Update::Sweep(None));
+                        }
                         if let Some(judge) = &mut judge {
                             let band = judge.tuned(stream_time(samples), &source.info());
                             tell(vec![Kept::Band(band)]);
@@ -276,6 +293,56 @@ pub fn run(
                     pipeline.set_record(&band);
                     Ok(None)
                 }
+                Command::Sweep(Some((low_hz, high_hz))) => {
+                    let next_rate = source.info().sample_rate;
+                    let next = Sweep::new(low_hz, high_hz, next_rate);
+                    let from = source.info().center_hz;
+                    match source.tune(next.center()) {
+                        Ok(()) => {
+                            if sweep.is_none() {
+                                before_sweep = from;
+                                // What was going on ends where the sweep
+                                // begins, and so does listening there.
+                                let mut ended = pipeline.finish();
+                                if let Some(judge) = &mut judge {
+                                    judge.judge(&mut ended);
+                                    tell(vec![Kept::Until(judge.stop(stream_time(samples)))]);
+                                }
+                                keep(ended.clone());
+                                events.extend(ended);
+                                recorder.end_all(&mut steps);
+                                hand_steps(&mut steps, &ring, &source.info(), jobs.as_ref());
+                            }
+                            ring.clear();
+                            // Another range goes on with the same clock.
+                            let clock = match sweep.take() {
+                                Some((_, clock)) => clock,
+                                None => SweepClock::new(samples, next_rate, Instant::now()),
+                            };
+                            sweep = Some((next, clock));
+                            Ok(Some(Update::Sweep(Some((low_hz, high_hz)))))
+                        }
+                        Err(err) => Err(err.to_string()),
+                    }
+                }
+                // Back where the receiver was before the sweep.
+                Command::Sweep(None) => match sweep.take() {
+                    None => Ok(None),
+                    Some(_) => {
+                        let _ = updates.send(Update::Sweep(None));
+                        match source.tune(before_sweep) {
+                            Ok(()) => {
+                                if let Some(judge) = &mut judge {
+                                    let band = judge.tuned(stream_time(samples), &source.info());
+                                    tell(vec![Kept::Band(band)]);
+                                }
+                                ring.clear();
+                                Ok(Some(Update::Source(source.info())))
+                            }
+                            Err(err) => Err(err.to_string()),
+                        }
+                    }
+                },
             };
             // The answer to a key press must not get lost: wait for room.
             let _ = match done {
@@ -292,6 +359,9 @@ pub fn run(
                 if !events.is_empty() {
                     let _ = updates.send(Update::Events(events));
                 }
+                if !hops.is_empty() {
+                    let _ = updates.send(Update::Hops(hops));
+                }
                 let _ = updates.send(Update::OpenEvents(pipeline.open_events()));
                 // The end must not get lost either: wait for room.
                 let state = status(
@@ -307,68 +377,99 @@ pub fn run(
                 samples += n as u64;
                 clipped += sdr_core::clip::clipped(&buf[..n]) as u64;
                 seen += n as u64;
-                ring.push(&buf[..n]);
-                pipeline.push(&buf[..n], &source.info(), |output| match output {
-                    Output::Frame(frame, levels) => {
-                        let _ = updates.try_send(Update::Frame(frame, levels));
-                    }
-                    Output::Event(event) => fresh.push(event),
-                    Output::Density(map) => {
-                        let _ = updates.try_send(Update::Density(map));
-                    }
-                    Output::Alert(alert) => fresh_alerts.push(alert),
-                });
-                let recording = ring.capacity() > 0 && jobs.is_some();
-                for alert in &fresh_alerts {
-                    if recording {
-                        let recorded = recorder.on_alert(alert, ring.held(), &mut steps);
-                        if !recorded && !crowded_told {
-                            crowded_told = true;
-                            let why = format!(
-                                "alert on {} not recorded: {} recordings run already (told once)",
-                                alert.rule,
-                                record::AT_ONCE
-                            );
-                            let _ = updates.send(Update::Notice(why));
+                if let Some((active, clock)) = &mut sweep {
+                    // The detector and all that follows it stand still;
+                    // the stream's time goes on, with the clock's.
+                    let caught_up = clock.samples(samples, Instant::now());
+                    let skipped = n as u64 + (caught_up - samples);
+                    samples = caught_up;
+                    ring.skip(skipped);
+                    pipeline.skip(skipped);
+                    if let Some(hop) = active.push(&buf[..n], &source.info(), stream_time(samples))
+                    {
+                        hops.push(hop);
+                        if let Err(err) = source.tune(active.center()) {
+                            sweep = None;
+                            let _ =
+                                updates.send(Update::Notice(format!("the sweep stopped: {err}")));
+                            let _ = updates.send(Update::Sweep(None));
                         }
-                    } else if alert.record && !unrecorded_told {
-                        unrecorded_told = true;
-                        let why = "alerts are not recorded: no samples are held (--iq-buffer is 0)";
-                        let _ = updates.send(Update::Notice(why.into()));
                     }
-                }
-                alerts.append(&mut fresh_alerts);
-                if recorder.is_recording() {
-                    recorder.on_read(ring.held(), |number| pipeline.is_on(number), &mut steps);
-                }
-                hand_steps(&mut steps, &ring, &source.info(), jobs.as_ref());
-                if !alerts.is_empty() {
-                    let batch = Update::Alerts(std::mem::take(&mut alerts));
-                    if let Err(TrySendError::Full(Update::Alerts(waiting))) =
-                        updates.try_send(batch)
-                    {
-                        alerts = waiting;
-                        let extra = alerts.len().saturating_sub(MAX_WAITING_EVENTS);
-                        alerts.drain(..extra);
+                    if !hops.is_empty() {
+                        let batch = Update::Hops(std::mem::take(&mut hops));
+                        if let Err(TrySendError::Full(Update::Hops(waiting))) =
+                            updates.try_send(batch)
+                        {
+                            hops = waiting;
+                            let extra = hops.len().saturating_sub(MAX_WAITING_HOPS);
+                            hops.drain(..extra);
+                        }
                     }
-                }
-                if let Some(judge) = &mut judge {
-                    judge.judge(&mut fresh);
-                }
-                keep(fresh.clone());
-                events.append(&mut fresh);
-                if !events.is_empty() {
-                    let batch = Update::Events(std::mem::take(&mut events));
-                    if let Err(TrySendError::Full(Update::Events(waiting))) =
-                        updates.try_send(batch)
-                    {
-                        events = waiting;
-                        let extra = events.len().saturating_sub(MAX_WAITING_EVENTS);
-                        events.drain(..extra);
+                } else {
+                    ring.push(&buf[..n]);
+                    pipeline.push(&buf[..n], &source.info(), |output| match output {
+                        Output::Frame(frame, levels) => {
+                            let _ = updates.try_send(Update::Frame(frame, levels));
+                        }
+                        Output::Event(event) => fresh.push(event),
+                        Output::Density(map) => {
+                            let _ = updates.try_send(Update::Density(map));
+                        }
+                        Output::Alert(alert) => fresh_alerts.push(alert),
+                    });
+                    let recording = ring.capacity() > 0 && jobs.is_some();
+                    for alert in &fresh_alerts {
+                        if recording {
+                            let recorded = recorder.on_alert(alert, ring.held(), &mut steps);
+                            if !recorded && !crowded_told {
+                                crowded_told = true;
+                                let why = format!(
+                                    "alert on {} not recorded: {} recordings run already (told once)",
+                                    alert.rule,
+                                    record::AT_ONCE
+                                );
+                                let _ = updates.send(Update::Notice(why));
+                            }
+                        } else if alert.record && !unrecorded_told {
+                            unrecorded_told = true;
+                            let why =
+                                "alerts are not recorded: no samples are held (--iq-buffer is 0)";
+                            let _ = updates.send(Update::Notice(why.into()));
+                        }
+                    }
+                    alerts.append(&mut fresh_alerts);
+                    if recorder.is_recording() {
+                        recorder.on_read(ring.held(), |number| pipeline.is_on(number), &mut steps);
+                    }
+                    hand_steps(&mut steps, &ring, &source.info(), jobs.as_ref());
+                    if !alerts.is_empty() {
+                        let batch = Update::Alerts(std::mem::take(&mut alerts));
+                        if let Err(TrySendError::Full(Update::Alerts(waiting))) =
+                            updates.try_send(batch)
+                        {
+                            alerts = waiting;
+                            let extra = alerts.len().saturating_sub(MAX_WAITING_EVENTS);
+                            alerts.drain(..extra);
+                        }
+                    }
+                    if let Some(judge) = &mut judge {
+                        judge.judge(&mut fresh);
+                    }
+                    keep(fresh.clone());
+                    events.append(&mut fresh);
+                    if !events.is_empty() {
+                        let batch = Update::Events(std::mem::take(&mut events));
+                        if let Err(TrySendError::Full(Update::Events(waiting))) =
+                            updates.try_send(batch)
+                        {
+                            events = waiting;
+                            let extra = events.len().saturating_sub(MAX_WAITING_EVENTS);
+                            events.drain(..extra);
+                        }
                     }
                 }
                 if meter.record(started.elapsed(), n as u64) {
-                    if let Some(judge) = &mut judge {
+                    if let (Some(judge), None) = (&mut judge, &sweep) {
                         tell(vec![Kept::Until(judge.until(stream_time(samples)))]);
                     }
                     let _ = updates.try_send(Update::OpenEvents(pipeline.open_events()));
@@ -395,10 +496,14 @@ pub fn run(
         }
     }
     let mut last = pipeline.finish();
-    let until = judge.as_mut().map(|judge| {
-        judge.judge(&mut last);
-        judge.until(stream_time(samples))
-    });
+    // A sweep's last band was not listened to.
+    let until = judge
+        .as_mut()
+        .map(|judge| {
+            judge.judge(&mut last);
+            judge.until(stream_time(samples))
+        })
+        .filter(|_| sweep.is_none());
     keep(last);
     tell(until.map(Kept::Until).into_iter().collect());
     // What is being recorded ends with the reading.
@@ -487,6 +592,7 @@ fn hand_over(
 mod tests {
     use super::*;
     use crate::pipeline::FFT_SIZE;
+    use sdr_core::Hop;
     use sdr_core::file::{FileSource, SampleFormat};
     use sdr_core::generator::{Generator, GeneratorConfig};
     use sdr_core::{GainChange, SourceError};
@@ -547,6 +653,167 @@ mod tests {
         fn tune(&mut self, center_hz: f64) -> Result<(), SourceError> {
             self.0.tune(center_hz)
         }
+    }
+
+    /// Two passes of 430–440 MHz over the demo scene, and some.
+    fn sweeping() -> Brief {
+        Brief(Generator::new(GeneratorConfig::demo()), 110)
+    }
+
+    fn hops_of(got: &[Update]) -> Vec<&Hop> {
+        got.iter()
+            .filter_map(|update| match update {
+                Update::Hops(hops) => Some(hops),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
+    #[test]
+    fn a_sweep_measures_piece_after_piece_while_the_detector_stands_still() {
+        let range = (430e6, 440e6);
+        let (tx, rx) = sync_channel(1024);
+        let (command_tx, command_rx) = channel();
+        command_tx.send(Command::Sweep(Some(range))).unwrap();
+        run(
+            sweeping(),
+            tx,
+            command_rx,
+            Arc::new(AtomicBool::new(false)),
+            Sinks::default(),
+        );
+        let got: Vec<Update> = rx.try_iter().collect();
+        assert_eq!(got[0], Update::Sweep(Some(range)));
+        let hops = hops_of(&got);
+        let order: Vec<(u64, usize)> = hops.iter().map(|hop| (hop.pass, hop.index)).collect();
+        assert_eq!(
+            order[..8],
+            [
+                (0, 0),
+                (0, 1),
+                (0, 2),
+                (0, 3),
+                (0, 4),
+                (0, 5),
+                (1, 0),
+                (1, 1)
+            ]
+        );
+        // The carrier at 433.5 MHz in the second piece, 30 dB over the floor.
+        let carrier = hops[1].max_db.iter().copied().fold(f32::MIN, f32::max);
+        assert!(
+            carrier - hops[1].floor_db > 30.0,
+            "{carrier} over {}",
+            hops[1].floor_db
+        );
+        // Nothing of the detector's: no frames, no events.
+        assert!(!got.iter().any(|update| matches!(
+            update,
+            Update::Frame(..) | Update::Events(_) | Update::Alerts(_)
+        )));
+        // Each piece later in the stream than the one before.
+        assert!(hops.windows(2).all(|pair| pair[0].time < pair[1].time));
+    }
+
+    #[test]
+    fn stopping_a_sweep_returns_to_the_band_before_and_the_detector_goes_on() {
+        let commands = [Command::Sweep(Some((430e6, 440e6))), Command::Sweep(None)];
+        let got = updates_after(demo(), &commands);
+        assert_eq!(got[0], Update::Sweep(Some((430e6, 440e6))));
+        assert_eq!(got[1], Update::Sweep(None));
+        match &got[2] {
+            Update::Source(info) => assert_eq!(info.center_hz, 433.92e6),
+            other => panic!("{other:?}"),
+        }
+        assert!(got.iter().any(|update| matches!(update, Update::Frame(..))));
+        assert!(hops_of(&got).is_empty());
+    }
+
+    #[test]
+    fn tuning_ends_a_sweep_there() {
+        let commands = [Command::Sweep(Some((430e6, 440e6))), Command::Tune(434.0e6)];
+        let got = updates_after(demo(), &commands);
+        assert_eq!(got[1], Update::Sweep(None));
+        match &got[2] {
+            Update::Source(info) => assert_eq!(info.center_hz, 434.0e6),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_recording_cannot_sweep() {
+        let source = FileSource::new(
+            Cursor::new(vec![127u8; 100]),
+            SampleFormat::Cu8,
+            info(),
+            false,
+        );
+        let got = updates_after(source, &[Command::Sweep(Some((430e6, 440e6)))]);
+        assert_eq!(
+            got[0],
+            Update::Notice("not supported: a recording cannot be retuned".into())
+        );
+    }
+
+    #[test]
+    fn while_it_sweeps_nothing_is_listened_to_and_the_band_after_is() {
+        let (tx, _rx) = sync_channel(1024);
+        let (command_tx, command_rx) = channel();
+        let (store_tx, store_rx) = channel();
+        command_tx
+            .send(Command::Sweep(Some((430e6, 440e6))))
+            .unwrap();
+        let sinks = Sinks {
+            judge: Some(judge()),
+            ..events_to(store_tx)
+        };
+        run(
+            sweeping(),
+            tx,
+            command_rx,
+            Arc::new(AtomicBool::new(false)),
+            sinks,
+        );
+        let stored: Vec<Kept> = store_rx.iter().flatten().collect();
+        let listening = Listening {
+            from_ms: AT_MS,
+            until_ms: AT_MS,
+            low_hz: 432.72e6,
+            high_hz: 435.12e6,
+        };
+        // The band from the start, listened to until the sweep began at
+        // once; nothing after: the sweep's bands were not listened to.
+        assert_eq!(stored, [Kept::Band(listening), Kept::Until(AT_MS)]);
+        // Stopped, the band before is listened to again.
+        let (tx, _rx) = sync_channel(1024);
+        let (command_tx, command_rx) = channel();
+        let (store_tx, store_rx) = channel();
+        command_tx
+            .send(Command::Sweep(Some((430e6, 440e6))))
+            .unwrap();
+        command_tx.send(Command::Sweep(None)).unwrap();
+        let sinks = Sinks {
+            judge: Some(judge()),
+            ..events_to(store_tx)
+        };
+        run(
+            Brief(demo().0, 2),
+            tx,
+            command_rx,
+            Arc::new(AtomicBool::new(false)),
+            sinks,
+        );
+        let stored: Vec<Kept> = store_rx.iter().flatten().collect();
+        assert_eq!(
+            stored[..3],
+            [
+                Kept::Band(listening),
+                Kept::Until(AT_MS),
+                Kept::Band(listening)
+            ]
+        );
+        assert!(matches!(stored.last(), Some(Kept::Until(_))));
     }
 
     #[test]

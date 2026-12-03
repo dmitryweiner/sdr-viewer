@@ -69,6 +69,10 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
 - `cargo test --release -p sdr-core -p sdr-dsp -- --ignored --nocapture
   bench_` — cost of the generator, of the IQ ring and of the
   downconverter of an alert's recording per sample.
+- `cargo run --release -- [--rtlsdr …] --sweep 430M-440M` — the panorama
+  (screen 7) sweeping that range from the start; `--snapshot 160x45
+  --screen 7 --secs 10` prints it after the seconds (a range by
+  `--sweep`, or the band around `--center`).
 - `cargo run --release -- --mesh[=HOST[:PORT]]` — the Meshtastic pulse
   from `meshtasticd`'s API (4403); alone it opens no receiver, beside a
   file or `--rtlsdr` both run. The device's node answers the Mac too:
@@ -150,7 +154,12 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-03 `sdr-viewer` there is PR #44's build (novelty on the
+  Since 2026-12-03 `sdr-viewer` there is PR #45's build with the
+  sweep's clock (af71e51; its generator snapshot of 430–440 MHz there:
+  6 pieces, 0.4 s a pass, 3.0 s of samples in 3.0 s). Its first build
+  swept on the air there with `--snapshot --screen 7`, 430–440 and
+  902–928 MHz, at the user's word — the numbers are in "What costs what"
+  — and was replaced; PR #44's is `sdr-viewer.before-panorama` (novelty on the
   strip: with `--db test-strip.db` made "yesterday" by
   `novelty-yesterday.py`, the recording looped showed `65 with new`, `n`
   leaving those; removed after); PR #43's is `sdr-viewer.before-strip` (a channel's
@@ -250,17 +259,20 @@ A Cargo workspace under `crates/` (the plan's section 4 lists all eight;
 a crate is added in the phase that needs it):
 
 - `sdr-core` — `Source` trait (`read`, `tune`, `set_gain`,
-  `lost_samples`) and `Iq` samples; `clip` (samples at full scale); `generator` (seeded tones, gated bursts, noise), `file` (raw IQ
+  `lost_samples`) and `Iq` samples; `clip` (samples at full scale); `generator` (seeded tones, gated bursts, noise; a tone beyond its band is not heard, as a receiver's filters keep it out), `file` (raw IQ
   formats, looping), `pace` (real-time playback, `Clock` trait), `rate`
   (`RateMeter`), `units` (parse/format Hz), `bands` (`band_at`: the name of the band a
   frequency is in, from a table compiled in), `frame` (`SpectrumFrame`: dBFS
-  per bin, lowest frequency first), `ring` (`IqRing`: the newest samples
-  as `cu8` pairs, numbered from the start of the stream).
+  per bin, lowest frequency first; `Hop`: what a piece of a sweep
+  showed), `ring` (`IqRing`: the newest samples
+  as `cu8` pairs, numbered from the start of the stream; `skip` counts
+  those a sweep did not keep).
 - `sdr-dsp` — `ddc` (`Downconverter`: a signal moved to zero and
   narrowed — a third-order CIC's taps, then a Blackman sinc for the last
   factor of up to 4; `decimation_for` a width), `analyzer`: Hann window, FFT, power averaged over a number
   of blocks into one `SpectrumFrame` (2048 bins); `average`:
-  `FrameAverager`, fast frames into slow ones; `period`:
+  `FrameAverager`, fast frames into slow ones (`clear`); the analyser's
+  `skip` moves the time of the frames after samples not analysed; `period`:
   `autocorrelation` of an envelope (by FFT) and its `peaks` (the main
   period first, no multiples).
 - `sdr-detect` — `floor` (`NoiseFloor`: per-segment medians followed over
@@ -301,7 +313,8 @@ a crate is added in the phase that needs it):
   `record`, a band's rules); `sigmf::Meta`
   and `write_meta`, for samples written elsewhere as they come.
 - `sdr-rtl` — `RtlSource`: the RTL-SDR through `rtl-sdr-rs` (pure Rust on
-  `nusb`), queued transfers, gain along the tuner's own steps, retuning.
+  `nusb`), queued transfers, gain along the tuner's own steps, retuning;
+  samples of a driver's generation before the latest change are let go.
 - `sdr-mesh` — `meshtasticd`'s TCP API: `proto` (Meshtastic's protobuf
   files of `proto/`, tag v2.7.26, compiled by `build.rs` with `protox`
   and `prost-build`, no `protoc`), `frame` (0x94 0xC3 + length;
@@ -345,7 +358,10 @@ a crate is added in the phase that needs it):
   device metrics, the feed of texts (all, or one node's), the distance
   from the node itself, `erase` (the names kept for nodes heard again),
   the order and what is shown, the selection, the time scale of the wall
-  clock and its marks), `mesh_ui`.
+  clock and its marks), `mesh_ui`, `panorama` (`PanoramaView`: the
+  sweep's range in 4096 bins — max hold, how busy, 200 passes — the
+  cursor, `default_range` from the band table, `format_range`),
+  `panorama_ui`.
   Snapshot tests in
   `src/snapshots/`.
 - `sdr-viewer` — the binary: `cli` (arguments → source), `pipeline`
@@ -378,7 +394,9 @@ a crate is added in the phase that needs it):
   its thread, which plays it with `aplay`),
   `mesh` (the client's thread, its updates as `Update::Mesh`;
   `for_the_pulse`: the kept history as the view takes it; the pulse's
-  snapshot), `snapshot` (`--snapshot`), `main` (`Reception`: the
+  snapshot), `sweep` (`Sweep`: the range cut into pieces of 0.8 of the rate, each
+  measured after 5 ms for five 10 ms frames into a `Hop`; the next
+  centre to tune to), `snapshot` (`--snapshot`; screen 7 sweeps), `main` (`Reception`: the
   threads of a source; the terminal loop, redraws only when something
   changed, and once a second on the pulse; the mesh's updates handed on
   to its writer, and at the end the time the app quit).
@@ -392,6 +410,21 @@ a crate is added in the phase that needs it):
   status and drops what the UI has no room for.
 - Sources that are not hardware are wrapped in `Paced`; hardware paces
   itself.
+- A sweep is the reader's mode (`Command::Sweep`): while it runs the
+  pipeline and the IQ ring only count the samples (`skip`), so the
+  stream's time — and the wall clock of events after it — goes on; the
+  events going on end where it begins, recordings end, and the novelty
+  detector's band is not listened to (`Judge::stop`, no `Kept::Until`)
+  until a retune or the stop's return (`Judge::tuned`). A `Tune` ends a
+  sweep there; `Sweep(None)` returns to where it began. The reader says
+  each start and stop (`Update::Sweep`) and hands the pieces over like
+  events (`Update::Hops`, kept until the interface has room). While it
+  sweeps the stream's time is the samples' or the clock's, whichever is
+  ahead (`SweepClock`): an RTL-SDR's retune takes some 75 ms without
+  samples, which the events after the sweep must not lose.
+- After a retune or a gain change the RTL-SDR's samples of the earlier
+  setting are let go (the driver's generation), so no frame or piece
+  mixes two bands.
 - Overload is counted on the samples (a part at ±1.0, an 8-bit
   receiver's bytes 0 and 255), never guessed from the spectrum.
 - Levels are dBFS: a full-scale tone on a bin reads 0. Power is averaged,
@@ -567,6 +600,8 @@ Measured on the dev Mac (Apple Silicon), release build:
 | Alerts on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, `smoke.py --keys 1`, twice each; a rule over the whole ISM band, met ~60 times a second: 608 alerts in 10 s) | 38 → **41%** of a core both times: the open events held against the rules 100 times a second, and `aplay` twice. Without rules nothing is checked |
 | Recording on an alert on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, `smoke.py --keys 1`, twice each) | no rule 38 and 39%; one LPD channel recorded (a file every 2.92 s, one at a time) **42%** both times; a rule recording the whole ISM band, four at once all the time (`record::AT_ONCE`) **86 and 87%**, a fifth of it in the kernel (sys 0.5 → 2.3 s: a copy of every read per recording, and their allocations). On the Mac the downconverter alone is 5.7 ns a sample for a narrow band (`bench_downconverter`), 21.5 for 200 kHz |
 | The novelty detector's usual picture at the start (a day of an LPD-like band: 7 million events in a 457 MB `events.db`) | `SELECT DISTINCT` of their buckets and cells over the events: 1.4 s on the Mac, so 5–10 times that on the CM4 and a week's more — hence the `heard` table, written beside the events: 11 201 rows for that day, read in a moment |
+| The panorama with the generator (Mac, `--snapshot --screen 7`) | 430–440 MHz: 6 pieces, 0.4 s a pass; 24–1766 MHz: 908 pieces, 56 s a pass (a piece is 62 ms of samples: 5 to settle, 50 measured, the reads' rounding). The app sweeping 430–440 MHz at 120×40: 11% of one core |
+| The panorama with the RTL-SDR on the CM4 (`sdr-viewer-rx.sh --gain 30 --sweep … --snapshot 160x45 --screen 7 --secs 20`, 430–440 and 902–928 MHz) | 325 pieces in 20 s of samples, some 44 s of the app's run (51.5 s with the hub's switch and the device's opening): **some 135 ms a piece**, 62 of samples and some 75 of the driver's retune (cancelling its transfers, the tuner's registers, the buffer's reset). So 430–440 MHz some 0.8 s a pass, 902–928 some 1.9 s, the whole tuner some 2 minutes. Nothing lost. Two runs need the hub back at 12M between them: 8 s was not enough once ("the hub did not come up at 480M") — wait for `sdr-hub-speed status` |
 | `sdr-mesh`'s protobuf types (`build.rs`: `protox` + `prost-build`, ~10 500 lines of Rust) | ~10 s on a clean debug build of the crate; nothing on later builds unless `proto/` changes |
 | The Meshtastic pulse on the Mac (`smoke.py --keys $'6\x1b[B\x1b[B-+?1' --secs 8 -- --mesh=192.168.1.246`, the device's node over the LAN) | 0% of one core, 23 KiB to the terminal in 8 s |
 | The Meshtastic pulse on the CM4 (`smoke.py --keys 6`, and with two downs, 160×45, 15 s, `-- --mesh=127.0.0.1`; 17 nodes) | **0%** of a core (0.05 s in 15 s), 16–17 KiB to the terminal |

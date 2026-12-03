@@ -28,6 +28,8 @@ pub struct Judge {
     /// retune.
     band: Band,
     band_before: Option<Band>,
+    /// It listens to the band; not while a sweep goes over others.
+    listening: bool,
 }
 
 impl Judge {
@@ -40,6 +42,7 @@ impl Judge {
             stream_start_ms: since.as_millis() as u64,
             band: band(source, Duration::ZERO),
             band_before: None,
+            listening: true,
         };
         judge.usual.listen(judge.listening());
         judge
@@ -60,7 +63,10 @@ impl Judge {
     /// The source was retuned at stream time `at`: from then on the app
     /// listens to its new band, which is returned.
     pub fn tuned(&mut self, at: Duration, source: &SourceInfo) -> Listening {
-        self.usual.listened_until(self.wall_ms(at));
+        if self.listening {
+            self.usual.listened_until(self.wall_ms(at));
+        }
+        self.listening = true;
         self.band_before = Some(self.band);
         self.band = band(source, at);
         let listening = self.listening();
@@ -72,7 +78,18 @@ impl Judge {
     /// wall clock.
     pub fn until(&mut self, at: Duration) -> u64 {
         let until = self.wall_ms(at);
-        self.usual.listened_until(until);
+        if self.listening {
+            self.usual.listened_until(until);
+        }
+        until
+    }
+
+    /// The app stops listening to its band at stream time `at` — a sweep
+    /// goes over others — until it is `tuned` again; when that was by
+    /// the wall clock.
+    pub fn stop(&mut self, at: Duration) -> u64 {
+        let until = self.until(at);
+        self.listening = false;
         until
     }
 
@@ -251,6 +268,20 @@ mod tests {
         let tomorrow = AT_MS + DAY_MS;
         assert_eq!(judge.usual.listened_ms(433.92e6, tomorrow), 1_800_000);
         assert_eq!(judge.usual.listened_ms(446.0e6, tomorrow), 1_800_000);
+    }
+
+    #[test]
+    fn a_sweep_is_no_listening_and_the_band_after_it_is_listened_to_from_then() {
+        let mut judge = Judge::new(Novelty::default(), at(), &source(433.92e6));
+        assert_eq!(judge.stop(ms(600_000)), AT_MS + 600_000);
+        // While it sweeps, the band before goes on no longer.
+        judge.until(ms(1_800_000));
+        let back = judge.tuned(ms(2_400_000), &source(433.92e6));
+        assert_eq!(back.from_ms, AT_MS + 2_400_000);
+        judge.until(ms(3_000_000));
+        let tomorrow = AT_MS + 40 * 60_000 + DAY_MS;
+        // 10 minutes before the sweep, 10 after it, within the hour around.
+        assert_eq!(judge.usual.listened_ms(433.92e6, tomorrow), 1_200_000);
     }
 
     #[test]

@@ -42,6 +42,9 @@ pub struct RtlSource {
     /// The transfer being handed out and how much of it is already gone.
     bytes: Vec<u8>,
     taken: usize,
+    /// The driver's count of changes made: samples of an earlier one,
+    /// received before the latest retune or gain took effect, are let go.
+    generation: u64,
 }
 
 impl RtlSource {
@@ -80,6 +83,7 @@ impl RtlSource {
             gain,
             bytes: Vec::new(),
             taken: 0,
+            generation: 0,
         })
     }
 }
@@ -105,10 +109,15 @@ impl Source for RtlSource {
         // read as the end of the stream.
         while self.bytes.len() - self.taken < 2 {
             match self.stream.recv() {
-                Some(Ok(AsyncReadEvent::Samples { data, .. })) => {
+                Some(Ok(AsyncReadEvent::Samples { generation, data }))
+                    if generation >= self.generation =>
+                {
                     self.bytes = data;
                     self.taken = 0;
                 }
+                // Received before the change: a sweep must not take
+                // another band's samples for its piece's.
+                Some(Ok(AsyncReadEvent::Samples { .. })) => {}
                 // A retune took effect; the samples after it follow.
                 Some(Ok(_)) => {}
                 Some(Err(err)) => return Err(device_error(err)),
@@ -124,10 +133,12 @@ impl Source for RtlSource {
 
     fn tune(&mut self, center_hz: f64) -> Result<(), SourceError> {
         let center = checked_center(center_hz)?;
-        self.stream
+        self.generation = self
+            .stream
             .control_handle()
             .set_center_freq(center)
             .map_err(device_error)?;
+        self.drop_held();
         self.info.center_hz = center_hz;
         Ok(())
     }
@@ -137,10 +148,12 @@ impl Source for RtlSource {
             GainChange::Auto => None,
             GainChange::Step(by) => stepped_gain(&self.steps, self.gain, by),
         };
-        self.stream
+        self.generation = self
+            .stream
             .control_handle()
             .set_tuner_gain(tuner_gain(gain))
             .map_err(device_error)?;
+        self.drop_held();
         self.gain = gain;
         self.info.description = describe(&self.tuner, gain);
         Ok(())
@@ -150,6 +163,14 @@ impl Source for RtlSource {
         // The driver's worker drops a whole transfer when its queue to
         // us is full.
         self.stream.dropped_chunks() * (TRANSFER_BYTES / 2) as u64
+    }
+}
+
+impl RtlSource {
+    /// Lets go of what is left of a transfer received before a change.
+    fn drop_held(&mut self) {
+        self.bytes.clear();
+        self.taken = 0;
     }
 }
 

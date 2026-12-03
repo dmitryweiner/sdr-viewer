@@ -72,6 +72,14 @@ impl IqRing {
         self.held = 0;
     }
 
+    /// Counts `count` samples that were not kept — the stream went on
+    /// elsewhere — and forgets what is held: those after them are not its
+    /// neighbours.
+    pub fn skip(&mut self, count: u64) {
+        self.held = 0;
+        self.next += count;
+    }
+
     /// The numbers of the samples held.
     pub fn held(&self) -> Range<u64> {
         self.next - self.held as u64..self.next
@@ -169,6 +177,16 @@ mod tests {
         ring.push(&ramp(3, 2));
         assert_eq!(ring.held(), 3..5);
         assert_eq!(ring.copy(0..9), [[3, 252], [4, 251]]);
+    }
+
+    #[test]
+    fn skipping_counts_samples_that_were_never_held() {
+        let mut ring = IqRing::new(8);
+        ring.push(&[Iq::new(0.0, 0.0); 5]);
+        ring.skip(100);
+        assert_eq!(ring.held(), 105..105);
+        ring.push(&[Iq::new(0.0, 0.0); 3]);
+        assert_eq!(ring.held(), 105..108);
     }
 
     #[test]

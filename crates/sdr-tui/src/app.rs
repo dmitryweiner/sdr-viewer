@@ -15,6 +15,7 @@ use crate::channels::ChannelsView;
 use crate::fragment::{Fragment, Picture};
 use crate::log::LogView;
 use crate::mesh::{Link, MeshView};
+use crate::panorama::PanoramaView;
 use crate::period::{DELAYS, USUAL};
 use crate::spectrum::SpectrumView;
 
@@ -164,6 +165,9 @@ pub enum Command {
     RemoveRule(Rule),
     /// The rules of this one's band record as it does, or not: `R`.
     RecordRule(Rule),
+    /// Sweep this range, lowest and highest hertz, again and again; or,
+    /// with none, stop and listen where the receiver was before.
+    Sweep(Option<(f64, f64)>),
 }
 
 pub struct App {
@@ -185,6 +189,8 @@ pub struct App {
     /// How often each frequency was at each level; comes only while its
     /// screen is open.
     pub density: Option<DensityMap>,
+    /// The sweep's range and what it showed.
+    pub panorama: PanoramaView,
     /// Asked of the source and not yet sent; the main loop drains it.
     pub commands: Vec<Command>,
     /// The frequency being typed after `f`.
@@ -217,7 +223,6 @@ impl App {
             screen: Screen::Spectrum,
             help: false,
             quit: false,
-            source,
             status: SourceStatus::new(SourceState::Running, 0.0),
             spectrum: SpectrumView::default(),
             log: LogView::default(),
@@ -226,13 +231,32 @@ impl App {
             alerts: AlertsView::default(),
             delays: None,
             density: None,
+            panorama: PanoramaView::around(source.center_hz),
             commands: Vec::new(),
             input: None,
             notice: None,
             done: None,
             picture: None,
             armed: None,
+            source,
         }
+    }
+
+    /// Pieces of the sweep's range, as they were measured.
+    pub fn on_hops(&mut self, hops: Vec<sdr_core::Hop>) {
+        for hop in &hops {
+            self.panorama.on_hop(hop);
+        }
+    }
+
+    /// The sweep of a range has begun, or, with none, it has stopped.
+    pub fn on_sweep(&mut self, range: Option<(f64, f64)>) {
+        if let Some((low_hz, high_hz)) = range
+            && self.panorama.range() != (low_hz, high_hz)
+        {
+            self.panorama.set_range(low_hz, high_hz);
+        }
+        self.panorama.set_sweeping(range.is_some());
     }
 
     pub fn on_key(&mut self, key: KeyEvent) {
@@ -365,6 +389,9 @@ impl App {
             KeyCode::Esc if self.screen == Screen::Mesh && self.mesh.selected().is_some() => {
                 self.mesh.release();
             }
+            KeyCode::Esc if self.screen == Screen::Panorama && self.panorama.cursor().is_some() => {
+                self.panorama.release_cursor();
+            }
             KeyCode::Esc if self.spectrum.cursor.is_some() => self.spectrum.cursor = None,
             KeyCode::Esc => self.quit = true,
             KeyCode::Char('?') => self.help = !self.help,
@@ -379,6 +406,35 @@ impl App {
             _ if self.screen == Screen::Density => self.on_density_key(key),
             _ if self.screen == Screen::Log => self.on_log_key(key),
             _ if self.screen == Screen::Mesh => self.on_mesh_key(key),
+            _ if self.screen == Screen::Panorama => self.on_panorama_key(key),
+            _ => {}
+        }
+    }
+
+    fn on_panorama_key(&mut self, key: KeyEvent) {
+        let step = if key.modifiers.contains(KeyModifiers::SHIFT) {
+            CURSOR_LEAP
+        } else {
+            CURSOR_STEP
+        };
+        match key.code {
+            KeyCode::Left => self.panorama.move_cursor(-step),
+            KeyCode::Right => self.panorama.move_cursor(step),
+            // The reader says when it has begun or stopped.
+            KeyCode::Char('s') => {
+                let range = self.panorama.range();
+                let sweep = (!self.panorama.sweeping()).then_some(range);
+                self.commands.push(Command::Sweep(sweep));
+            }
+            KeyCode::Char('m') => self.panorama.clear(),
+            KeyCode::Enter => match self.panorama.cursor() {
+                Some(at) => {
+                    let center_hz = self.panorama.hz(at);
+                    self.tune(center_hz);
+                    self.screen = Screen::Spectrum;
+                }
+                None => self.notice = Some("put the cursor where to listen first: ← →".into()),
+            },
             _ => {}
         }
     }
@@ -1201,6 +1257,59 @@ mod tests {
         assert_eq!(app.notice, None);
         press(&mut app, KeyCode::Char('n'));
         assert_eq!(app.log.rows().len(), 3);
+    }
+
+    #[test]
+    fn s_on_the_panorama_sweeps_its_range_and_again_stops_it() {
+        let mut app = app();
+        press(&mut app, KeyCode::Char('7'));
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(app.commands, [Command::Sweep(Some((430e6, 440e6)))]);
+        // Sweeping is what the reader says.
+        assert!(!app.panorama.sweeping());
+        app.on_sweep(Some((430e6, 440e6)));
+        assert!(app.panorama.sweeping());
+        app.commands.clear();
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(app.commands, [Command::Sweep(None)]);
+        app.on_sweep(None);
+        assert!(!app.panorama.sweeping());
+        // A sweep begun elsewhere (`--sweep`) brings its range.
+        app.on_sweep(Some((915e6, 921e6)));
+        assert_eq!(app.panorama.range(), (915e6, 921e6));
+    }
+
+    #[test]
+    fn enter_on_the_panorama_listens_at_the_cursor() {
+        let mut app = app();
+        press(&mut app, KeyCode::Char('7'));
+        press(&mut app, KeyCode::Enter);
+        assert!(app.commands.is_empty());
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("put the cursor where to listen first: ← →")
+        );
+        press(&mut app, KeyCode::Right);
+        app.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.commands, [Command::Tune(434.5e6)]);
+        assert_eq!(app.screen, Screen::Spectrum);
+        // Esc puts the cursor away before it quits.
+        press(&mut app, KeyCode::Char('7'));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.panorama.cursor(), None);
+        assert!(!app.quit);
+    }
+
+    #[test]
+    fn pieces_fill_the_panorama_and_m_starts_it_afresh() {
+        use crate::panorama::tests::hop;
+        let mut app = app();
+        app.on_hops(vec![hop(0, 0, 430.0, Some((431.0, -40.0)), 0.1)]);
+        assert!(app.panorama.max_hold().iter().any(Option::is_some));
+        press(&mut app, KeyCode::Char('7'));
+        press(&mut app, KeyCode::Char('m'));
+        assert!(app.panorama.max_hold().iter().all(Option::is_none));
     }
 
     #[test]

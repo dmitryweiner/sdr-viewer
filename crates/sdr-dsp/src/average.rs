@@ -21,6 +21,13 @@ impl FrameAverager {
         }
     }
 
+    /// Drops the group being gathered: the frames after it are not of
+    /// the same stretch of the stream.
+    pub fn clear(&mut self) {
+        self.sum = None;
+        self.summed = 0;
+    }
+
     pub fn push(&mut self, frame: &SpectrumFrame) -> Option<SpectrumFrame> {
         let same_band = |sum: &SpectrumFrame| {
             sum.center_hz == frame.center_hz
@@ -87,6 +94,17 @@ mod tests {
         assert!((out.power_db[1] + 50.0).abs() < 0.01, "{out:?}");
         // The next group starts clean.
         assert_eq!(averager.push(&frame(50, 1e6, &[-30.0, -30.0])), None);
+    }
+
+    #[test]
+    fn clearing_starts_the_group_again() {
+        let mut averager = FrameAverager::new(2);
+        assert_eq!(averager.push(&frame(0, 100e6, &[-10.0])), None);
+        averager.clear();
+        assert_eq!(averager.push(&frame(50, 100e6, &[-20.0])), None);
+        let out = averager.push(&frame(60, 100e6, &[-20.0])).unwrap();
+        assert_eq!(out.time, Duration::from_millis(50));
+        assert!((out.power_db[0] + 20.0).abs() < 0.01);
     }
 
     #[test]

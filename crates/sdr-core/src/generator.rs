@@ -77,6 +77,9 @@ struct ToneState {
     phasor: Complex64,
     /// The turn per sample at the current centre frequency.
     rotation: Complex64,
+    /// Within the band received: a receiver's filters keep out what is
+    /// beyond it, which sampling would otherwise fold into it.
+    heard: bool,
     gate: Option<GateState>,
 }
 
@@ -103,6 +106,7 @@ impl Generator {
                 amplitude: 10f32.powf(tone.level_dbfs / 20.0),
                 phasor: Complex64::new(1.0, 0.0),
                 rotation: Complex64::new(1.0, 0.0),
+                heard: true,
                 gate: tone.gate.map(|gate| GateState {
                     period: ((gate.period_s * rate).round() as u64).max(1),
                     on: (gate.on_s * rate).round() as u64,
@@ -128,8 +132,10 @@ impl Generator {
     fn update_rotations(&mut self) {
         let rate = f64::from(self.config.sample_rate);
         for (state, tone) in self.tones.iter_mut().zip(&self.config.tones) {
-            let step = std::f64::consts::TAU * (tone.freq_hz - self.config.center_hz) / rate;
+            let offset = tone.freq_hz - self.config.center_hz;
+            let step = std::f64::consts::TAU * offset / rate;
             state.rotation = Complex64::from_polar(1.0, step);
+            state.heard = offset.abs() < rate / 2.0;
         }
     }
 
@@ -151,7 +157,7 @@ impl Generator {
             if renormalize {
                 tone.phasor /= tone.phasor.norm();
             }
-            if on {
+            if on && tone.heard {
                 sample += Iq::new(tone.phasor.re as f32, tone.phasor.im as f32) * tone.amplitude;
             }
             tone.phasor *= tone.rotation;
@@ -342,6 +348,16 @@ mod tests {
         assert_eq!(generator.info().center_hz, CENTER + 150_000.0);
         let samples = take(&mut generator, 10_000);
         assert!((frequency_offset(&samples) + 50_000.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_tone_beyond_the_band_is_not_heard_until_it_is_tuned_to() {
+        let far = CENTER + 1.5 * f64::from(RATE);
+        let mut generator = Generator::new(config(None, vec![tone(far, 0.0)]));
+        assert!(take(&mut generator, 1000).iter().all(|s| s.norm() == 0.0));
+        generator.tune(far - 100_000.0).unwrap();
+        let samples = take(&mut generator, 10_000);
+        assert!((frequency_offset(&samples) - 100_000.0).abs() < 1.0);
     }
 
     #[test]

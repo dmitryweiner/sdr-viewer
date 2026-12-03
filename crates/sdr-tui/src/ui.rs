@@ -60,6 +60,12 @@ const MESH_KEYS: [(&str, &str); 6] = [
     ("X, X", "erase every node: those heard again come back"),
 ];
 
+const PANORAMA_KEYS: [(&str, &str); 3] = [
+    ("s", "sweep the range; again, back where it listened before"),
+    ("←, →", "move the cursor (Shift: faster)"),
+    ("Enter", "listen at the cursor"),
+];
+
 const LOG_KEYS: [(&str, &str); 8] = [
     ("↑, ↓", "select an event (PgUp, PgDn, Home, End)"),
     ("+, -", "raise, lower the level that hides weak events"),
@@ -80,11 +86,12 @@ fn keys(screen: Screen) -> Vec<(&'static str, &'static str)> {
         Screen::Periodicity => &PERIOD_KEYS,
         Screen::Log => &LOG_KEYS,
         Screen::Mesh => &MESH_KEYS,
+        Screen::Panorama => &PANORAMA_KEYS,
         _ => &[],
     };
     let m = match screen {
         Screen::Spectrum => Some(("m", "reset max hold")),
-        Screen::Density => Some(("m", "start the picture afresh")),
+        Screen::Density | Screen::Panorama => Some(("m", "start the picture afresh")),
         _ => None,
     };
     own.iter().copied().chain(m).chain(KEYS).collect()
@@ -103,10 +110,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     ])
     .areas(area);
     frame.render_widget(tab_bar(app.screen), tabs);
-    let sdr_screen = !matches!(
-        app.screen,
-        Screen::Mesh | Screen::Panorama | Screen::Decoders
-    );
+    let sdr_screen = !matches!(app.screen, Screen::Mesh | Screen::Decoders);
     match app.screen {
         screen if sdr_screen && app.status.state == SourceState::Off => {
             frame.render_widget(no_receiver(screen), body);
@@ -128,6 +132,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         }
         Screen::Log => crate::log_ui::draw(frame, &app.log, app.picture(), body),
         Screen::Mesh => crate::mesh_ui::draw(frame, &app.mesh, body),
+        Screen::Panorama => crate::panorama_ui::draw(frame, &app.panorama, body),
         screen => frame.render_widget(placeholder(screen), body),
     }
     draw_status(frame, app, status);
@@ -240,10 +245,22 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
             SourceState::Off => Span::raw("no receiver").yellow(),
         },
     };
+    // While it sweeps, the receiver is all over the range.
+    let tuned = match app.panorama.sweeping() {
+        true => {
+            let (low, high) = app.panorama.range();
+            Span::raw(format!(
+                "sweeping {}",
+                crate::panorama::format_range(low, high)
+            ))
+            .yellow()
+        }
+        false => Span::raw(format_hz(app.source.center_hz)),
+    };
     let mut left = vec![
         Span::raw(app.source.description.clone()).bold(),
         separator(),
-        Span::raw(format_hz(app.source.center_hz)),
+        tuned,
         separator(),
         Span::raw(format_rate(f64::from(app.source.sample_rate))),
         separator(),
@@ -631,7 +648,11 @@ mod tests {
                 screen == Screen::Spectrum || screen == Screen::Density
             );
             assert_eq!(has("reset max hold"), screen == Screen::Spectrum);
-            assert_eq!(has("start the picture afresh"), screen == Screen::Density);
+            assert_eq!(
+                has("start the picture afresh"),
+                screen == Screen::Density || screen == Screen::Panorama
+            );
+            assert_eq!(has("sweep the range"), screen == Screen::Panorama);
             assert_eq!(has("seconds to a column"), screen == Screen::Channels);
             assert_eq!(has("shorter, longer delays"), screen == Screen::Periodicity);
             assert_eq!(has("sort by time"), screen == Screen::Log);
@@ -708,6 +729,77 @@ mod tests {
         insta::assert_snapshot!(terminal.backend());
         app.on_key(KeyEvent::from(KeyCode::Char('n')));
         insta::assert_snapshot!(render(&app, 80, 24).backend());
+    }
+
+    /// Two passes and a piece of 430–440 MHz: a carrier at 431 MHz in
+    /// every one, a burst at 436.5 MHz in the first.
+    fn app_on_the_panorama() -> App {
+        use crate::panorama::tests::hop;
+        let mut app = app();
+        app.screen = Screen::Panorama;
+        app.on_sweep(Some((430e6, 440e6)));
+        for pass in 0..2u64 {
+            for index in 0..5 {
+                let low = 430.0 + 2.0 * index as f64;
+                let signal = match index {
+                    0 => Some((431.0, -40.0)),
+                    3 if pass == 0 => Some((436.5, -55.0)),
+                    _ => None,
+                };
+                let secs = pass as f64 * 0.6 + index as f64 * 0.1;
+                app.on_hops(vec![hop(pass, index, low, signal, secs)]);
+            }
+        }
+        app.on_hops(vec![hop(2, 0, 430.0, Some((431.0, -41.0)), 1.2)]);
+        app
+    }
+
+    #[test]
+    fn the_panorama_before_a_sweep_says_what_s_does() {
+        let mut app = app();
+        app.screen = Screen::Panorama;
+        let text = render_text(&app, 80, 24);
+        assert!(
+            text.contains("Not swept yet: s sweeps 430.000–440.000 MHz."),
+            "{text}"
+        );
+        app.on_sweep(Some((430e6, 440e6)));
+        let text = render_text(&app, 80, 24);
+        assert!(
+            text.contains("Sweeping 430.000–440.000 MHz: the first pieces"),
+            "{text}"
+        );
+        // The status line tells the sweep in place of the frequency.
+        let status = text.lines().last().unwrap();
+        assert!(status.contains("sweeping 430.000–440.000 MHz"), "{status}");
+    }
+
+    #[test]
+    fn the_panorama_shows_max_hold_busy_and_the_passes() {
+        let app = app_on_the_panorama();
+        insta::assert_snapshot!(render(&app, 80, 24).backend());
+    }
+
+    #[test]
+    fn the_panorama_s_cursor_tells_its_frequency_level_and_how_busy() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut app = app_on_the_panorama();
+        app.on_key(KeyEvent::from(KeyCode::Right));
+        for _ in 0..10 {
+            app.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        }
+        for _ in 0..20 {
+            app.on_key(KeyEvent::from(KeyCode::Right));
+        }
+        let text = render_text(&app, 160, 45);
+        let header = text.lines().nth(1).unwrap();
+        assert!(
+            header.contains("pass 2 · 0.6 s a pass · sweeping"),
+            "{header}"
+        );
+        assert!(header.contains("▲ 431.0"), "{header}");
+        assert!(header.contains("-40.0 dBFS busy 100%"), "{header}");
+        insta::assert_snapshot!(render(&app, 160, 45).backend());
     }
 
     #[test]
