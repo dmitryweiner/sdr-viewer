@@ -40,10 +40,13 @@ impl Rule {
         (self.low_hz - low_hz).abs() < SAME_HZ && (self.high_hz - high_hz).abs() < SAME_HZ
     }
 
+    /// Whether `hz` is in its band.
+    pub fn covers(&self, hz: f64) -> bool {
+        self.low_hz <= hz && hz <= self.high_hz
+    }
+
     pub fn is_met_by(&self, event: &Event) -> bool {
-        let center = event.center_hz();
-        self.low_hz <= center
-            && center <= self.high_hz
+        self.covers(event.center_hz())
             && event.duration >= self.min_duration
             && event.above_floor_db >= self.min_above_db
     }

@@ -78,12 +78,10 @@ impl AlertsView {
         &self.rules
     }
 
-    /// The rule of a channel's band: `width_hz` around `center_hz`.
-    pub fn rule_on(&self, center_hz: f64, width_hz: f64) -> Option<&Rule> {
-        let (low_hz, high_hz) = (center_hz - width_hz / 2.0, center_hz + width_hz / 2.0);
-        self.rules
-            .iter()
-            .find(|rule| rule.has_band(low_hz, high_hz))
+    /// The rules whose band holds `hz`: those a channel's or an event's
+    /// centre finds.
+    pub fn covering(&self, hz: f64) -> impl Iterator<Item = &Rule> {
+        self.rules.iter().filter(move |rule| rule.covers(hz))
     }
 
     /// How a change is told: kept in the file, or for this run alone.
@@ -291,12 +289,15 @@ mod tests {
     }
 
     #[test]
-    fn a_band_s_rule_is_found_by_the_channel_s_centre_and_width() {
+    fn the_rules_whose_band_holds_a_centre_are_found_by_it() {
         let view = AlertsView::new(vec![rule("LPD 17", 433.46875e6)], true);
-        let found = view.rule_on(433.475e6, 12.5e3);
-        assert_eq!(found.map(|rule| rule.name.as_str()), Some("LPD 17"));
-        assert_eq!(view.rule_on(433.475e6, 25e3), None);
-        assert_eq!(view.rule_on(433.5e6, 12.5e3), None);
+        let found =
+            |hz| -> Vec<String> { view.covering(hz).map(|rule| rule.name.clone()).collect() };
+        assert_eq!(found(433.475e6), ["LPD 17"]);
+        // To its edges, whatever the channel's width.
+        assert_eq!(found(433.48125e6), ["LPD 17"]);
+        assert!(found(433.482e6).is_empty());
+        assert!(found(433.5e6).is_empty());
     }
 
     #[test]
@@ -311,7 +312,7 @@ mod tests {
             view.set_record(&recording),
             "alert on LPD 17 records: record = true in the alerts file"
         );
-        assert!(view.rule_on(433.475e6, 12.5e3).unwrap().record);
+        assert!(view.covering(433.475e6).next().unwrap().record);
         let quiet = rule("LPD 17", 433.46875e6);
         assert_eq!(
             view.set_record(&quiet),
@@ -322,7 +323,7 @@ mod tests {
             view.remove(&rule("433.475 MHz", 433.46875e6)),
             "alert on LPD 17 removed from the alerts file"
         );
-        assert_eq!(view.rule_on(433.475e6, 12.5e3), None);
+        assert_eq!(view.covering(433.475e6).next(), None);
         assert_eq!(view.rules(), [rule("gate", 433.9e6)]);
         assert_eq!(
             view.take_changes(),

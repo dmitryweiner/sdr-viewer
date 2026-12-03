@@ -317,6 +317,11 @@ impl ChannelsView {
         std::mem::take(&mut self.changes)
     }
 
+    /// Every channel, hidden ones too, by its number.
+    pub fn list(&self) -> &[Channel] {
+        self.channels.list()
+    }
+
     /// How many channels `X` would let go.
     pub fn made(&self) -> usize {
         let all = 0..self.channels.list().len();

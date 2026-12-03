@@ -116,11 +116,12 @@ fn draw_row(
         style = style.add_modifier(Modifier::REVERSED);
         plain = plain.add_modifier(Modifier::REVERSED);
     }
-    let rule = alerts.rule_on(row.channel.center_hz, row.channel.width_hz);
-    let mark = match rule {
-        Some(rule) if rule.record => "!R",
-        Some(_) => "!",
-        None => "",
+    // Any rule whose band holds the channel's centre, its own or wider.
+    let rules: Vec<_> = alerts.covering(row.channel.center_hz).collect();
+    let mark = match (rules.is_empty(), rules.iter().any(|rule| rule.record)) {
+        (true, _) => "",
+        (false, true) => "!R",
+        (false, false) => "!",
     };
     let alert = plain.fg(Color::Red).add_modifier(Modifier::BOLD);
     let mark = Line::from(vec![

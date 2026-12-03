@@ -146,7 +146,10 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-03 `sdr-viewer` there is PR #42's build (novelty in the
+  Since 2026-12-03 `sdr-viewer` there is PR #43's build (a channel's
+  rules by its centre: its `--snapshot --screen 2` with a rule of
+  434.199 MHz, 18.8 kHz, marked the generator's 434.200 MHz channel `!`,
+  the build before did not); PR #42's is `sdr-viewer.before-centre` (novelty in the
   log; its first run with `--rtlsdr` or `--mesh` brings the user's
   `events.db` to layout 4, which the older builds below then refuse —
   they run with `--no-db`). Tried there with `--db test-novelty.db`: the
@@ -191,6 +194,10 @@ touching USB.
   receiver it makes `~/.config/sdr-viewer/channels.toml`: the user's, like
   the database — our checks use `--channels test.toml` and remove it. The user
   allows replacing `sdr-viewer` there with a newer build without asking.
+- `~/.config/sdr-viewer/alerts.toml` there is the user's. On
+  2026-12-03, at their word, its rule "913.835 MHz" (made with `!` in the
+  log, not removable from the strip before PR #43's fix) was removed by
+  hand; the file before is `~/sdr-viewer-check/alerts.toml.before-913835`.
 - `~/.local/share/sdr-viewer/events.db` exists there (1.1 MB on
   2026-11-14): the user's own receptions. It is theirs — read it, do not
   remove it; the device has no `sqlite3`. Our own checks with a database
@@ -304,8 +311,10 @@ a crate is added in the phase that needs it):
   read, heartbeat a minute, connect again after 5 s; `tcp`).
 - `sdr-tui` — `app` (state, keys and the `Command`s they ask of the
   source; no drawing), `ui` (frame of the interface, `render_text`),
-  `alerts` (`AlertsView`: the rules, a channel's by its band
-  (`rule_on`), what `!` and `R` changed of them for the file (`Change`);
+  `alerts` (`AlertsView`: the rules, those whose band holds a
+  channel's or an event's centre (`covering`; which of them `!` and `R`
+  act on — the narrow ones first — is `App::rules_at`), what `!` and `R`
+  changed of them for the file (`Change`);
   the alerts by rule, the latest, its brightness and whether a tone is
   due, in stream time),
   `spectrum` (the spectrum screen's state and arithmetic: columns, scale,
