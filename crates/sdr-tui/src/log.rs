@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::collections::VecDeque;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use sdr_detect::Event;
+use sdr_detect::{Event, Verdict};
 
 /// Ended events kept in memory; older ones leave the list.
 pub const MAX_EVENTS: usize = 10_000;
@@ -84,6 +84,8 @@ pub struct LogView {
     /// Events weaker than this above the noise floor are hidden, not
     /// forgotten: lowering it brings them back.
     min_above_db: f32,
+    /// Only the events judged new are shown.
+    only_new: bool,
     sort: Sort,
     /// The rows as they were when one was selected, and which: a list
     /// that moves cannot be read.
@@ -99,6 +101,7 @@ impl Default for LogView {
             open: Vec::new(),
             clock: None,
             min_above_db: DEFAULT_MIN_ABOVE_DB,
+            only_new: false,
             sort: Sort::Time,
             held: None,
             arrived: 0,
@@ -215,8 +218,25 @@ impl LogView {
     /// Events the level filter hides.
     pub fn hidden(&self) -> usize {
         self.all()
-            .filter(|(logged, _)| !self.passes(&logged.event))
+            .filter(|(logged, _)| !self.strong_enough(&logged.event))
             .count()
+    }
+
+    /// Events judged new that the level filter lets through.
+    pub fn new_events(&self) -> usize {
+        self.all()
+            .filter(|(logged, _)| is_new(&logged.event) && self.strong_enough(&logged.event))
+            .count()
+    }
+
+    pub fn only_new(&self) -> bool {
+        self.only_new
+    }
+
+    /// Shows only the new events, or all again.
+    pub fn toggle_only_new(&mut self) {
+        self.only_new = !self.only_new;
+        self.hold_again();
     }
 
     /// Events on the air now, hidden ones included.
@@ -300,6 +320,10 @@ impl LogView {
     }
 
     fn passes(&self, event: &Event) -> bool {
+        self.strong_enough(event) && (!self.only_new || is_new(event))
+    }
+
+    fn strong_enough(&self, event: &Event) -> bool {
         event.above_floor_db >= self.min_above_db
     }
 
@@ -323,6 +347,10 @@ impl LogView {
         }
         rows
     }
+}
+
+pub fn is_new(event: &Event) -> bool {
+    event.novelty == Some(Verdict::New)
 }
 
 fn row(logged: &Logged, on: bool) -> Row<'_> {
@@ -423,6 +451,7 @@ pub(crate) mod tests {
             peak_hz: center,
             peak_dbfs: -71.0 + above,
             above_floor_db: above,
+            novelty: None,
         }
     }
 
@@ -487,6 +516,54 @@ pub(crate) mod tests {
         }
         assert_eq!(starts(&log), [300, 100, 0]);
         assert_eq!(log.hidden(), 2);
+    }
+
+    fn new(event: Event) -> Event {
+        Event {
+            novelty: Some(Verdict::New),
+            ..event
+        }
+    }
+
+    #[test]
+    fn only_the_new_are_shown_on_asking_and_all_again_on_asking_again() {
+        let mut log = log();
+        log.on_events([
+            new(event(500, 40, 400.0, 25.0)),
+            Event {
+                novelty: Some(Verdict::Usual),
+                ..event(600, 40, 410.0, 25.0)
+            },
+            new(event(700, 40, 420.0, 11.0)),
+        ]);
+        assert_eq!(log.new_events(), 2);
+        assert!(!log.only_new());
+        log.toggle_only_new();
+        assert!(log.only_new());
+        assert_eq!(starts(&log), [700, 500]);
+        // Hidden is what the level hides, new or not.
+        assert_eq!(log.hidden(), 1);
+        log.raise_filter();
+        log.raise_filter();
+        assert_eq!(starts(&log), [500]);
+        assert_eq!(log.new_events(), 1);
+        assert_eq!(log.hidden(), 2);
+        log.toggle_only_new();
+        assert_eq!(starts(&log), [600, 500, 400, 300, 100, 0]);
+    }
+
+    #[test]
+    fn a_held_list_keeps_its_selection_when_only_the_new_are_asked_for() {
+        let mut log = log();
+        log.on_events([new(event(500, 40, 400.0, 25.0))]);
+        log.move_selection(1);
+        log.move_selection(1);
+        assert_eq!(log.selected_event().unwrap().start.as_millis(), 400);
+        log.toggle_only_new();
+        // That one is not new: the top row is selected.
+        assert_eq!(log.selected_event().unwrap().start.as_millis(), 500);
+        log.toggle_only_new();
+        assert_eq!(log.selected_event().unwrap().start.as_millis(), 500);
     }
 
     #[test]

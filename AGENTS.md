@@ -20,7 +20,7 @@ Phases of the plan (its section 14 has the detail):
 | 3 Detector and log | done, and found working on the air on the device by the user (2026-11-13): the noise floor, the detector, the log screen, the SQLite event database (7 days kept), the log's history with wall-clock time, the detector's threshold line on the spectrum, the IQ ring buffer, the picture of the selected event and "save IQ" in the log work; the detector's regression tests on a piece of real air (`testdata/lpd433.cu8`) pass; the status line tells overload and lost samples |
 | 4 Accumulators | done: the spectral density (screen 4) and the channel strip (screen 2) were tried by the user on the air on the device and approved (2026-11-14) — with what that trial asked for: the detector's stuck events fixed, the receiver's spike kept off the strip, `X` twice on the strip and on the log, the band's name in the spectrum's header. Periodicity (screen 3, and the period in the strip's rows), built as the user decided (the plan's section 12), was tried by them on the air and "works well" (2026-11-15); its tab was then moved right after the channels', which it reads (it was screen 4, the density 3) |
 | 5 Meshtastic | done (2026-11-20), every part tried and approved by the user on the device. `meshtasticd` runs on the device's LoRa radio and the node is set up (`docs/hardware.md`, section 6); the user's decisions for the app are in the plan's section 12. Built: the client (`sdr-mesh`) and the pulse (`--mesh`, screen 6), tried by the user on the device (2026-11-15); what that trial asked for is built (the plan's section 12: the reminder to start `meshtasticd`, the axis on top with the time of day, the pulse stepping at once, no dots where the app was not listening, `s` `a` `m`; PR #32, merged into #31's branch) and the user found it "working great" (2026-11-20). On `main` (PR #31). The node's own row as the user decided (2026-11-20): what the node hands the app alone is a dim mark, not heard; what it sends of its own a tick in its colour, its own count of it in the card (PR #34, seen working by the user on the device, ticks too; merged). The mesh's packets in the database, as the user decided: `events.db` layout 2, on by default with `--mesh`, the pulse starting with the last day of it (PR #35, the history seen by the user on the device; merged). Texts, telemetry and positions as the user decided: the card's battery, airtime, position and distance, the feed of texts under the list; with what the user asked after seeing it on the device: `X` twice erases every node (layout 3 keeps when), and the feed has the selected node's texts alone (PR #36, "works great"; merged) |
-| 6 Sweep and novelty | alerts and recording on an event done (2026-12-03), as the user decided (the plan's section 12), and checked by the user on the device ("functionality checked"): the rules of `alerts.toml`, the status line and the tone (PR #38); `!` on the strip and the log appends a rule (#39); recording the event's own band, narrowed, no wider than the rule's, with the limit and 4 at once (#40); `!` again removes a rule, `R` twice makes it record, `R` once stops it, the strip marks `!` and `!R` (#41) — all merged. The novelty detector decided by the user (2026-12-03), being built. Not started: the panorama |
+| 6 Sweep and novelty | alerts and recording on an event done (2026-12-03), as the user decided (the plan's section 12), and checked by the user on the device ("functionality checked"): the rules of `alerts.toml`, the status line and the tone (PR #38); `!` on the strip and the log appends a rule (#39); recording the event's own band, narrowed, no wider than the rule's, with the limit and 4 at once (#40); `!` again removes a rule, `R` twice makes it record, `R` once stops it, the strip marks `!` and `!R` (#41) — all merged. The novelty detector decided by the user (2026-12-03): the log's marks built (its own PR), the strip's next. Not started: the panorama |
 | 7–8 | not started |
 
 Next: the novelty detector, as the user decided on 2026-12-03 (the
@@ -116,6 +116,11 @@ request gets no run: open a draft one to get a binary.
   waits for port 4403; `off` stops it and cuts the power.
 - `scripts/hs-probe.sh` — the first 480M probe with `rtl_sdr`/`rtl_test`;
   kept as a cross-check against librtlsdr.
+- `scripts/novelty-yesterday.py DB [--days 1] [--listened-min 40]` —
+  moves what a check's database holds back by whole days and makes every
+  band listened to 40 minutes long, so the next run within an hour of
+  the same time of day marks what is new at once (refuses the user's
+  own `events.db`; Python 3 alone, so on the device too).
 
 ## The user's device
 
@@ -247,11 +252,21 @@ a crate is added in the phase that needs it):
   band, a duration, a level; `Alerts`: the events going on held against
   the rules, an `Alert` once per event and rule, with its rule's band;
   a band's rules removed, or made to record). The detector numbers
-  its open events (`open_numbered`) for that.
+  its open events (`open_numbered`) for that. `novelty` (`Novelty`:
+  where and when signals were heard, as 5 kHz cells and 10-minute
+  buckets, and the bands listened to (`Listening`); `judge`: an event
+  against the same time of day (±1 h) of the 7 days before — `Verdict`
+  `Learning` below 30 minutes listened there, `Usual`, `New`; `counts`:
+  ≥ 10 dB and longer than a frame). An `Event` carries its `novelty`
+  (none until judged) and tells whether it is the receiver's spike of a
+  band (`is_spike_of`).
 - `sdr-store` — `Store`: the SQLite event database (`rusqlite`, SQLite
   compiled in), `sessions` and `events`, the layout's version in
   `user_version` (`LAYOUTS`: what each adds; an older file is brought
-  up to date); `mesh`: the mesh's tables (`mesh_listened`,
+  up to date); `novelty`: layout 4 — an event's verdict, `heard` (the
+  judged events as cells and buckets, kept beside them by `add_events`,
+  so `usual` reads a week in a moment), `listened` (`begin_band`,
+  `band_until`); `mesh`: the mesh's tables (`mesh_listened`,
   `mesh_packets` with the decrypted `Data`, `mesh_sent`, `mesh_erased`)
   and `MeshHistory`, what they hold of a time; `sigmf`: a recording as a `.sigmf-data` + `.sigmf-meta`
   pair (the JSON is written by hand); `channels`: the channels file
@@ -314,12 +329,15 @@ a crate is added in the phase that needs it):
   against the rules with every detector frame; one pass of FFTs), `reader` (the source
   thread: carry out `Command`s, read, fill the IQ ring, run the pipeline,
   send `Update`s, hand ended events (and the word that the log was
-  erased: `Kept`) to the store and an event's samples
-  (`Cut`, as a `Job`) to the worker — its `Sinks`), `jobs` (the worker
+  erased, and the bands listened to: `Kept`) to the store and an event's samples
+  (`Cut`, as a `Job`) to the worker — its `Sinks`), `judge` (`Judge`:
+  the reader's side of the novelty detector — the usual picture, the
+  stream's wall clock, the band for the spike; judges ended events and
+  learns them, follows the bands listened to), `jobs` (the worker
   thread: saves a cut, or makes its picture; of pictures that piled up
   only the last), `save` (a `Cut` to a SigMF pair), `fragment` (a `Cut`
   to a `Fragment`), `keep` (open the database, read the
-  week's history, start the writer thread, which first deletes what is
+  week's history and what is usual, start the writer thread, which first deletes what is
   older; `keep_mesh`: the same for the mesh, the last day read and the
   week's texts before it, the writer told `MeshKept`: the client's
   updates with their time, and the erasing), `writer` (the loop of a thread that writes: one write a second),
@@ -381,7 +399,8 @@ a crate is added in the phase that needs it):
   unbounded channel and never waits for the disk, nor does the interface
   the mesh's updates.
   Erasing goes the same way (`Kept::EraseAll` among the events), so the
-  store sees it in its place among them. A
+  store sees it in its place among them, and so do the bands listened
+  to (`Kept::Band`, `Kept::Until` twice a second). A
   change of the tables raises `SCHEMA_VERSION` and migrates older files;
   a file from a newer build is refused, never rewritten.
 - The reader never waits for the disk when samples are saved, nor for
@@ -437,6 +456,16 @@ a crate is added in the phase that needs it):
 - The app removes text from the channels file in one case only: `X`
   twice, and then only `[[channel]]` tables without `name` and `hide`
   whose channel has no signal on.
+- Novelty is judged in the reader, before an ended event goes to the
+  store or the interface, and only with a database (its wall clock and
+  its week): the verdict is kept with the event as it was, never judged
+  again. What is usual is read at the start from `heard` and `listened`,
+  never from the events (a week of a busy band is millions of rows);
+  the reader learns this run's as it goes. Only events that `counts`
+  and that are not the receiver's spike of the band they began in are
+  judged and learnt. `X` twice on the log erases what is usual too
+  (`heard`, `listened`, the reader's `Novelty`): with the events gone,
+  what was listened to would make everything new.
 - `X` twice is the only thing that destroys what is kept (channels of
   the file, events of the database, the mesh's packets); it always asks
   once, and the answer counts only on the screen that asked
@@ -511,6 +540,7 @@ Measured on the dev Mac (Apple Silicon), release build:
 | Periodicity on the CM4 (the recording looped, 160×45, 15 s, PR #26's build and PR #28's side by side; 80 channels) | keeping bursts and working out one channel's period a frame costs nothing measurable: strip (`--keys 2`) 24 → 25% of a core, spectrum (`--keys 1`) 36 → 37%. The periodicity screen with a channel selected (`--keys $'4\x1b[B\x1b[B\x1b[B'`) **20%**, 11 kB/s to the terminal. On the Mac (generator, 12 s): spectrum 16%, strip 12%, periodicity 12% |
 | Alerts on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, `smoke.py --keys 1`, twice each; a rule over the whole ISM band, met ~60 times a second: 608 alerts in 10 s) | 38 → **41%** of a core both times: the open events held against the rules 100 times a second, and `aplay` twice. Without rules nothing is checked |
 | Recording on an alert on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, `smoke.py --keys 1`, twice each) | no rule 38 and 39%; one LPD channel recorded (a file every 2.92 s, one at a time) **42%** both times; a rule recording the whole ISM band, four at once all the time (`record::AT_ONCE`) **86 and 87%**, a fifth of it in the kernel (sys 0.5 → 2.3 s: a copy of every read per recording, and their allocations). On the Mac the downconverter alone is 5.7 ns a sample for a narrow band (`bench_downconverter`), 21.5 for 200 kHz |
+| The novelty detector's usual picture at the start (a day of an LPD-like band: 7 million events in a 457 MB `events.db`) | `SELECT DISTINCT` of their buckets and cells over the events: 1.4 s on the Mac, so 5–10 times that on the CM4 and a week's more — hence the `heard` table, written beside the events: 11 201 rows for that day, read in a moment |
 | `sdr-mesh`'s protobuf types (`build.rs`: `protox` + `prost-build`, ~10 500 lines of Rust) | ~10 s on a clean debug build of the crate; nothing on later builds unless `proto/` changes |
 | The Meshtastic pulse on the Mac (`smoke.py --keys $'6\x1b[B\x1b[B-+?1' --secs 8 -- --mesh=192.168.1.246`, the device's node over the LAN) | 0% of one core, 23 KiB to the terminal in 8 s |
 | The Meshtastic pulse on the CM4 (`smoke.py --keys 6`, and with two downs, 160×45, 15 s, `-- --mesh=127.0.0.1`; 17 nodes) | **0%** of a core (0.05 s in 15 s), 16–17 KiB to the terminal |

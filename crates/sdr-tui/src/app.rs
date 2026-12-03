@@ -557,6 +557,14 @@ impl App {
             KeyCode::Char('+' | '=') => self.log.raise_filter(),
             KeyCode::Char('-') => self.log.lower_filter(),
             KeyCode::Char('s') => self.log.next_sort(),
+            // What is new is told by what the database kept as usual.
+            KeyCode::Char('n') => match self.log.clock() {
+                Some(_) => self.log.toggle_only_new(),
+                None => {
+                    self.notice =
+                        Some("nothing is judged new without the event database (--db)".into());
+                }
+            },
             KeyCode::Char('r') => self.save_selected(),
             // The event's band as a channel made for it would have it.
             KeyCode::Char('!') => match self.log.selected_event() {
@@ -1097,6 +1105,32 @@ mod tests {
         assert_eq!(app.log.sort(), crate::log::Sort::Level);
         // The spectrum's zoom did not move.
         assert_eq!(app.spectrum.magnification(), 1);
+    }
+
+    #[test]
+    fn n_on_the_log_shows_only_the_new_events_with_a_database() {
+        use crate::log::WallClock;
+        use crate::log::tests::event;
+        let mut app = app_on_the_log();
+        // Without the database nothing is judged: no filter, a word why.
+        press(&mut app, KeyCode::Char('n'));
+        assert!(!app.log.only_new());
+        let notice = app.notice.take().unwrap();
+        assert!(notice.contains("event database"), "{notice}");
+        app.log.set_clock(WallClock {
+            stream_start: std::time::UNIX_EPOCH,
+            utc_offset_s: 0,
+        });
+        app.log.on_events([Event {
+            novelty: Some(sdr_detect::Verdict::New),
+            ..event(400, 40, 200.0, 20.0)
+        }]);
+        press(&mut app, KeyCode::Char('n'));
+        assert!(app.log.only_new());
+        assert_eq!(app.log.rows().len(), 1);
+        assert_eq!(app.notice, None);
+        press(&mut app, KeyCode::Char('n'));
+        assert_eq!(app.log.rows().len(), 3);
     }
 
     #[test]

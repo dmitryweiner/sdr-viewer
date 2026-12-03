@@ -12,7 +12,8 @@ zoom from the keyboard, detected events kept in a database, their pictures
 and their samples, alerts on the user's rules with a tone and recordings of
 the signals that meet them. The Meshtastic pulse listens to `meshtasticd`: every
 node's packets on one time axis, their texts, batteries and positions,
-kept in the same database. The novelty detector, the panorama and the
+kept in the same database. The novelty detector marks in the log what
+was not there before at that time of day. The panorama and the
 decoders are still to come. See [plans/PLAN.md](plans/PLAN.md) for what comes next.
 
 ## Run
@@ -178,6 +179,7 @@ began, how long it lasted, where, how wide, how strong:
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | select an event; the list holds still until `Esc`, and the event's picture appears under it |
 | `+` `-` | raise, lower the level above the noise below which events are hidden (10 dB at the start); hidden events are kept |
 | `s` | sort by time, level, duration, frequency |
+| `n` | only the new events (`✦`, see "What is new"), or all again |
 | `Enter` | tune to the selected event and show the spectrum |
 | `r` | save the selected event's IQ samples |
 | `!` | an alert on the selected event's band; again, none (see "Alerts") |
@@ -356,6 +358,31 @@ you wrote stays as it is, byte for byte, comments too. Edit it while the
 app is not running, or your changes hold only from the next start. A rule that does not read —
 a key mistyped too — stops the app at the start with what is wrong.
 
+### What is new
+
+With the event database (below) the app learns what is usual on each
+frequency at each time of day, and the log marks with a yellow `✦` an
+event that was not: one on a frequency where, on the days before, in the
+same hour of the day (±1 h), the app listened and heard nothing. The
+header counts them (`3 new`); `n` shows them alone. Until the app has
+listened at a frequency at that time of day for 30 minutes in all on the
+days before, the frequency is learning and nothing there is marked: the
+first marks come on the second day of listening at the same hours.
+
+What counts is an event at least 10 dB above the floor and longer than
+one detector frame (10 ms): one frame of that level is mostly noise. The
+receiver's own spike on the centre of the band does not count. Signals
+within some 5 kHz of each other are on one frequency. What is usual is the
+week the database keeps; `X` `X` on the log erases it with the events, and
+the app learns afresh. An event is judged when it ends, so one still on
+has no mark yet.
+
+To see it without waiting a day, on a database of a check (never your own
+`events.db`): `scripts/novelty-yesterday.py test.db` moves what it holds a
+day back and makes every band listened to 40 minutes long; the next run
+with `--db test.db` within an hour of the same time of day marks what the
+first did not hear.
+
 ### The event database
 
 With `--rtlsdr` every detected event is also kept in a SQLite file:
@@ -367,7 +394,8 @@ nothing. Events and packets are written once a second; events still on
 when the app quits are ended there and written. What is older than 7 days
 is deleted when the app starts. A file this build has brought up to date
 (the mesh's tables were added to it, and when it was erased) is refused
-by older builds: they say so, and run with `--no-db`.
+by older builds: they say so, and run with `--no-db`. The novelty
+detector's layout (4) is such a change too.
 
 With a database the log shows the local date and time of day instead of
 the time in the stream, and starts with what earlier runs found in the
@@ -384,7 +412,12 @@ sqlite3 ~/.local/share/sdr-viewer/events.db "
 `sessions` has one row per run (when it began, the source, its frequency
 and rate); `events` has the session, the wall-clock start (the session's
 start plus the time in the stream), the duration, the band, the peak and
-its level above the noise floor.
+its level above the noise floor, and whether it was new (`novelty`: 2 new,
+1 usual, 0 learning, NULL not judged — weak, one frame, the spike, or
+found before the novelty detector). `listened` has the bands the app
+listened to and when, Unix milliseconds (`until_unix_ms` moves on while it
+listens); `heard` the judged events as the detector keeps them: the
+10-minute bucket each began in and the 5 kHz cells of its band.
 
 The mesh's tables, times in Unix seconds: `mesh_listened` — when the app
 was connected to which node (`until_s` moves on while it is);

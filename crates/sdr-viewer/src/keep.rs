@@ -4,10 +4,11 @@
 use std::path::Path;
 use std::sync::mpsc::{Sender, SyncSender, channel};
 use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sdr_core::SourceInfo;
 use sdr_detect::Event as Detected;
+use sdr_detect::Novelty;
 use sdr_mesh::update::{MeshUpdate, Packet};
 use sdr_store::mesh::{ListenId, MeshHistory};
 use sdr_store::{Store, StoredEvent};
@@ -23,11 +24,13 @@ pub const KEEP_EVENTS: Duration = Duration::from_secs(7 * 24 * 3600);
 const MAX_HISTORY: usize = 100_000;
 
 /// The event database at work: where the reader sends events, the thread
-/// that writes them, and what earlier runs left for the log.
+/// that writes them, and what earlier runs left: for the log, and what is
+/// usual, for the novelty detector.
 pub struct Kept {
     pub events: Sender<Vec<Told>>,
     pub writer: JoinHandle<()>,
     pub history: Vec<StoredEvent>,
+    pub usual: Novelty,
 }
 
 /// Opens the event database at `path`, notes a session for `source`
@@ -47,6 +50,7 @@ pub fn keep_events(
     let history = store
         .recent(oldest, sdr_tui::log::MAX_EVENTS)
         .map_err(|err| wrap(&err))?;
+    let usual = store.usual(oldest).map_err(|err| wrap(&err))?;
     let session = store
         .begin_session(started, source)
         .map_err(|err| wrap(&err))?;
@@ -57,21 +61,33 @@ pub fn keep_events(
         if let Err(err) = store.prune(oldest) {
             let _ = updates.send(Update::Notice(format!("old events are not deleted: {err}")));
         }
+        // The band being listened to.
+        let mut band = None;
         // In the order told: what ended before the log was erased goes
         // with it, what ended after stays.
         let write = |told: &[Told]| {
+            let failed = |err: sdr_store::StoreError| err.to_string();
             let mut events: Vec<Detected> = Vec::new();
             for told in told {
                 match told {
                     Told::Event(event) => events.push(event.clone()),
                     Told::EraseAll => {
                         events.clear();
-                        store.erase(session).map_err(|err| err.to_string())?;
+                        store.erase(session).map_err(failed)?;
+                    }
+                    Told::Band(listening) => {
+                        let (from, low, high) =
+                            (wall(listening.from_ms), listening.low_hz, listening.high_hz);
+                        band = Some(store.begin_band(session, from, low, high).map_err(failed)?);
+                    }
+                    Told::Until(until) => {
+                        if let Some(band) = band {
+                            store.band_until(band, wall(*until)).map_err(failed)?;
+                        }
                     }
                 }
             }
-            let added = store.add_events(session, &events);
-            added.map_err(|err| err.to_string())
+            store.add_events(session, &events).map_err(failed)
         };
         if let Err(message) = writer::run(rx, write) {
             let _ = updates.send(Update::Notice(format!("events are not kept: {message}")));
@@ -81,7 +97,13 @@ pub fn keep_events(
         events,
         writer,
         history,
+        usual,
     })
+}
+
+/// Unix milliseconds as a time.
+fn wall(ms: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_millis(ms)
 }
 
 /// What the interface hands the mesh's writer, in order.
@@ -242,6 +264,7 @@ mod tests {
             peak_hz: 433.425e6,
             peak_dbfs: -57.5,
             above_floor_db: above,
+            novelty: None,
         }
     }
 
@@ -334,6 +357,65 @@ mod tests {
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].event.above_floor_db, 13.0);
         assert_eq!(all[0].start, noon() + Duration::from_secs(2));
+        assert!(notices.try_recv().is_err());
+    }
+
+    #[test]
+    fn the_bands_listened_to_and_the_judged_events_are_the_next_run_s_usual() {
+        use sdr_detect::Verdict;
+        use sdr_detect::novelty::Listening;
+        let dir = TempDir::new("usual");
+        let path = dir.0.join("events.db");
+        let (updates, notices) = sync_channel(8);
+        let ms = |time: SystemTime| time.duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+        let yesterday = ms(noon() - DAY);
+        let kept = keep_events(&path, &source(), noon() - DAY, updates.clone()).unwrap();
+        assert_eq!(kept.usual, Novelty::default());
+        let band = |from_ms, low_hz, high_hz| {
+            Told::Band(Listening {
+                from_ms,
+                until_ms: from_ms,
+                low_hz,
+                high_hz,
+            })
+        };
+        let judged = Detected {
+            novelty: Some(Verdict::Learning),
+            ..event(600_000, 20.0)
+        };
+        // Until is the latest band's: 20 minutes of one, 15 of the next.
+        let told = vec![
+            band(yesterday, 432.72e6, 435.12e6),
+            Told::Until(yesterday + 1_200_000),
+            Told::Event(judged),
+            band(yesterday + 1_200_000, 445.0e6, 447.4e6),
+            Told::Until(yesterday + 2_100_000),
+        ];
+        kept.events.send(told).unwrap();
+        drop(kept.events);
+        kept.writer.join().unwrap();
+
+        let usual = keep_events(&path, &source(), noon(), updates.clone())
+            .unwrap()
+            .usual;
+        let at = ms(noon());
+        assert_eq!(usual.listened_ms(433.92e6, at), 1_200_000);
+        assert_eq!(usual.listened_ms(446.0e6, at), 900_000);
+        let mut expected = Novelty::default();
+        expected.listen(Listening {
+            from_ms: yesterday,
+            until_ms: yesterday + 1_200_000,
+            low_hz: 432.72e6,
+            high_hz: 435.12e6,
+        });
+        expected.listen(Listening {
+            from_ms: yesterday + 1_200_000,
+            until_ms: yesterday + 2_100_000,
+            low_hz: 445.0e6,
+            high_hz: 447.4e6,
+        });
+        expected.hear(yesterday + 600_000, 433.42e6, 433.43e6);
+        assert_eq!(usual, expected);
         assert!(notices.try_recv().is_err());
     }
 

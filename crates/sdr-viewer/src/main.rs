@@ -5,6 +5,7 @@ mod channels;
 mod cli;
 mod fragment;
 mod jobs;
+mod judge;
 mod keep;
 mod mesh;
 mod pipeline;
@@ -34,6 +35,7 @@ use sdr_tui::channels::ChannelsView;
 use sdr_tui::log::WallClock;
 use sdr_tui::{App, Command, Screen, SourceState, ui};
 
+use crate::judge::Judge;
 use crate::keep::MeshKept;
 use crate::reader::{Sinks, Update};
 
@@ -332,7 +334,7 @@ impl Reception {
         let started = SystemTime::now();
         let kept =
             db.map(|path| keep::keep_events(&path, &source.info(), started, updates_tx.clone()));
-        let (store_tx, writer) = match kept.transpose()? {
+        let (store_tx, writer, judge) = match kept.transpose()? {
             Some(kept) => {
                 // With a database the log speaks in the time of day, and
                 // starts with what earlier runs found.
@@ -343,9 +345,11 @@ impl Reception {
                 let history = kept.history.into_iter();
                 app.log
                     .load_history(history.map(|stored| (stored.start, stored.event)));
-                (Some(kept.events), Some(kept.writer))
+                // And what is new is told by what was usual.
+                let judge = Judge::new(kept.usual, started, &source.info());
+                (Some(kept.events), Some(kept.writer), Some(judge))
             }
-            None => (None, None),
+            None => (None, None, None),
         };
         // The channels made for new signals go to the file by a thread of
         // their own.
@@ -369,6 +373,7 @@ impl Reception {
             events: store_tx,
             ring: IqRing::for_seconds(args.iq_buffer, source.info().sample_rate),
             jobs: Some(jobs_tx),
+            judge,
         };
         let reader = {
             let stop = Arc::clone(stop);

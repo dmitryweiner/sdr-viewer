@@ -143,20 +143,15 @@ impl ChannelsView {
         Some(index)
     }
 
-    /// Whether `event` is the receiver's own spike: a few bins wide,
-    /// with its peak on the centre of the band it was received in. An
-    /// RTL-SDR has one always (3.5 kHz wide, 15 dB over the noise on the
-    /// user's device); it is not a signal on the air, and after `Enter`
-    /// on a channel it sits exactly on that channel. The price: a real
-    /// carrier this narrow, exactly on the centre, is not counted either.
+    /// Whether `event` is the receiver's own spike (`Event::is_spike_of`)
+    /// of the band it began in.
     fn is_spike(&self, event: &Event) -> bool {
         let band = match (self.band, self.band_before) {
             (Some(band), _) if event.start >= band.since => band,
             (Some(_), Some(before)) => before,
             _ => return false,
         };
-        let rate = f64::from(band.sample_rate);
-        (event.peak_hz - band.center_hz).abs() <= rate / 1000.0 && event.width_hz() <= rate / 400.0
+        event.is_spike_of(band.center_hz, band.sample_rate)
     }
 
     /// Takes the band and the stream time of a frame.
@@ -485,6 +480,7 @@ mod tests {
             peak_hz: center_hz,
             peak_dbfs: -40.0,
             above_floor_db: 20.0,
+            novelty: None,
         }
     }
 

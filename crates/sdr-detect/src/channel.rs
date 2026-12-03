@@ -97,6 +97,7 @@ mod tests {
             peak_hz: center_hz,
             peak_dbfs: -40.0,
             above_floor_db,
+            novelty: None,
         }
     }
 

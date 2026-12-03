@@ -10,7 +10,7 @@ use sdr_core::units::format_hz;
 
 use crate::fragment::{Fragment, Picture};
 use crate::log::{
-    LogView, Row, WallClock, format_clock, format_duration, format_time, format_width,
+    LogView, Row, WallClock, format_clock, format_duration, format_time, format_width, is_new,
 };
 use crate::spectrum::{cursor_column, heat, level};
 use sdr_detect::Event;
@@ -46,7 +46,8 @@ pub(crate) fn draw(frame: &mut Frame, log: &LogView, picture: Option<&Picture>, 
     let rows = log.rows();
     frame.render_widget(summary_line(log, rows.len()), summary);
     if rows.is_empty() {
-        let text = format!("No events above +{:.0} dB yet.", log.min_above_db());
+        let new = if log.only_new() { "new " } else { "" };
+        let text = format!("No {new}events above +{:.0} dB yet.", log.min_above_db());
         frame.render_widget(Paragraph::new(text).centered().dark_gray(), list);
         return;
     }
@@ -171,16 +172,28 @@ fn summary_line(log: &LogView, shown: usize) -> Line<'static> {
             log.hidden(),
             log.min_above_db()
         )),
+    ];
+    // Only with the database is anything judged new.
+    if log.clock().is_some() {
+        let new = log.new_events();
+        spans.push(separator());
+        spans.push(match (log.only_new(), new) {
+            (true, _) => Span::raw(format!("only the {new} new")).yellow().bold(),
+            (false, 0) => Span::raw("0 new"),
+            (false, _) => Span::raw(format!("{new} new")).yellow(),
+        });
+    }
+    spans.extend([
         separator(),
         Span::raw(format!("{} on now", log.on_now())),
         separator(),
         Span::raw(format!("by {}", log.sort().name())),
-    ];
+    ]);
     if log.selected().is_some() {
         spans.push(separator());
         spans.push(
             Span::raw(format!(
-                "held, {} new — Esc follows again",
+                "held, {} more — Esc follows again",
                 log.arrived_since_held()
             ))
             .yellow(),
@@ -196,8 +209,11 @@ fn row_line(
     selected: bool,
 ) -> Line<'static> {
     let event = &row.event;
+    // An event still on is not judged yet.
     let mark = if row.on {
         Span::raw("● ").green()
+    } else if is_new(event) {
+        Span::raw("✦ ").yellow()
     } else {
         Span::raw("  ")
     };
