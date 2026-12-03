@@ -154,8 +154,10 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-03 `sdr-viewer` there is PR #45's build with the
-  sweep's clock (af71e51; its generator snapshot of 430–440 MHz there:
+  Since 2026-12-03 `sdr-viewer` there is PR #46's build (the panorama's
+  range: `smoke.py --keys "7]]f902-928⏎"` there with the generator
+  stepped to ISM 433 and TV and took 902–928 MHz); PR #45's, with the
+  sweep's clock, is `sdr-viewer.before-range` (af71e51; its generator snapshot of 430–440 MHz there:
   6 pieces, 0.4 s a pass, 3.0 s of samples in 3.0 s). Its first build
   swept on the air there with `--snapshot --screen 7`, 430–440 and
   902–928 MHz, at the user's word — the numbers are in "What costs what"
