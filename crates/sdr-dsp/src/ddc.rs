@@ -35,51 +35,65 @@ struct Decimator {
     taps: Vec<f32>,
     factor: usize,
     /// The samples not yet used up, oldest first: the filter's history
-    /// and what came since.
-    held: Vec<Iq>,
+    /// and what came since; their real and imaginary parts apart, so that
+    /// the sums run side by side in the CPU's vectors.
+    held_re: Vec<f32>,
+    held_im: Vec<f32>,
 }
 
 impl Decimator {
     fn new(taps: Vec<f32>, factor: usize) -> Self {
         // History of zeros: the first outputs rise from nothing.
-        let held = vec![Iq::new(0.0, 0.0); taps.len() - 1];
-        Decimator { taps, factor, held }
+        let history = vec![0.0; taps.len() - 1];
+        Decimator {
+            taps,
+            factor,
+            held_re: history.clone(),
+            held_im: history,
+        }
     }
 
     fn push(&mut self, input: &[Iq], out: &mut Vec<Iq>) {
-        self.held.extend_from_slice(input);
+        self.held_re.extend(input.iter().map(|sample| sample.re));
+        self.held_im.extend(input.iter().map(|sample| sample.im));
         let taps = self.taps.len();
         let mut at = 0;
-        while at + taps <= self.held.len() {
-            out.push(filtered(&self.held[at..at + taps], &self.taps));
+        while at + taps <= self.held_re.len() {
+            let re = filtered(&self.held_re[at..at + taps], &self.taps);
+            let im = filtered(&self.held_im[at..at + taps], &self.taps);
+            out.push(Iq::new(re, im));
             at += self.factor;
         }
-        self.held.drain(..at);
+        self.held_re.drain(..at);
+        self.held_im.drain(..at);
     }
 }
 
-/// How many sums a filter's output is gathered in: one sum must wait for
-/// each addition before the next, so the CPU's lanes stood idle (the
-/// window of `rtl_433`'s bridge took 12.5 ns a sample on the Mac, 6.8 with
-/// these).
+/// How many sums a filter's output is gathered in, side by side in the
+/// CPU's vectors (`fmla` on four lanes at a time on the CM4, as its
+/// generic code shows without LTO): one sum must wait for each addition
+/// before the next. With one sum, and the parts of interleaved samples
+/// summed one by one, `rtl_433`'s window took 12.5 ns a sample on the
+/// Mac and some 70 on the CM4.
 const LANES: usize = 8;
 
 /// The sum of `window` weighted by `taps`, as long as it.
-fn filtered(window: &[Iq], taps: &[f32]) -> Iq {
-    let (mut re, mut im) = ([0.0f32; LANES], [0.0f32; LANES]);
-    let (samples, samples_left) = window.as_chunks::<LANES>();
+fn filtered(window: &[f32], taps: &[f32]) -> f32 {
+    let mut sums = [0.0f32; LANES];
+    let (values, values_left) = window.as_chunks::<LANES>();
     let (weights, weights_left) = taps.as_chunks::<LANES>();
-    for (samples, weights) in samples.iter().zip(weights) {
+    for (values, weights) in values.iter().zip(weights) {
         for lane in 0..LANES {
-            re[lane] += samples[lane].re * weights[lane];
-            im[lane] += samples[lane].im * weights[lane];
+            sums[lane] = values[lane].mul_add(weights[lane], sums[lane]);
         }
     }
-    for (lane, (sample, tap)) in samples_left.iter().zip(weights_left).enumerate() {
-        re[lane] += sample.re * tap;
-        im[lane] += sample.im * tap;
+    // The rest by a sum of its own: an index into `sums` known only as it
+    // runs kept them out of the vectors.
+    let mut rest = 0.0;
+    for (value, weight) in values_left.iter().zip(weights_left) {
+        rest += value * weight;
     }
-    Iq::new(re.iter().sum(), im.iter().sum())
+    sums.iter().sum::<f32>() + rest
 }
 
 /// Taps of a third-order CIC filter decimating by `factor`: three moving
