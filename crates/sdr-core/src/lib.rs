@@ -12,6 +12,6 @@ mod rng;
 pub mod source;
 pub mod units;
 
-pub use frame::SpectrumFrame;
+pub use frame::{Hop, SpectrumFrame};
 pub use ring::IqRing;
 pub use source::{GainChange, Iq, Source, SourceError, SourceInfo};

@@ -14,6 +14,7 @@ mod record;
 mod recordings;
 mod save;
 mod snapshot;
+mod sweep;
 mod writer;
 
 use std::path::PathBuf;
@@ -91,6 +92,7 @@ fn run(args: &cli::Args) -> Result<ExitCode, String> {
             args.screen,
             listed,
             alerts_file.rules,
+            args.sweep,
         )
         .map_err(|err| err.to_string())?;
         print!("{text}");
@@ -220,6 +222,8 @@ fn interface(
                     Update::Picture(event, fragment) => app.on_picture(&event, fragment),
                     Update::Density(map) => app.on_density(map),
                     Update::RecordingsFull => app.alerts.set_full(),
+                    Update::Hops(hops) => app.on_hops(hops),
+                    Update::Sweep(range) => app.on_sweep(range),
                     Update::Mesh(update) => {
                         if kept_mesh.is_some() {
                             told.push(MeshKept::told(mesh::unix_now(), update.clone()));
@@ -328,6 +332,12 @@ impl Reception {
         // The rules hold from the first samples on.
         for rule in rules {
             let _ = commands_tx.send(Command::AddRule(rule));
+        }
+        // And the sweep asked for begins at once, on its screen.
+        if let Some((low_hz, high_hz)) = args.sweep {
+            let _ = commands_tx.send(Command::Sweep(Some((low_hz, high_hz))));
+            app.panorama.set_range(low_hz, high_hz);
+            app.screen = Screen::Panorama;
         }
         let (tone, _) = alerts::start_tone(alerts::aplay, updates_tx.clone());
         let db = cli::db_path(args, |name| std::env::var(name).ok());

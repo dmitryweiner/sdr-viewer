@@ -265,6 +265,43 @@ sdr-viewer --mesh                                      # meshtasticd on this mac
 sdr-viewer --mesh=192.168.1.246 --snapshot 160x45 --screen 6 --secs 20
 ```
 
+The panorama (`7`) answers "which frequencies are busy at all?" over a
+range wider than the receiver's 2.4 MHz: the sweep tunes to one piece of
+it after another — 1.92 MHz each, the middle of the band, heard for 50
+ms after 5 ms to settle — and goes over the range again and again. On
+top is the max hold of every pass so far, under it a row of how busy
+each frequency was (the share of the pieces in which it was 10 dB over
+that piece's floor: `·` never, `░` `▒` `▓` `█` up to always), under that
+the passes as a waterfall, the newest on top, two passes to a row. The
+header says the range, the pass, how long a pass takes, and at the
+cursor its frequency, max hold and how busy.
+
+The sweep is a mode of its own: while it runs, the detector, the log,
+the channel strip, the alerts and the novelty detector stand still (the
+status line says `sweeping` in place of the frequency) — a tenth of a
+second of each band would make only fragments of events — and the
+receiver's band is not counted as listened to. It sweeps the band of the
+table around the frequency being received (430–440 MHz around 433.92),
+or `--sweep LOW-HIGH` from the start. A recording cannot be swept: it
+cannot be retuned. Only this run is kept, in memory.
+
+| Key | What |
+|---|---|
+| `s` | sweep the range; again, stop and listen where the receiver was before |
+| `←` `→` | move the cursor (`Shift`: faster; `Esc` puts it away) |
+| `Enter` | listen at the cursor: the sweep stops, the spectrum shows it |
+| `m` | start the picture afresh |
+
+```sh
+sdr-viewer --rtlsdr --sweep 430M-440M        # 6 pieces
+sdr-viewer --rtlsdr --sweep 24M-1766M        # the whole tuner: 908 pieces
+sdr-viewer --sweep 430M-440M --snapshot 160x45 --screen 7 --secs 10
+```
+
+The receiver's own spike, on the centre of every piece, is filled from
+the bins beside it: a real carrier that narrow exactly there is lost
+too.
+
 ### Saving an event's samples
 
 The app holds the last 30 s of samples in memory (`--iq-buffer SECS`;
@@ -463,7 +500,9 @@ density; `--channels FILE` gives a snapshot its channels (it adds none to
 the file), `--alerts FILE` its rules, and their alerts are listed after
 the events. `--screen 6` with `--mesh` prints the Meshtastic pulse after
 `--secs` of the node's talk, and the packets heard; it fails when
-`meshtasticd` does not answer.
+`meshtasticd` does not answer. `--screen 7` prints the panorama after
+`--secs` of sweeping (`--sweep`, or the band around `--center`), and how
+many pieces it took.
 
 On the uConsole: take the static `aarch64` binary from the CI artifact
 `sdr-viewer-aarch64`. The first run on a device is the

@@ -29,6 +29,28 @@ impl SpectrumFrame {
     }
 }
 
+/// What a piece of a sweep's range showed (the plan's 5.7): the
+/// receiver tuned there for a moment.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hop {
+    /// The passes over the whole range, from 0.
+    pub pass: u64,
+    /// Which piece of how many, from the lowest.
+    pub index: usize,
+    pub hops: usize,
+    /// The band measured: the middle of the receiver's, where its edges
+    /// do not roll off.
+    pub low_hz: f64,
+    pub high_hz: f64,
+    /// The strongest of its frames, per bin, dBFS, the lowest first; the
+    /// receiver's spike on the centre is filled from beside it.
+    pub max_db: Vec<f32>,
+    /// The median of its bins' mean: the noise floor there.
+    pub floor_db: f32,
+    /// Its end, in stream time.
+    pub time: Duration,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

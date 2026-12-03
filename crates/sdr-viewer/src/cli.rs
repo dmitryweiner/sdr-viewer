@@ -45,6 +45,13 @@ pub struct Args {
     #[arg(long, requires = "rtlsdr")]
     pub gain: Option<f32>,
 
+    /// Sweep this range from the start, on the panorama (screen 7): the
+    /// receiver goes over it a piece at a time, again and again, and the
+    /// detector waits. With --rtlsdr or the generator; a recording cannot
+    /// be retuned.
+    #[arg(long, value_name = "LOW-HIGH", value_parser = parse_range_arg, conflicts_with = "file")]
+    pub sweep: Option<(f64, f64)>,
+
     /// Do not open the interface: analyse the start of the stream as fast
     /// as it reads and print the spectrum screen as text, COLSxROWS.
     #[arg(long, value_name = "COLSxROWS", value_parser = parse_size_arg)]
@@ -52,7 +59,8 @@ pub struct Args {
 
     /// The screen a snapshot prints, by its digit: 1 the spectrum, 2 the
     /// channel strip, 3 the periodicity of the channel that repeats most
-    /// surely, 4 the density, 6 the Meshtastic pulse (with --mesh).
+    /// surely, 4 the density, 6 the Meshtastic pulse (with --mesh), 7 the
+    /// panorama (of --sweep, or of the band around --center).
     #[arg(long, value_name = "DIGIT", default_value = "1", requires = "snapshot", value_parser = parse_screen_arg)]
     pub screen: Screen,
 
@@ -230,14 +238,25 @@ fn parse_screen_arg(text: &str) -> Result<Screen, String> {
         "3" => Ok(Screen::Periodicity),
         "4" => Ok(Screen::Density),
         "6" => Ok(Screen::Mesh),
+        "7" => Ok(Screen::Panorama),
         _ => Err(format!(
-            "no snapshot of screen {text:?}: 1 (spectrum), 2 (channels), 3 (periodicity), 4 (density) or 6 (mesh)"
+            "no snapshot of screen {text:?}: 1 (spectrum), 2 (channels), 3 (periodicity), 4 (density), 6 (mesh) or 7 (panorama)"
         )),
     }
 }
 
 fn parse_hz_arg(text: &str) -> Result<f64, String> {
     parse_hz(text).ok_or_else(|| format!("not a frequency: {text:?} (try 433.92M or 2400k)"))
+}
+
+/// "430M-440M": the lowest and the highest frequency of a range.
+fn parse_range_arg(text: &str) -> Result<(f64, f64), String> {
+    let wrong = || format!("not a range: {text:?} (try 430M-440M)");
+    let (low, high) = text.split_once('-').ok_or_else(wrong)?;
+    match (parse_hz(low), parse_hz(high)) {
+        (Some(low), Some(high)) if low < high => Ok((low, high)),
+        _ => Err(wrong()),
+    }
 }
 
 fn parse_format_arg(text: &str) -> Result<SampleFormat, String> {
@@ -350,6 +369,19 @@ mod tests {
             let found = vars.iter().find(|(key, _)| *key == name);
             found.map(|(_, value)| (*value).to_string())
         }
+    }
+
+    #[test]
+    fn a_sweep_is_a_range_of_two_frequencies_and_not_of_a_recording() {
+        assert_eq!(args(&["--sweep", "430M-440M"]).sweep, Some((430e6, 440e6)));
+        assert_eq!(args(&["--sweep", "24M-1.766G"]).sweep, Some((24e6, 1766e6)));
+        for wrong in ["440M-430M", "430M", "a-b"] {
+            assert!(Args::try_parse_from(["sdr-viewer", "--sweep", wrong]).is_err());
+        }
+        let recording = Args::try_parse_from(["sdr-viewer", "x.cu8", "--sweep", "430M-440M"]);
+        assert!(recording.is_err());
+        let snapshot = ["--snapshot", "80x24", "--screen", "7"];
+        assert_eq!(args(&snapshot).screen, Screen::Panorama);
     }
 
     #[test]

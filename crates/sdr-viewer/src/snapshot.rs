@@ -13,6 +13,7 @@ use sdr_tui::channels::ChannelsView;
 use sdr_tui::{App, Screen, SourceState, ui};
 
 use crate::pipeline::{FFT_SIZE, Output, Pipeline};
+use crate::sweep::Sweep;
 
 /// A peak must stand this far above the noise floor to be listed.
 const MIN_ABOVE_FLOOR_DB: f32 = 10.0;
@@ -26,10 +27,15 @@ pub fn run(
     screen: Screen,
     channels: Vec<Channel>,
     rules: Vec<Rule>,
+    sweep: Option<(f64, f64)>,
 ) -> Result<String, String> {
     let info = source.info();
     let mut app = App::new(info.clone());
     app.screen = screen;
+    if screen == Screen::Panorama {
+        let range = sweep.unwrap_or_else(|| app.panorama.range());
+        return panorama(source, app, (width, height), secs, range);
+    }
     app.channels = ChannelsView::new(channels);
     // The strip marks the channels that have one.
     app.alerts = AlertsView::new(rules.clone(), false);
@@ -120,6 +126,49 @@ pub fn run(
     if ruled {
         write_alerts(&mut text, &alerts);
     }
+    Ok(text)
+}
+
+/// The panorama after `secs` of sweeping `range`: the screen, then how
+/// many passes and pieces it took.
+fn panorama(
+    mut source: impl Source,
+    mut app: App,
+    (width, height): (u16, u16),
+    secs: f64,
+    (low_hz, high_hz): (f64, f64),
+) -> Result<String, String> {
+    let info = source.info();
+    let mut sweep = Sweep::new(low_hz, high_hz, info.sample_rate);
+    source.tune(sweep.center()).map_err(|err| err.to_string())?;
+    app.on_sweep(Some((low_hz, high_hz)));
+    let rate = f64::from(info.sample_rate);
+    let wanted = (secs * rate) as u64;
+    let mut buf = vec![Iq::new(0.0, 0.0); 16 * 1024];
+    let (mut seen, mut hops) = (0u64, 0usize);
+    while seen < wanted {
+        let n = source.read(&mut buf).map_err(|err| err.to_string())?;
+        if n == 0 {
+            break;
+        }
+        seen += n as u64;
+        let end = Duration::from_secs_f64(seen as f64 / rate);
+        if let Some(hop) = sweep.push(&buf[..n], &source.info(), end) {
+            app.on_hops(vec![hop]);
+            hops += 1;
+            source.tune(sweep.center()).map_err(|err| err.to_string())?;
+        }
+    }
+    app.status.state = SourceState::Ended;
+    app.status.lost = source.lost_samples();
+    let mut text = ui::render_text(&app, width, height);
+    let _ = writeln!(
+        text,
+        "\n{hops} pieces of {} a pass in {:.1} s; {} lost.",
+        sweep.hops(),
+        seen as f64 / rate,
+        app.status.lost
+    );
     Ok(text)
 }
 
@@ -232,6 +281,54 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshot_of_the_panorama_sweeps_its_range() {
+        let generator = Generator::new(GeneratorConfig::demo());
+        let range = Some((430e6, 440e6));
+        let screen = Screen::Panorama;
+        let text = run(
+            generator,
+            (100, 30),
+            3.0,
+            screen,
+            Vec::new(),
+            Vec::new(),
+            range,
+        )
+        .unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        // Six pieces of 55 ms and the reads' rounding: 0.4 s a pass.
+        assert!(
+            lines[1].starts_with(" 430.000–440.000 MHz · pass 7 · 0.4 s a pass · sweeping"),
+            "{text}"
+        );
+        // The carrier at 433.5 MHz stands out of the max hold.
+        assert!(lines[2].contains('█'), "{text}");
+        assert!(
+            text.contains("pieces of 6 a pass in 3.0 s; 0 lost."),
+            "{text}"
+        );
+        // Without a range: the band around the centre.
+        let generator = Generator::new(GeneratorConfig::demo());
+        let text = run(
+            generator,
+            (100, 30),
+            0.5,
+            screen,
+            Vec::new(),
+            Vec::new(),
+            None,
+        )
+        .unwrap();
+        assert!(
+            text.lines()
+                .nth(1)
+                .unwrap()
+                .starts_with(" 430.000–440.000 MHz"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn a_snapshot_of_the_demo_scene_shows_and_lists_both_signals() {
         let generator = Generator::new(GeneratorConfig::demo());
         let text = run(
@@ -241,6 +338,7 @@ mod tests {
             Screen::Spectrum,
             Vec::new(),
             Vec::new(),
+            None,
         )
         .unwrap();
         assert_eq!(text.lines().take(30).count(), 30);
@@ -290,6 +388,7 @@ mod tests {
             Screen::Spectrum,
             Vec::new(),
             vec![burst],
+            None,
         )
         .unwrap();
         // The status line tells it, and the list after the events: the
@@ -316,6 +415,7 @@ mod tests {
             Screen::Spectrum,
             Vec::new(),
             Vec::new(),
+            None,
         )
         .unwrap();
         assert!(!text.contains("Alerts"), "{text}");
@@ -331,6 +431,7 @@ mod tests {
             Screen::Density,
             Vec::new(),
             Vec::new(),
+            None,
         )
         .unwrap();
         let screen: Vec<&str> = text.lines().take(30).collect();
@@ -368,6 +469,7 @@ mod tests {
             Screen::Channels,
             mine,
             vec![alert],
+            None,
         )
         .unwrap();
         let screen: Vec<&str> = text.lines().take(30).collect();
@@ -394,6 +496,7 @@ mod tests {
             Screen::Periodicity,
             Vec::new(),
             Vec::new(),
+            None,
         )
         .unwrap();
         let screen: Vec<&str> = text.lines().take(30).collect();
@@ -415,6 +518,7 @@ mod tests {
             Screen::Channels,
             Vec::new(),
             Vec::new(),
+            None,
         )
         .unwrap();
         assert!(text.lines().nth(3).unwrap().contains("  2.04 s "), "{text}");
@@ -431,6 +535,7 @@ mod tests {
             Screen::Spectrum,
             Vec::new(),
             Vec::new(),
+            None,
         )
         .unwrap();
         let from = text.find("Events:").expect(&text);

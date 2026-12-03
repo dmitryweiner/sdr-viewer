@@ -89,6 +89,17 @@ impl Analyzer {
         }
     }
 
+    /// Counts `count` samples that were not analysed — the stream went on
+    /// elsewhere — and drops what was gathered before them: the next frame
+    /// is of what comes after, at its time in the stream.
+    pub fn skip(&mut self, count: u64) {
+        let gathered = self.summed * self.config.fft_size + self.pending.len();
+        self.position += gathered as u64 + count;
+        self.pending.clear();
+        self.sum.fill(0.0);
+        self.summed = 0;
+    }
+
     fn add_block(&mut self) {
         let n = self.config.fft_size;
         for ((out, sample), weight) in self.block.iter_mut().zip(&self.pending).zip(&self.window) {
@@ -188,6 +199,37 @@ mod tests {
         assert_eq!(out[0].bin_hz(index), CENTER + 100_000.0);
         // Far from the tone there is nothing.
         assert!(out[0].power_db[N / 2 - 200] < -100.0);
+    }
+
+    #[test]
+    fn skipped_samples_move_the_time_of_the_frames_after_them() {
+        let mut generator = Generator::new(GeneratorConfig {
+            sample_rate: RATE,
+            center_hz: CENTER,
+            noise_dbfs: None,
+            tones: vec![tone(100_000.0, 0.0)],
+            seed: 3,
+        });
+        let mut buf = vec![Iq::new(0.0, 0.0); 3 * N + N / 2];
+        generator.read(&mut buf).unwrap();
+        let mut analyzer = Analyzer::new(AnalyzerConfig {
+            fft_size: N,
+            average: 2,
+        });
+        let mut out = Vec::new();
+        // A frame, then a block and a half gathered, then a skip.
+        analyzer.push(&buf, &generator.info(), |frame| out.push(frame));
+        analyzer.skip(10 * N as u64);
+        analyzer.push(&buf[..2 * N], &generator.info(), |frame| out.push(frame));
+        let times: Vec<u64> = out
+            .iter()
+            .map(|frame| frame.time.as_micros() as u64)
+            .collect();
+        // Sample 0, then sample 2N + 1.5N + 10N.
+        let after = (27 * N / 2) as u64 * 1_000_000 / u64::from(RATE);
+        assert_eq!(times, [0, after]);
+        // What was gathered before the skip is not in it.
+        assert!(peak(&out[1]).1.abs() < 0.01);
     }
 
     #[test]

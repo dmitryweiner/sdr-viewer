@@ -114,6 +114,15 @@ impl Pipeline {
         });
     }
 
+    /// The stream went on elsewhere for `count` samples — a sweep: the
+    /// frames after them are at their time in the stream, and none is
+    /// made of samples from both sides. The events going on are the
+    /// caller's to end first (`finish`).
+    pub fn skip(&mut self, count: u64) {
+        self.analyzer.skip(count);
+        self.averager.clear();
+    }
+
     /// Ends the events still going on and returns them: reading is over.
     pub fn finish(&mut self) -> Vec<Event> {
         let mut events = Vec::new();
@@ -138,6 +147,31 @@ mod tests {
     use sdr_core::Source;
     use sdr_core::generator::{Generator, GeneratorConfig};
     use std::time::Duration;
+
+    #[test]
+    fn after_a_skip_the_frames_are_at_their_time_in_the_stream() {
+        let mut generator = Generator::new(GeneratorConfig::demo());
+        let info = generator.info();
+        let mut pipeline = Pipeline::new(info.sample_rate);
+        let mut buf = vec![Iq::new(0.0, 0.0); 300_000];
+        generator.read(&mut buf).unwrap();
+        let mut times = Vec::new();
+        let mut frame_times = |output| {
+            if let Output::Frame(frame, _) = output {
+                times.push(frame.time);
+            }
+        };
+        pipeline.push(&buf, &info, &mut frame_times);
+        // A second elsewhere.
+        pipeline.skip(2_400_000);
+        pipeline.push(&buf, &info, &mut frame_times);
+        // One screen frame each side: 245 760 samples to a screen frame;
+        // the second begins after the first's leftover and the second.
+        let after = Duration::from_secs_f64((300_000.0 + 2_400_000.0) / 2_400_000.0);
+        assert_eq!(times.len(), 2);
+        assert_eq!(times[0], Duration::ZERO);
+        assert_eq!(times[1], after);
+    }
 
     #[test]
     fn the_demo_scene_gives_screen_frames_ended_events_and_an_open_one() {

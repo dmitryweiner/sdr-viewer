@@ -11,6 +11,8 @@ pub mod log;
 mod log_ui;
 pub mod mesh;
 mod mesh_ui;
+pub mod panorama;
+mod panorama_ui;
 pub mod period;
 mod period_ui;
 pub mod spectrum;
