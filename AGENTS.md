@@ -146,7 +146,10 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-03 `sdr-viewer` there is PR #42's build (novelty in the
+  Since 2026-12-03 `sdr-viewer` there is PR #43's build (a channel's
+  rules by its centre: its `--snapshot --screen 2` with a rule of
+  434.199 MHz, 18.8 kHz, marked the generator's 434.200 MHz channel `!`,
+  the build before did not); PR #42's is `sdr-viewer.before-centre` (novelty in the
   log; its first run with `--rtlsdr` or `--mesh` brings the user's
   `events.db` to layout 4, which the older builds below then refuse —
   they run with `--no-db`). Tried there with `--db test-novelty.db`: the
