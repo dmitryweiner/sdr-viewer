@@ -146,8 +146,16 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-11-20 `sdr-viewer` there is PR #41's build — the same code
-  as `main` once #40 and #41 were merged (2026-12-03) — (`!` again and
+  Since 2026-12-03 `sdr-viewer` there is PR #42's build (novelty in the
+  log; its first run with `--rtlsdr` or `--mesh` brings the user's
+  `events.db` to layout 4, which the older builds below then refuse —
+  they run with `--no-db`). Tried there with `--db test-novelty.db`: the
+  generator for 10 s, `novelty-yesterday.py` (beside it there), then
+  `capture-433.cu8` looped for 15 s — 931 events new, 25 usual, 411 not
+  judged; removed after; the script refused the user's own
+  `events.db`. PR #41's build — the same code
+  as `main` once #40 and #41 were merged (2026-12-03) — is
+  `sdr-viewer.before-novelty` (`!` again and
   `R`: tried there with the generator, `--alerts test-toggle.toml` and
   `--iq-dir iq-test` — `!` and `R R` on the burst's channel wrote
   `record = true` and its next bursts were recorded at 50 kS/s; `R` and
@@ -544,7 +552,8 @@ Measured on the dev Mac (Apple Silicon), release build:
 | `sdr-mesh`'s protobuf types (`build.rs`: `protox` + `prost-build`, ~10 500 lines of Rust) | ~10 s on a clean debug build of the crate; nothing on later builds unless `proto/` changes |
 | The Meshtastic pulse on the Mac (`smoke.py --keys $'6\x1b[B\x1b[B-+?1' --secs 8 -- --mesh=192.168.1.246`, the device's node over the LAN) | 0% of one core, 23 KiB to the terminal in 8 s |
 | The Meshtastic pulse on the CM4 (`smoke.py --keys 6`, and with two downs, 160×45, 15 s, `-- --mesh=127.0.0.1`; 17 nodes) | **0%** of a core (0.05 s in 15 s), 16–17 KiB to the terminal |
-| Static aarch64 binary from CI | 5.9 MB with the mesh's database; 5.7 MB with the mesh client; 5.3 MB with periodicity; 5.1 MB before (4.8 before the `toml` crate, 2.4 before SQLite) |
+| The novelty detector on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, PR #41's build and PR #42's side by side, twice, each with a fresh `--db`) | nothing measurable: spectrum (`--keys 1`) 39 and 38% before, 38 and 38% with it; log (`--keys 5`) 27 and 27% before, 27 and 28% with it. Judging some 60 events a second against a day's history (the demo above) is in the same noise |
+| Static aarch64 binary from CI | 6.0 MB with the novelty detector; 5.9 MB with the mesh's database; 5.7 MB with the mesh client; 5.3 MB with periodicity; 5.1 MB before (4.8 before the `toml` crate, 2.4 before SQLite) |
 
 Before phasors and the noise table the generator took 70% of a CM4 core:
 measure on the device, the Mac's numbers do not scale.
