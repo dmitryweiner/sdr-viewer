@@ -147,7 +147,10 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-03 `sdr-viewer` there is PR #43's build (a channel's
+  Since 2026-12-03 `sdr-viewer` there is PR #44's build (novelty on the
+  strip: with `--db test-strip.db` made "yesterday" by
+  `novelty-yesterday.py`, the recording looped showed `65 with new`, `n`
+  leaving those; removed after); PR #43's is `sdr-viewer.before-strip` (a channel's
   rules by its centre: its `--snapshot --screen 2` with a rule of
   434.199 MHz, 18.8 kHz, marked the generator's 434.200 MHz channel `!`,
   the build before did not); PR #42's is `sdr-viewer.before-centre` (novelty in the
@@ -565,6 +568,7 @@ Measured on the dev Mac (Apple Silicon), release build:
 | The Meshtastic pulse on the Mac (`smoke.py --keys $'6\x1b[B\x1b[B-+?1' --secs 8 -- --mesh=192.168.1.246`, the device's node over the LAN) | 0% of one core, 23 KiB to the terminal in 8 s |
 | The Meshtastic pulse on the CM4 (`smoke.py --keys 6`, and with two downs, 160×45, 15 s, `-- --mesh=127.0.0.1`; 17 nodes) | **0%** of a core (0.05 s in 15 s), 16–17 KiB to the terminal |
 | The novelty detector on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, PR #41's build and PR #42's side by side, twice, each with a fresh `--db`) | nothing measurable: spectrum (`--keys 1`) 39 and 38% before, 38 and 38% with it; log (`--keys 5`) 27 and 27% before, 27 and 28% with it. Judging some 60 events a second against a day's history (the demo above) is in the same noise |
+| The strip's novelty on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, `smoke.py --keys 2`, PR #43's build and PR #44's side by side, twice, each on a copy of one database made "yesterday": some 25–65 channels with something new) | nothing measurable: 26 and 25% of a core before, 26 and 26% with the marks and the yellow columns |
 | Static aarch64 binary from CI | 6.0 MB with the novelty detector; 5.9 MB with the mesh's database; 5.7 MB with the mesh client; 5.3 MB with periodicity; 5.1 MB before (4.8 before the `toml` crate, 2.4 before SQLite) |
 
 Before phasors and the noise table the generator took 70% of a CM4 core:
