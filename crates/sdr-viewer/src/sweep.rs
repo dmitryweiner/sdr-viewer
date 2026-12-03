@@ -2,7 +2,7 @@
 //! a time — tuned to one piece after another, each heard for a moment —
 //! and the whole range again and again (the plan's section 12).
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sdr_core::{Hop, Iq, SourceInfo, SpectrumFrame};
 use sdr_dsp::{Analyzer, AnalyzerConfig};
@@ -145,6 +145,34 @@ impl Sweep {
     }
 }
 
+/// The stream's time while it sweeps, in samples: those read, or the
+/// clock's when it is ahead. A retune takes an RTL-SDR some 75 ms in which
+/// no samples come (measured on the device: 135 ms a piece, 62 of them
+/// samples), and the stream's time after the sweep — the wall clock of
+/// the events found then — must not lose them.
+pub struct SweepClock {
+    began: Instant,
+    /// The stream's samples when the sweep began.
+    at: u64,
+    rate: f64,
+}
+
+impl SweepClock {
+    pub fn new(samples: u64, sample_rate: u32, now: Instant) -> Self {
+        SweepClock {
+            began: now,
+            at: samples,
+            rate: f64::from(sample_rate),
+        }
+    }
+
+    /// The stream's samples as of `now`, `read` having been read.
+    pub fn samples(&self, read: u64, now: Instant) -> u64 {
+        let elapsed = now.saturating_duration_since(self.began).as_secs_f64();
+        read.max(self.at + (elapsed * self.rate) as u64)
+    }
+}
+
 fn add_frame(frame: &SpectrumFrame, max: &mut [f32], sum: &mut [f32]) {
     for ((max, sum), db) in max.iter_mut().zip(sum.iter_mut()).zip(&frame.power_db) {
         let power = 10f32.powf(db / 10.0);
@@ -216,6 +244,16 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn the_stream_s_time_follows_the_clock_when_samples_do_not_come() {
+        let began = Instant::now();
+        let clock = SweepClock::new(1_000, 1_000, began);
+        // Five seconds on, three of samples read: the clock's.
+        assert_eq!(clock.samples(3_000, began + Duration::from_secs(5)), 6_000);
+        // Read faster than the clock (a recording, unpaced): the samples'.
+        assert_eq!(clock.samples(9_000, began + Duration::from_secs(5)), 9_000);
     }
 
     #[test]

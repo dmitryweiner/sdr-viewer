@@ -3,7 +3,7 @@
 //! signals and the detector's events. For looking at a recording from a script or over SSH.
 
 use std::fmt::Write;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sdr_core::units::format_hz;
 use sdr_core::{Iq, Source, SpectrumFrame};
@@ -13,7 +13,7 @@ use sdr_tui::channels::ChannelsView;
 use sdr_tui::{App, Screen, SourceState, ui};
 
 use crate::pipeline::{FFT_SIZE, Output, Pipeline};
-use crate::sweep::Sweep;
+use crate::sweep::{Sweep, SweepClock};
 
 /// A peak must stand this far above the noise floor to be listed.
 const MIN_ABOVE_FLOOR_DB: f32 = 10.0;
@@ -34,7 +34,7 @@ pub fn run(
     app.screen = screen;
     if screen == Screen::Panorama {
         let range = sweep.unwrap_or_else(|| app.panorama.range());
-        return panorama(source, app, (width, height), secs, range);
+        return panorama(source, app, (width, height), secs, range, Instant::now);
     }
     app.channels = ChannelsView::new(channels);
     // The strip marks the channels that have one.
@@ -137,6 +137,7 @@ fn panorama(
     (width, height): (u16, u16),
     secs: f64,
     (low_hz, high_hz): (f64, f64),
+    now: impl Fn() -> Instant,
 ) -> Result<String, String> {
     let info = source.info();
     let mut sweep = Sweep::new(low_hz, high_hz, info.sample_rate);
@@ -146,13 +147,17 @@ fn panorama(
     let wanted = (secs * rate) as u64;
     let mut buf = vec![Iq::new(0.0, 0.0); 16 * 1024];
     let (mut seen, mut hops) = (0u64, 0usize);
+    // A piece's time is the clock's when samples lag it: a receiver's
+    // retunes take time in which none come.
+    let clock = SweepClock::new(0, info.sample_rate, now());
     while seen < wanted {
         let n = source.read(&mut buf).map_err(|err| err.to_string())?;
         if n == 0 {
             break;
         }
         seen += n as u64;
-        let end = Duration::from_secs_f64(seen as f64 / rate);
+        let at = clock.samples(seen, now());
+        let end = Duration::from_secs_f64(at as f64 / rate);
         if let Some(hop) = sweep.push(&buf[..n], &source.info(), end) {
             app.on_hops(vec![hop]);
             hops += 1;
@@ -162,9 +167,10 @@ fn panorama(
     app.status.state = SourceState::Ended;
     app.status.lost = source.lost_samples();
     let mut text = ui::render_text(&app, width, height);
+    let took = clock.samples(seen, now()) as f64 / rate;
     let _ = writeln!(
         text,
-        "\n{hops} pieces of {} a pass in {:.1} s; {} lost.",
+        "\n{hops} pieces of {} a pass: {:.1} s of samples in {took:.1} s; {} lost.",
         sweep.hops(),
         seen as f64 / rate,
         app.status.lost
@@ -281,20 +287,36 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshot_s_pieces_are_timed_by_the_clock_when_samples_lag_it() {
+        let generator = Generator::new(GeneratorConfig::demo());
+        let mut app = App::new(generator.info());
+        app.screen = Screen::Panorama;
+        // Each look at the clock a tenth of a second later than the one
+        // before: the clock runs ahead of the samples, as a receiver's
+        // retunes make it.
+        let began = Instant::now();
+        let looks = std::cell::Cell::new(0u32);
+        let now = || {
+            looks.set(looks.get() + 1);
+            began + Duration::from_millis(100) * looks.get()
+        };
+        let text = panorama(generator, app, (100, 30), 1.0, (430e6, 440e6), now).unwrap();
+        // 1 s of samples is 147 reads of 16k: 148 looks after the
+        // first, 14.8 s; the passes are timed by the clock too.
+        assert!(text.contains("1.0 s of samples in 14.8 s"), "{text}");
+        assert!(text.contains("5.4 s a pass"), "{text}");
+    }
+
+    #[test]
     fn a_snapshot_of_the_panorama_sweeps_its_range() {
         let generator = Generator::new(GeneratorConfig::demo());
-        let range = Some((430e6, 440e6));
         let screen = Screen::Panorama;
-        let text = run(
-            generator,
-            (100, 30),
-            3.0,
-            screen,
-            Vec::new(),
-            Vec::new(),
-            range,
-        )
-        .unwrap();
+        let mut app = App::new(generator.info());
+        app.screen = screen;
+        // The clock stands still: the samples' time is the stream's.
+        let frozen = Instant::now();
+        let range = (430e6, 440e6);
+        let text = panorama(generator, app, (100, 30), 3.0, range, || frozen).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         // Six pieces of 55 ms and the reads' rounding: 0.4 s a pass.
         assert!(
@@ -304,7 +326,7 @@ mod tests {
         // The carrier at 433.5 MHz stands out of the max hold.
         assert!(lines[2].contains('█'), "{text}");
         assert!(
-            text.contains("pieces of 6 a pass in 3.0 s; 0 lost."),
+            text.contains("pieces of 6 a pass: 3.0 s of samples in 3.0 s; 0 lost."),
             "{text}"
         );
         // Without a range: the band around the centre.
@@ -312,7 +334,7 @@ mod tests {
         let text = run(
             generator,
             (100, 30),
-            0.5,
+            0.1,
             screen,
             Vec::new(),
             Vec::new(),

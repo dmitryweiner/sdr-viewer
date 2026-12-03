@@ -268,7 +268,8 @@ sdr-viewer --mesh=192.168.1.246 --snapshot 160x45 --screen 6 --secs 20
 The panorama (`7`) answers "which frequencies are busy at all?" over a
 range wider than the receiver's 2.4 MHz: the sweep tunes to one piece of
 it after another — 1.92 MHz each, the middle of the band, heard for 50
-ms after 5 ms to settle — and goes over the range again and again. On
+ms after 5 ms to settle; an RTL-SDR's retune takes some 75 ms more, so
+a piece is some 135 ms — and goes over the range again and again. On
 top is the max hold of every pass so far, under it a row of how busy
 each frequency was (the share of the pieces in which it was 10 dB over
 that piece's floor: `·` never, `░` `▒` `▓` `█` up to always), under that
@@ -293,8 +294,8 @@ cannot be retuned. Only this run is kept, in memory.
 | `m` | start the picture afresh |
 
 ```sh
-sdr-viewer --rtlsdr --sweep 430M-440M        # 6 pieces
-sdr-viewer --rtlsdr --sweep 24M-1766M        # the whole tuner: 908 pieces
+sdr-viewer --rtlsdr --sweep 430M-440M        # 6 pieces: some 0.8 s a pass
+sdr-viewer --rtlsdr --sweep 24M-1766M        # the whole tuner: some 2 minutes
 sdr-viewer --sweep 430M-440M --snapshot 160x45 --screen 7 --secs 10
 ```
 

@@ -154,7 +154,11 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-03 `sdr-viewer` there is PR #44's build (novelty on the
+  Since 2026-12-03 `sdr-viewer` there is PR #45's first build (the
+  panorama; swept on the air there with `--snapshot --screen 7`, 430–440
+  and 902–928 MHz, at the user's word — the numbers are in "What costs
+  what"; its pass time is the samples' alone, which the PR's later
+  commit fixes); PR #44's is `sdr-viewer.before-panorama` (novelty on the
   strip: with `--db test-strip.db` made "yesterday" by
   `novelty-yesterday.py`, the recording looped showed `65 with new`, `n`
   leaving those; removed after); PR #43's is `sdr-viewer.before-strip` (a channel's
@@ -413,7 +417,10 @@ a crate is added in the phase that needs it):
   until a retune or the stop's return (`Judge::tuned`). A `Tune` ends a
   sweep there; `Sweep(None)` returns to where it began. The reader says
   each start and stop (`Update::Sweep`) and hands the pieces over like
-  events (`Update::Hops`, kept until the interface has room).
+  events (`Update::Hops`, kept until the interface has room). While it
+  sweeps the stream's time is the samples' or the clock's, whichever is
+  ahead (`SweepClock`): an RTL-SDR's retune takes some 75 ms without
+  samples, which the events after the sweep must not lose.
 - After a retune or a gain change the RTL-SDR's samples of the earlier
   setting are let go (the driver's generation), so no frame or piece
   mixes two bands.
@@ -592,7 +599,8 @@ Measured on the dev Mac (Apple Silicon), release build:
 | Alerts on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, `smoke.py --keys 1`, twice each; a rule over the whole ISM band, met ~60 times a second: 608 alerts in 10 s) | 38 → **41%** of a core both times: the open events held against the rules 100 times a second, and `aplay` twice. Without rules nothing is checked |
 | Recording on an alert on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, `smoke.py --keys 1`, twice each) | no rule 38 and 39%; one LPD channel recorded (a file every 2.92 s, one at a time) **42%** both times; a rule recording the whole ISM band, four at once all the time (`record::AT_ONCE`) **86 and 87%**, a fifth of it in the kernel (sys 0.5 → 2.3 s: a copy of every read per recording, and their allocations). On the Mac the downconverter alone is 5.7 ns a sample for a narrow band (`bench_downconverter`), 21.5 for 200 kHz |
 | The novelty detector's usual picture at the start (a day of an LPD-like band: 7 million events in a 457 MB `events.db`) | `SELECT DISTINCT` of their buckets and cells over the events: 1.4 s on the Mac, so 5–10 times that on the CM4 and a week's more — hence the `heard` table, written beside the events: 11 201 rows for that day, read in a moment |
-| The panorama with the generator (Mac, `--snapshot --screen 7`) | 430–440 MHz: 6 pieces, 0.4 s a pass; 24–1766 MHz: 908 pieces, 56 s a pass (a piece is 55 ms and the reads' rounding; the RTL-SDR adds its retune, not yet measured). The app sweeping 430–440 MHz at 120×40: 11% of one core |
+| The panorama with the generator (Mac, `--snapshot --screen 7`) | 430–440 MHz: 6 pieces, 0.4 s a pass; 24–1766 MHz: 908 pieces, 56 s a pass (a piece is 62 ms of samples: 5 to settle, 50 measured, the reads' rounding). The app sweeping 430–440 MHz at 120×40: 11% of one core |
+| The panorama with the RTL-SDR on the CM4 (`sdr-viewer-rx.sh --gain 30 --sweep … --snapshot 160x45 --screen 7 --secs 20`, 430–440 and 902–928 MHz) | 325 pieces in 20 s of samples, some 44 s of the app's run (51.5 s with the hub's switch and the device's opening): **some 135 ms a piece**, 62 of samples and some 75 of the driver's retune (cancelling its transfers, the tuner's registers, the buffer's reset). So 430–440 MHz some 0.8 s a pass, 902–928 some 1.9 s, the whole tuner some 2 minutes. Nothing lost. Two runs need the hub back at 12M between them: 8 s was not enough once ("the hub did not come up at 480M") — wait for `sdr-hub-speed status` |
 | `sdr-mesh`'s protobuf types (`build.rs`: `protox` + `prost-build`, ~10 500 lines of Rust) | ~10 s on a clean debug build of the crate; nothing on later builds unless `proto/` changes |
 | The Meshtastic pulse on the Mac (`smoke.py --keys $'6\x1b[B\x1b[B-+?1' --secs 8 -- --mesh=192.168.1.246`, the device's node over the LAN) | 0% of one core, 23 KiB to the terminal in 8 s |
 | The Meshtastic pulse on the CM4 (`smoke.py --keys 6`, and with two downs, 160×45, 15 s, `-- --mesh=127.0.0.1`; 17 nodes) | **0%** of a core (0.05 s in 15 s), 16–17 KiB to the terminal |

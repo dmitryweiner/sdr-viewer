@@ -16,7 +16,7 @@ use sdr_tui::{Command, SourceState, SourceStatus};
 use crate::judge::Judge;
 use crate::pipeline::{Output, Pipeline};
 use crate::record::{self, Recorder, Step};
-use crate::sweep::Sweep;
+use crate::sweep::{Sweep, SweepClock};
 
 /// Samples per read: ~7 ms at 2.4 MS/s.
 const CHUNK: usize = 16 * 1024;
@@ -209,7 +209,7 @@ pub fn run(
     }
     // The sweep going on, the pieces the interface has not taken, and
     // the centre the sweep began from: where stopping it returns.
-    let mut sweep: Option<Sweep> = None;
+    let mut sweep: Option<(Sweep, SweepClock)> = None;
     let mut hops: Vec<Hop> = Vec::new();
     let mut before_sweep = source.info().center_hz;
     while !stop.load(Ordering::Relaxed) {
@@ -294,7 +294,8 @@ pub fn run(
                     Ok(None)
                 }
                 Command::Sweep(Some((low_hz, high_hz))) => {
-                    let next = Sweep::new(low_hz, high_hz, source.info().sample_rate);
+                    let next_rate = source.info().sample_rate;
+                    let next = Sweep::new(low_hz, high_hz, next_rate);
                     let from = source.info().center_hz;
                     match source.tune(next.center()) {
                         Ok(()) => {
@@ -313,7 +314,12 @@ pub fn run(
                                 hand_steps(&mut steps, &ring, &source.info(), jobs.as_ref());
                             }
                             ring.clear();
-                            sweep = Some(next);
+                            // Another range goes on with the same clock.
+                            let clock = match sweep.take() {
+                                Some((_, clock)) => clock,
+                                None => SweepClock::new(samples, next_rate, Instant::now()),
+                            };
+                            sweep = Some((next, clock));
                             Ok(Some(Update::Sweep(Some((low_hz, high_hz)))))
                         }
                         Err(err) => Err(err.to_string()),
@@ -371,11 +377,14 @@ pub fn run(
                 samples += n as u64;
                 clipped += sdr_core::clip::clipped(&buf[..n]) as u64;
                 seen += n as u64;
-                if let Some(active) = &mut sweep {
+                if let Some((active, clock)) = &mut sweep {
                     // The detector and all that follows it stand still;
-                    // the stream's time goes on.
-                    ring.skip(n as u64);
-                    pipeline.skip(n as u64);
+                    // the stream's time goes on, with the clock's.
+                    let caught_up = clock.samples(samples, Instant::now());
+                    let skipped = n as u64 + (caught_up - samples);
+                    samples = caught_up;
+                    ring.skip(skipped);
+                    pipeline.skip(skipped);
                     if let Some(hop) = active.push(&buf[..n], &source.info(), stream_time(samples))
                     {
                         hops.push(hop);
