@@ -60,7 +60,8 @@ pub struct Args {
     /// The screen a snapshot prints, by its digit: 1 the spectrum, 2 the
     /// channel strip, 3 the periodicity of the channel that repeats most
     /// surely, 4 the density, 6 the Meshtastic pulse (with --mesh), 7 the
-    /// panorama (of --sweep, or of the band around --center).
+    /// panorama (of --sweep, or of the band around --center), 8 what
+    /// rtl_433 decoded.
     #[arg(long, value_name = "DIGIT", default_value = "1", requires = "snapshot", value_parser = parse_screen_arg)]
     pub screen: Screen,
 
@@ -126,6 +127,11 @@ pub struct Args {
         default_missing_value = "localhost"
     )]
     pub mesh: Option<String>,
+
+    /// Run no rtl_433: without it, rtl_433 (when installed) decodes a
+    /// 250 kHz window of the band received, for the decoders' screen.
+    #[arg(long)]
+    pub no_rtl433: bool,
 }
 
 /// Whether there is to be a source of samples: not for the mesh alone.
@@ -239,8 +245,9 @@ fn parse_screen_arg(text: &str) -> Result<Screen, String> {
         "4" => Ok(Screen::Density),
         "6" => Ok(Screen::Mesh),
         "7" => Ok(Screen::Panorama),
+        "8" => Ok(Screen::Decoders),
         _ => Err(format!(
-            "no snapshot of screen {text:?}: 1 (spectrum), 2 (channels), 3 (periodicity), 4 (density), 6 (mesh) or 7 (panorama)"
+            "no snapshot of screen {text:?}: 1 (spectrum), 2 (channels), 3 (periodicity), 4 (density), 6 (mesh), 7 (panorama) or 8 (decoders)"
         )),
     }
 }
@@ -593,6 +600,9 @@ mod tests {
         assert_eq!(args(&[]).screen, Screen::Spectrum);
         let density = args(&["--snapshot", "80x24", "--screen", "4"]);
         assert_eq!(density.screen, Screen::Density);
+        let decoders = args(&["--snapshot", "80x24", "--screen", "8", "--no-rtl433"]);
+        assert_eq!(decoders.screen, Screen::Decoders);
+        assert!(decoders.no_rtl433);
         assert!(parse(&["--rtlsdr", "x.cu8"]).is_err());
         assert!(parse(&["--gain", "30"]).is_err());
         assert_eq!(args(&["--rtlsdr", "--gain", "29.7"]).gain, Some(29.7));

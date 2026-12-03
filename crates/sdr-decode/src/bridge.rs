@@ -84,27 +84,20 @@ pub fn channel(depth: usize) -> (Feed, Inlet) {
     (feed, Inlet { pieces, spare })
 }
 
+impl Inlet {
+    /// The pieces handed over and not taken yet.
+    pub fn waiting(&self) -> std::sync::mpsc::TryIter<'_, Piece> {
+        self.pieces.try_iter()
+    }
+}
+
 impl Feed {
     /// Hands over `samples`, the first of them the stream's number
     /// `first`, of the band `info`, for the window around `window_hz`;
     /// or leaves them out when the bridge has no room. False once the
     /// bridge is gone.
     pub fn hand(&mut self, samples: &[Iq], first: u64, info: &SourceInfo, window_hz: f64) -> bool {
-        let mut buffer = self
-            .kept
-            .pop()
-            .or_else(|| self.spare.try_recv().ok())
-            .unwrap_or_default();
-        buffer.clear();
-        buffer.extend_from_slice(samples);
-        let piece = Piece {
-            first,
-            center_hz: info.center_hz,
-            rate: info.sample_rate,
-            window_hz,
-            dropped: self.dropped,
-            samples: buffer,
-        };
+        let piece = self.piece(samples, first, info, window_hz);
         match self.pieces.try_send(piece) {
             Ok(()) => {
                 self.dropped = 0;
@@ -116,6 +109,37 @@ impl Feed {
                 true
             }
             Err(TrySendError::Disconnected(_)) => false,
+        }
+    }
+
+    /// The same, waiting for room: for a stream that is not live, of
+    /// which nothing need be left out.
+    pub fn hand_waiting(
+        &mut self,
+        samples: &[Iq],
+        first: u64,
+        info: &SourceInfo,
+        window_hz: f64,
+    ) -> bool {
+        let piece = self.piece(samples, first, info, window_hz);
+        self.pieces.send(piece).is_ok()
+    }
+
+    fn piece(&mut self, samples: &[Iq], first: u64, info: &SourceInfo, window_hz: f64) -> Piece {
+        let mut buffer = self
+            .kept
+            .pop()
+            .or_else(|| self.spare.try_recv().ok())
+            .unwrap_or_default();
+        buffer.clear();
+        buffer.extend_from_slice(samples);
+        Piece {
+            first,
+            center_hz: info.center_hz,
+            rate: info.sample_rate,
+            window_hz,
+            dropped: self.dropped,
+            samples: buffer,
         }
     }
 }
@@ -137,6 +161,10 @@ impl Setup {
         }
     }
 }
+
+/// What starts a decoder for a window's middle and a rate, its input,
+/// output and errors piped: `spawn_rtl433`, or a test's own.
+pub type Spawn = Box<dyn FnMut(f64, f64) -> io::Result<Child> + Send>;
 
 /// Starts `rtl_433` for the window around `center_hz` at `rate`: its
 /// input, output and errors piped.
@@ -183,9 +211,15 @@ where
                     session = Some(started);
                     failed = None;
                 }
-                Err(why) => {
+                Err(NotStarted::Failed(why)) => {
                     tell(DecoderUpdate::Stopped(why));
                     failed = Some(setup);
+                }
+                // Not for another window either: the reader finds the
+                // bridge gone and hands it nothing more.
+                Err(NotStarted::Missing) => {
+                    tell(DecoderUpdate::Stopped(MISSING.into()));
+                    break;
                 }
             }
         }
@@ -210,6 +244,15 @@ where
     }
 }
 
+/// What is told when `rtl_433` is not installed.
+pub const MISSING: &str = "rtl_433 is not installed: sudo apt install rtl-433";
+
+/// Why a decoder did not start.
+enum NotStarted {
+    Missing,
+    Failed(String),
+}
+
 /// A decoder running for one setup.
 struct Session {
     setup: Setup,
@@ -224,7 +267,7 @@ struct Session {
 }
 
 impl Session {
-    fn start<S, T>(setup: Setup, spawn: &mut S, tell: T) -> Result<Self, String>
+    fn start<S, T>(setup: Setup, spawn: &mut S, tell: T) -> Result<Self, NotStarted>
     where
         S: FnMut(f64, f64) -> io::Result<Child>,
         T: Fn(DecoderUpdate) + Send + 'static,
@@ -233,17 +276,16 @@ impl Session {
         let ddc = Downconverter::to_rate(setup.rate, offset, window::WIDTH_HZ);
         let rate = ddc.output_rate();
         let mut child = spawn(setup.window_hz, rate).map_err(|err| match err.kind() {
-            io::ErrorKind::NotFound => {
-                "rtl_433 is not installed: sudo apt install rtl-433".to_string()
-            }
-            _ => format!("rtl_433 did not start: {err}"),
+            io::ErrorKind::NotFound => NotStarted::Missing,
+            _ => NotStarted::Failed(format!("rtl_433 did not start: {err}")),
         })?;
         let (Some(input), Some(output), Some(errors)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("rtl_433 was started without its pipes".into());
+            let why = "rtl_433 was started without its pipes".into();
+            return Err(NotStarted::Failed(why));
         };
         let timeline = Arc::new(Mutex::new(Timeline::new(ddc.decimation())));
         let place = Place {
@@ -505,11 +547,11 @@ mod tests {
     }
 
     #[test]
-    fn a_decoder_not_installed_is_named_with_how_to_install_it() {
+    fn a_decoder_not_installed_is_named_with_how_to_install_it_and_the_bridge_ends() {
         let (mut feed, inlet) = channel(2);
-        feed.hand(&samples(100), 0, &band(433.92e6), 433.92e6);
-        feed.hand(&samples(100), 100, &band(433.92e6), 433.92e6);
-        drop(feed);
+        let info = band(433.92e6);
+        feed.hand(&samples(100), 0, &info, 433.92e6);
+        feed.hand(&samples(100), 100, &info, 433.92e6);
         let (told, updates) = mpsc::channel();
         let mut tries = 0;
         let missing = |_: f64, _: f64| {
@@ -523,6 +565,8 @@ mod tests {
         let why = "rtl_433 is not installed: sudo apt install rtl-433";
         let updates: Vec<DecoderUpdate> = updates.try_iter().collect();
         assert_eq!(updates, [DecoderUpdate::Stopped(why.into())]);
+        // It ended with the feed still there: the reader hands no more.
+        assert!(!feed.hand(&samples(100), 200, &info, 433.92e6));
     }
 
     #[test]
@@ -593,6 +637,26 @@ mod tests {
         assert!((start - 3.5).abs() < 0.002, "{start}");
         let freq_hz = message.freq_hz.unwrap();
         assert!((freq_hz - 433.95e6).abs() < 5e3, "{freq_hz}");
+    }
+
+    #[test]
+    fn a_feed_that_waits_leaves_nothing_out() {
+        let (mut feed, inlet) = channel(1);
+        let info = band(433.92e6);
+        let taker = std::thread::spawn(move || {
+            let pieces: Vec<Piece> = inlet.pieces.iter().collect();
+            pieces
+        });
+        for at in 0..5 {
+            assert!(feed.hand_waiting(&samples(10), at * 10, &info, 433.92e6));
+        }
+        drop(feed);
+        let pieces = taker.join().unwrap();
+        let firsts: Vec<(u64, u64)> = pieces
+            .iter()
+            .map(|piece| (piece.first, piece.dropped))
+            .collect();
+        assert_eq!(firsts, [(0, 0), (10, 0), (20, 0), (30, 0), (40, 0)]);
     }
 
     #[test]

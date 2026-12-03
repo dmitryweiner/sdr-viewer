@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use sdr_core::units::{format_hz, parse_hz};
 use sdr_core::{GainChange, SourceInfo, SpectrumFrame};
+use sdr_decode::bridge::DecoderUpdate;
+use sdr_decode::window;
 use sdr_detect::alert::DEFAULT_MIN_ABOVE_DB;
 use sdr_detect::channel::MIN_WIDTH_HZ;
 use sdr_detect::{Alert, DensityMap, Event, Levels, Rule};
@@ -12,6 +14,7 @@ use sdr_mesh::update::MeshUpdate;
 
 use crate::alerts::AlertsView;
 use crate::channels::ChannelsView;
+use crate::decoders::{self, DecodersView};
 use crate::fragment::{Fragment, Picture};
 use crate::log::LogView;
 use crate::mesh::{Link, MeshView};
@@ -90,18 +93,6 @@ impl Screen {
             Screen::Decoders => "What exactly is being sent?",
         }
     }
-
-    /// The phase of the plan (section 8) that builds it.
-    pub fn phase(self) -> u8 {
-        match self {
-            Screen::Spectrum => 2,
-            Screen::Log => 3,
-            Screen::Channels | Screen::Density | Screen::Periodicity => 4,
-            Screen::Mesh => 5,
-            Screen::Panorama => 6,
-            Screen::Decoders => 7,
-        }
-    }
 }
 
 /// How the source thread is doing.
@@ -168,6 +159,9 @@ pub enum Command {
     /// Sweep this range, lowest and highest hertz, again and again; or,
     /// with none, stop and listen where the receiver was before.
     Sweep(Option<(f64, f64)>),
+    /// `rtl_433` hears the window around this frequency, while the band
+    /// holds it.
+    DecodeAt(f64),
 }
 
 pub struct App {
@@ -181,6 +175,8 @@ pub struct App {
     pub channels: ChannelsView,
     /// The Meshtastic pulse, `Link::Off` without `--mesh`.
     pub mesh: MeshView,
+    /// What `rtl_433` decoded; `Link::Off` without it.
+    pub decoders: DecodersView,
     /// The alerts the rules gave, for the status line.
     pub alerts: AlertsView,
     /// The range of delays chosen on the periodicity screen, of
@@ -228,6 +224,7 @@ impl App {
             log: LogView::default(),
             channels: ChannelsView::default(),
             mesh: MeshView::new(Link::Off),
+            decoders: DecodersView::default(),
             alerts: AlertsView::default(),
             delays: None,
             density: None,
@@ -306,9 +303,15 @@ impl App {
         self.mesh.on_update(update);
     }
 
-    /// The time of day, Unix seconds: the mesh's packets are on it.
+    pub fn on_decoder(&mut self, update: DecoderUpdate) {
+        self.decoders.on_update(update);
+    }
+
+    /// The time of day, Unix seconds: the mesh's packets are on it, and
+    /// the decoders' messages.
     pub fn set_wall_clock(&mut self, unix_s: u64) {
         self.mesh.set_now(unix_s);
+        self.decoders.set_now(unix_s);
     }
 
     /// Takes the density as of the latest frame; like the spectrum, the
@@ -389,6 +392,11 @@ impl App {
             KeyCode::Esc if self.screen == Screen::Mesh && self.mesh.selected().is_some() => {
                 self.mesh.release();
             }
+            KeyCode::Esc
+                if self.screen == Screen::Decoders && self.decoders.selected().is_some() =>
+            {
+                self.decoders.release();
+            }
             KeyCode::Esc if self.screen == Screen::Panorama && self.panorama.cursor().is_some() => {
                 self.panorama.release_cursor();
             }
@@ -407,7 +415,43 @@ impl App {
             _ if self.screen == Screen::Log => self.on_log_key(key),
             _ if self.screen == Screen::Mesh => self.on_mesh_key(key),
             _ if self.screen == Screen::Panorama => self.on_panorama_key(key),
+            _ if self.screen == Screen::Decoders => self.on_decoders_key(key),
             _ => {}
+        }
+    }
+
+    fn on_decoders_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Up => self.decoders.move_selection(-1),
+            KeyCode::Down => self.decoders.move_selection(1),
+            KeyCode::PageUp => self.decoders.move_selection(-LOG_PAGE),
+            KeyCode::PageDown => self.decoders.move_selection(LOG_PAGE),
+            KeyCode::Home => self.decoders.move_selection(isize::MIN),
+            KeyCode::End => self.decoders.move_selection(isize::MAX),
+            KeyCode::Char('+' | '=') => self.decoders.zoom_in(),
+            KeyCode::Char('-') => self.decoders.zoom_out(),
+            _ => {}
+        }
+    }
+
+    /// `d`: `rtl_433` hears the window around `hz` from now on.
+    fn decode_at(&mut self, hz: f64) {
+        let (center_hz, rate) = (self.source.center_hz, self.source.sample_rate);
+        if self.decoders.link == decoders::Link::Off {
+            self.notice = Some("rtl_433 is off: started with --no-rtl433".into());
+        } else if !window::holds(center_hz, rate, hz) {
+            self.notice = Some(format!(
+                "{} is too near the band's edge for rtl_433's window of {}",
+                format_hz(hz),
+                format_hz(window::WIDTH_HZ)
+            ));
+        } else {
+            self.commands.push(Command::DecodeAt(hz));
+            self.done = Some(format!(
+                "rtl_433 hears {} ± {}",
+                format_hz(hz),
+                format_hz(window::WIDTH_HZ / 2.0)
+            ));
         }
     }
 
@@ -515,6 +559,11 @@ impl App {
             KeyCode::Enter => self.tune_to_selected_channel(),
             KeyCode::Char('!') => self.alert_on_selected(false),
             KeyCode::Char('R') => self.record_on_selected_channel(false),
+            KeyCode::Char('d') => {
+                if let Some(center_hz) = self.channels.selected().map(|channel| channel.center_hz) {
+                    self.decode_at(center_hz);
+                }
+            }
             _ => {}
         }
     }
@@ -790,6 +839,13 @@ impl App {
             KeyCode::Char('[') => self.tune_by_view(-0.5),
             KeyCode::Char(']') => self.tune_by_view(0.5),
             KeyCode::Enter => self.tune_to_cursor(),
+            KeyCode::Char('d') => {
+                if let (Some(latest), Some(cursor)) = (self.spectrum.latest(), self.spectrum.cursor)
+                {
+                    let hz = self.spectrum.hz(latest, cursor);
+                    self.decode_at(hz);
+                }
+            }
             _ => {}
         }
     }
@@ -1918,6 +1974,99 @@ mod tests {
             app.commands,
             [Command::Tune(435.12e6), Command::Tune(433.32e6)]
         );
+    }
+
+    fn app_decoding() -> App {
+        let mut app = app();
+        app.decoders.link = decoders::Link::Starting;
+        app
+    }
+
+    #[test]
+    fn d_on_the_spectrum_has_rtl_433_hear_around_the_cursor() {
+        let mut app = app_decoding();
+        app.spectrum
+            .on_frame(frame(), sdr_detect::Levels::default());
+        press(&mut app, KeyCode::Char('d'));
+        assert!(app.commands.is_empty(), "no cursor, nowhere to hear");
+        app.spectrum.cursor = Some(0.75);
+        press(&mut app, KeyCode::Char('d'));
+        assert_eq!(app.commands, [Command::DecodeAt(434.52e6)]);
+        assert_eq!(
+            app.done.as_deref(),
+            Some("rtl_433 hears 434.520 MHz ± 125.000 kHz")
+        );
+        // The density has the spectrum's cursor and the key.
+        app.commands.clear();
+        press(&mut app, KeyCode::Char('4'));
+        app.commands.clear();
+        press(&mut app, KeyCode::Char('d'));
+        assert_eq!(app.commands, [Command::DecodeAt(434.52e6)]);
+    }
+
+    #[test]
+    fn d_near_the_band_s_edge_or_without_rtl_433_says_why_not() {
+        let mut app = app_decoding();
+        app.spectrum
+            .on_frame(frame(), sdr_detect::Levels::default());
+        app.spectrum.cursor = Some(0.99);
+        press(&mut app, KeyCode::Char('d'));
+        assert!(app.commands.is_empty());
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("435.096 MHz is too near the band's edge for rtl_433's window of 250.000 kHz")
+        );
+        app.decoders.link = decoders::Link::Off;
+        app.spectrum.cursor = Some(0.5);
+        press(&mut app, KeyCode::Char('d'));
+        assert!(app.commands.is_empty());
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("rtl_433 is off: started with --no-rtl433")
+        );
+    }
+
+    #[test]
+    fn d_on_the_strip_has_rtl_433_hear_around_the_selected_channel() {
+        let mut app = app_decoding();
+        app.channels = ChannelsView::new(vec![sdr_detect::Channel {
+            name: Some("LPD 17".into()),
+            center_hz: 433.475e6,
+            width_hz: 12.5e3,
+            hidden: false,
+        }]);
+        press(&mut app, KeyCode::Char('2'));
+        press(&mut app, KeyCode::Char('d'));
+        assert!(app.commands.is_empty());
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Char('d'));
+        assert_eq!(app.commands, [Command::DecodeAt(433.475e6)]);
+    }
+
+    #[test]
+    fn the_decoders_keys_select_a_device_and_scale_the_ticks() {
+        use crate::decoders::tests::{message, view};
+        use sdr_decode::bridge::DecoderUpdate;
+        let mut app = app();
+        app.decoders = view(200);
+        for (model, start_s) in [("Acurite-Tower", 10.0), ("Generic-Remote", 70.0)] {
+            let message = message(model, "1", start_s, &[]);
+            app.on_decoder(DecoderUpdate::Message(message));
+        }
+        press(&mut app, KeyCode::Char('8'));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Down);
+        let selected = app.decoders.selected().map(|row| row.device.model.as_str());
+        assert_eq!(selected, Some("Acurite-Tower"));
+        press(&mut app, KeyCode::Char('-'));
+        assert_eq!(app.decoders.seconds_per_column(), 300);
+        press(&mut app, KeyCode::Char('+'));
+        press(&mut app, KeyCode::Char('+'));
+        assert_eq!(app.decoders.seconds_per_column(), 30);
+        press(&mut app, KeyCode::Esc);
+        assert!(app.decoders.selected().is_none() && !app.quit);
+        app.set_wall_clock(12_345);
+        assert_eq!(app.decoders.now(), 12_345);
     }
 
     #[test]

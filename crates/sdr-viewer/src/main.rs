@@ -3,6 +3,7 @@
 mod alerts;
 mod channels;
 mod cli;
+mod decode;
 mod fragment;
 mod jobs;
 mod judge;
@@ -28,11 +29,13 @@ use std::time::{Duration, SystemTime};
 use clap::Parser;
 use ratatui::crossterm::event::{self, Event};
 use sdr_core::{IqRing, Source, SourceInfo};
+use sdr_decode::bridge::{self, Spawn};
 use sdr_detect::Channel;
 use sdr_mesh::update::MeshUpdate;
 use sdr_store::alerts::AlertsFile;
 use sdr_tui::alerts::AlertsView;
 use sdr_tui::channels::ChannelsView;
+use sdr_tui::decoders::{self, DecodersView};
 use sdr_tui::log::WallClock;
 use sdr_tui::{App, Command, Screen, SourceState, ui};
 
@@ -42,6 +45,10 @@ use crate::reader::{Sinks, Update};
 
 /// How long the interface waits for a key before looking for new frames.
 const TICK: Duration = Duration::from_millis(25);
+
+/// Pieces of samples the decoders' bridge may be behind before the
+/// reader leaves some out: some 0.4 s at 2.4 MS/s.
+const DECODER_DEPTH: usize = 64;
 
 fn main() -> ExitCode {
     let args = cli::Args::parse();
@@ -90,9 +97,9 @@ fn run(args: &cli::Args) -> Result<ExitCode, String> {
             size,
             args.secs,
             args.screen,
-            listed,
-            alerts_file.rules,
+            (listed, alerts_file.rules),
             args.sweep,
+            (!args.no_rtl433).then(|| Box::new(bridge::spawn_rtl433) as Spawn),
         )
         .map_err(|err| err.to_string())?;
         print!("{text}");
@@ -224,6 +231,7 @@ fn interface(
                     Update::RecordingsFull => app.alerts.set_full(),
                     Update::Hops(hops) => app.on_hops(hops),
                     Update::Sweep(range) => app.on_sweep(range),
+                    Update::Decoder(update) => app.on_decoder(update),
                     Update::Mesh(update) => {
                         if kept_mesh.is_some() {
                             told.push(MeshKept::told(mesh::unix_now(), update.clone()));
@@ -240,12 +248,13 @@ fn interface(
                 reception.save_channels(app);
                 reception.save_rules(app);
             }
-            // The pulse moves with the wall clock, a second at a time.
+            // The pulse moves with the wall clock, a second at a time, and
+            // so do the decoders' ticks.
             let now = mesh::unix_now();
-            if mesh && now != second {
+            if now != second {
                 second = now;
                 app.set_wall_clock(now);
-                dirty |= app.screen == Screen::Mesh;
+                dirty |= (mesh && app.screen == Screen::Mesh) || app.screen == Screen::Decoders;
             }
             if dirty {
                 terminal.draw(|frame| ui::draw(frame, app))?;
@@ -297,6 +306,8 @@ struct Reception {
     reader: JoinHandle<()>,
     writer: Option<JoinHandle<()>>,
     worker: JoinHandle<()>,
+    /// The decoders' bridge, with its `rtl_433`.
+    decoder: Option<JoinHandle<()>>,
     new_channels: Option<Sender<Vec<sdr_tui::channels::Change>>>,
     saver: Option<JoinHandle<()>>,
     /// What `!` and `R` changed of the rules, to their file, by a thread
@@ -379,11 +390,22 @@ impl Reception {
                 });
             })
         };
+        // rtl_433 hears a window of the band, by a thread of its own.
+        let (decode, decoder) = if args.no_rtl433 {
+            (None, None)
+        } else {
+            app.decoders = DecodersView::new(decoders::Link::Starting);
+            let (feed, decoder) = decode::start(DECODER_DEPTH, updates_tx.clone());
+            (Some(feed), Some(decoder))
+        };
+        app.decoders.set_utc_offset(utc_offset_s);
+        app.decoders.set_stream_start(started);
         let sinks = Sinks {
             events: store_tx,
             ring: IqRing::for_seconds(args.iq_buffer, source.info().sample_rate),
             jobs: Some(jobs_tx),
             judge,
+            decode,
         };
         let reader = {
             let stop = Arc::clone(stop);
@@ -396,6 +418,7 @@ impl Reception {
             reader,
             writer,
             worker,
+            decoder,
             new_channels,
             saver,
             new_rules,
@@ -423,6 +446,10 @@ impl Reception {
     /// Waits for what must reach the disk.
     fn finish(self) {
         let _ = self.reader.join();
+        // The reader's samples have ended: so does rtl_433, at once.
+        if let Some(decoder) = self.decoder {
+            let _ = decoder.join();
+        }
         // The reader has handed over its last events; let them reach the disk.
         if let Some(writer) = self.writer {
             let _ = writer.join();

@@ -3,13 +3,18 @@
 //! signals and the detector's events. For looking at a recording from a script or over SSH.
 
 use std::fmt::Write;
-use std::time::{Duration, Instant};
+use std::sync::mpsc::{self, Receiver};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sdr_core::units::format_hz;
-use sdr_core::{Iq, Source, SpectrumFrame};
+use sdr_core::{Iq, Source, SourceInfo, SpectrumFrame};
+use sdr_decode::bridge::{self, DecoderUpdate, Feed, Spawn};
+use sdr_decode::window;
 use sdr_detect::{Alert, Channel, Event, Rule};
 use sdr_tui::alerts::AlertsView;
 use sdr_tui::channels::ChannelsView;
+use sdr_tui::decoders::{self, DecodersView};
 use sdr_tui::{App, Screen, SourceState, ui};
 
 use crate::pipeline::{FFT_SIZE, Output, Pipeline};
@@ -19,15 +24,19 @@ use crate::sweep::{Sweep, SweepClock};
 const MIN_ABOVE_FLOOR_DB: f32 = 10.0;
 const MAX_PEAKS: usize = 8;
 const MAX_EVENTS: usize = 40;
+const MAX_MESSAGES: usize = 40;
+
+/// Pieces of samples between the snapshot and the decoders' bridge.
+const DECODER_DEPTH: usize = 64;
 
 pub fn run(
     mut source: impl Source,
     (width, height): (u16, u16),
     secs: f64,
     screen: Screen,
-    channels: Vec<Channel>,
-    rules: Vec<Rule>,
+    (channels, rules): (Vec<Channel>, Vec<Rule>),
     sweep: Option<(f64, f64)>,
+    rtl433: Option<Spawn>,
 ) -> Result<String, String> {
     let info = source.info();
     let mut app = App::new(info.clone());
@@ -43,6 +52,12 @@ pub fn run(
     pipeline.watch_density(screen == Screen::Density);
     let ruled = !rules.is_empty();
     rules.into_iter().for_each(|rule| pipeline.add_rule(rule));
+    // The decoders' screen: rtl_433 decodes what is read, waited for.
+    let started = SystemTime::now();
+    let mut decoding = match (screen, rtl433) {
+        (Screen::Decoders, Some(spawn)) => Some(Decoding::start(spawn)),
+        _ => None,
+    };
     let mut events = Vec::new();
     let mut alerts = Vec::new();
     let wanted = (secs * f64::from(info.sample_rate)) as u64;
@@ -57,6 +72,9 @@ pub fn run(
         }
         seen += n as u64;
         clipped += sdr_core::clip::clipped(&buf[..n]) as u64;
+        if let Some(decoding) = &mut decoding {
+            decoding.hand(&buf[..n], seen - n as u64, &info);
+        }
         pipeline.push(&buf[..n], &info, |output| match output {
             Output::Frame(frame, levels) => {
                 app.on_frame(frame, levels);
@@ -85,6 +103,19 @@ pub fn run(
     app.status.state = SourceState::Ended;
     app.status.clipped = clipped as f64 / seen.max(1) as f64;
     app.status.lost = source.lost_samples();
+    let decoded = decoding.map(Decoding::finish);
+    if let Some(updates) = &decoded {
+        app.decoders = DecodersView::new(decoders::Link::Starting);
+        app.decoders
+            .set_utc_offset(chrono::Local::now().offset().local_minus_utc());
+        app.decoders.set_stream_start(started);
+        let start_s = started.duration_since(UNIX_EPOCH).unwrap_or_default();
+        let seconds = seen as f64 / f64::from(info.sample_rate);
+        app.set_wall_clock((start_s.as_secs_f64() + seconds) as u64);
+        updates
+            .iter()
+            .for_each(|update| app.on_decoder(update.clone()));
+    }
 
     let mut text = ui::render_text(&app, width, height);
     let seconds = seen as f64 / f64::from(info.sample_rate);
@@ -126,7 +157,83 @@ pub fn run(
     if ruled {
         write_alerts(&mut text, &alerts);
     }
+    if let Some(updates) = &decoded {
+        write_messages(&mut text, updates);
+    }
     Ok(text)
+}
+
+/// The decoders' bridge for a snapshot: every sample handed over.
+struct Decoding {
+    feed: Feed,
+    thread: JoinHandle<()>,
+    told: Receiver<DecoderUpdate>,
+}
+
+impl Decoding {
+    fn start(spawn: Spawn) -> Self {
+        let (feed, inlet) = bridge::channel(DECODER_DEPTH);
+        let (tell, told) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            bridge::run(inlet, spawn, move |update| {
+                let _ = tell.send(update);
+            });
+        });
+        Decoding { feed, thread, told }
+    }
+
+    fn hand(&mut self, samples: &[Iq], first: u64, info: &SourceInfo) {
+        let window_hz = window::center(info.center_hz, info.sample_rate, None);
+        self.feed.hand_waiting(samples, first, info, window_hz);
+    }
+
+    /// What it told, once the decoder has decoded all it was given.
+    fn finish(self) -> Vec<DecoderUpdate> {
+        drop(self.feed);
+        let _ = self.thread.join();
+        self.told.try_iter().collect()
+    }
+}
+
+/// What `rtl_433` decoded, in the stream's time, or why it did not.
+fn write_messages(text: &mut String, updates: &[DecoderUpdate]) {
+    let messages: Vec<&sdr_decode::Message> = updates
+        .iter()
+        .filter_map(|update| match update {
+            DecoderUpdate::Message(message) => Some(message),
+            _ => None,
+        })
+        .collect();
+    let stopped = updates.iter().rev().find_map(|update| match update {
+        DecoderUpdate::Stopped(why) => Some(why),
+        _ => None,
+    });
+    if let Some(why) = stopped {
+        let _ = writeln!(text, "rtl_433 stopped: {why}.");
+    }
+    let _ = writeln!(
+        text,
+        "rtl_433 decoded {} message{}.",
+        messages.len(),
+        if messages.len() == 1 { "" } else { "s" }
+    );
+    for message in messages.iter().take(MAX_MESSAGES) {
+        let said: Vec<String> = (message.fields.iter())
+            .map(|(name, value)| format!("{name} {value}"))
+            .collect();
+        let _ = writeln!(
+            text,
+            "  {:>7.3} s  {:>13}  {:>9}  {} {}  {}",
+            message.start.as_secs_f64(),
+            message.freq_hz.map_or(String::new(), format_hz),
+            message
+                .rssi_db
+                .map_or(String::new(), |db| format!("{db:.1} dB")),
+            message.device.model,
+            decoders::id_of(&message.device),
+            said.join("  ")
+        );
+    }
 }
 
 /// The panorama after `secs` of sweeping `range`: the screen, then how
@@ -338,8 +445,8 @@ mod tests {
             (100, 30),
             0.1,
             screen,
-            Vec::new(),
-            Vec::new(),
+            (Vec::new(), Vec::new()),
+            None,
             None,
         )
         .unwrap();
@@ -360,8 +467,8 @@ mod tests {
             (100, 30),
             3.0,
             Screen::Spectrum,
-            Vec::new(),
-            Vec::new(),
+            (Vec::new(), Vec::new()),
+            None,
             None,
         )
         .unwrap();
@@ -410,8 +517,8 @@ mod tests {
             (100, 30),
             3.0,
             Screen::Spectrum,
-            Vec::new(),
-            vec![burst],
+            (Vec::new(), vec![burst]),
+            None,
             None,
         )
         .unwrap();
@@ -437,8 +544,8 @@ mod tests {
             (100, 30),
             1.0,
             Screen::Spectrum,
-            Vec::new(),
-            Vec::new(),
+            (Vec::new(), Vec::new()),
+            None,
             None,
         )
         .unwrap();
@@ -453,8 +560,8 @@ mod tests {
             (100, 30),
             3.0,
             Screen::Density,
-            Vec::new(),
-            Vec::new(),
+            (Vec::new(), Vec::new()),
+            None,
             None,
         )
         .unwrap();
@@ -491,8 +598,8 @@ mod tests {
             (100, 30),
             5.0,
             Screen::Channels,
-            mine,
-            vec![alert],
+            (mine, vec![alert]),
+            None,
             None,
         )
         .unwrap();
@@ -521,8 +628,8 @@ mod tests {
             (100, 30),
             20.0,
             Screen::Periodicity,
-            Vec::new(),
-            Vec::new(),
+            (Vec::new(), Vec::new()),
+            None,
             None,
         )
         .unwrap();
@@ -543,8 +650,8 @@ mod tests {
             (100, 30),
             20.0,
             Screen::Channels,
-            Vec::new(),
-            Vec::new(),
+            (Vec::new(), Vec::new()),
+            None,
             None,
         )
         .unwrap();
@@ -552,6 +659,66 @@ mod tests {
         assert!(text.lines().nth(3).unwrap().contains("  7.00 s "), "{text}");
         assert!(text.lines().nth(4).unwrap().contains("  2.04 s "), "{text}");
         assert!(!text.lines().nth(2).unwrap().contains(" s "), "{text}");
+    }
+
+    /// A decoder of its own: reads what it is given and tells one
+    /// message, half a second into it.
+    fn fake_rtl433() -> Option<Spawn> {
+        use std::process::{Command, Stdio};
+        let line = r#"{\"time\" : \"@0.5s\", \"model\" : \"Generic-Remote\", \"id\" : 23100, \"cmd\" : 97, \"freq\" : 433.951, \"rssi\" : -48.3}"#;
+        let script = format!("cat > /dev/null; echo \"{line}\"");
+        Some(Box::new(move |_, _| {
+            Command::new("sh")
+                .args(["-c", &script])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+        }))
+    }
+
+    #[test]
+    fn a_snapshot_of_the_decoders_shows_what_rtl_433_decoded() {
+        let generator = Generator::new(GeneratorConfig::demo());
+        let text = run(
+            generator,
+            (100, 30),
+            1.0,
+            Screen::Decoders,
+            (Vec::new(), Vec::new()),
+            None,
+            fake_rtl433(),
+        )
+        .unwrap();
+        let screen: Vec<&str> = text.lines().take(30).collect();
+        assert!(
+            screen[1].starts_with(
+                " rtl_433 · 433.920 MHz ± 125.000 kHz · 300.000 kS/s · 1 device, 1 message in 24 h"
+            ),
+            "{text}"
+        );
+        assert!(screen[3].starts_with("Generic-Remote      23100"), "{text}");
+        assert!(screen[3].contains("cmd 97"), "{text}");
+        let listed = "    0.500 s    433.951 MHz   -48.3 dB  Generic-Remote 23100  cmd 97";
+        assert!(
+            text.contains(&format!("rtl_433 decoded 1 message.\n{listed}\n")),
+            "{text}"
+        );
+        // Not run: off, and nothing listed.
+        let generator = Generator::new(GeneratorConfig::demo());
+        let screen = Screen::Decoders;
+        let text = run(
+            generator,
+            (100, 30),
+            0.1,
+            screen,
+            (Vec::new(), Vec::new()),
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(text.contains("rtl_433 is off"), "{text}");
+        assert!(!text.contains("rtl_433 decoded"), "{text}");
     }
 
     #[test]
@@ -562,8 +729,8 @@ mod tests {
             (100, 30),
             3.0,
             Screen::Spectrum,
-            Vec::new(),
-            Vec::new(),
+            (Vec::new(), Vec::new()),
+            None,
             None,
         )
         .unwrap();
