@@ -154,11 +154,12 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-03 `sdr-viewer` there is PR #45's first build (the
-  panorama; swept on the air there with `--snapshot --screen 7`, 430–440
-  and 902–928 MHz, at the user's word — the numbers are in "What costs
-  what"; its pass time is the samples' alone, which the PR's later
-  commit fixes); PR #44's is `sdr-viewer.before-panorama` (novelty on the
+  Since 2026-12-03 `sdr-viewer` there is PR #45's build with the
+  sweep's clock (af71e51; its generator snapshot of 430–440 MHz there:
+  6 pieces, 0.4 s a pass, 3.0 s of samples in 3.0 s). Its first build
+  swept on the air there with `--snapshot --screen 7`, 430–440 and
+  902–928 MHz, at the user's word — the numbers are in "What costs what"
+  — and was replaced; PR #44's is `sdr-viewer.before-panorama` (novelty on the
   strip: with `--db test-strip.db` made "yesterday" by
   `novelty-yesterday.py`, the recording looped showed `65 with new`, `n`
   leaving those; removed after); PR #43's is `sdr-viewer.before-strip` (a channel's
