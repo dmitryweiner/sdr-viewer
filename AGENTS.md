@@ -20,17 +20,16 @@ Phases of the plan (its section 14 has the detail):
 | 3 Detector and log | done, and found working on the air on the device by the user (2026-11-13): the noise floor, the detector, the log screen, the SQLite event database (7 days kept), the log's history with wall-clock time, the detector's threshold line on the spectrum, the IQ ring buffer, the picture of the selected event and "save IQ" in the log work; the detector's regression tests on a piece of real air (`testdata/lpd433.cu8`) pass; the status line tells overload and lost samples |
 | 4 Accumulators | done: the spectral density (screen 4) and the channel strip (screen 2) were tried by the user on the air on the device and approved (2026-11-14) — with what that trial asked for: the detector's stuck events fixed, the receiver's spike kept off the strip, `X` twice on the strip and on the log, the band's name in the spectrum's header. Periodicity (screen 3, and the period in the strip's rows), built as the user decided (the plan's section 12), was tried by them on the air and "works well" (2026-11-15); its tab was then moved right after the channels', which it reads (it was screen 4, the density 3) |
 | 5 Meshtastic | done (2026-11-20), every part tried and approved by the user on the device. `meshtasticd` runs on the device's LoRa radio and the node is set up (`docs/hardware.md`, section 6); the user's decisions for the app are in the plan's section 12. Built: the client (`sdr-mesh`) and the pulse (`--mesh`, screen 6), tried by the user on the device (2026-11-15); what that trial asked for is built (the plan's section 12: the reminder to start `meshtasticd`, the axis on top with the time of day, the pulse stepping at once, no dots where the app was not listening, `s` `a` `m`; PR #32, merged into #31's branch) and the user found it "working great" (2026-11-20). On `main` (PR #31). The node's own row as the user decided (2026-11-20): what the node hands the app alone is a dim mark, not heard; what it sends of its own a tick in its colour, its own count of it in the card (PR #34, seen working by the user on the device, ticks too; merged). The mesh's packets in the database, as the user decided: `events.db` layout 2, on by default with `--mesh`, the pulse starting with the last day of it (PR #35, the history seen by the user on the device; merged). Texts, telemetry and positions as the user decided: the card's battery, airtime, position and distance, the feed of texts under the list; with what the user asked after seeing it on the device: `X` twice erases every node (layout 3 keeps when), and the feed has the selected node's texts alone (PR #36, "works great"; merged) |
-| 6 Sweep and novelty | started (2026-11-20): alerts and recording on an event first, as the user decided (the plan's section 12). The rules of `alerts.toml`, the status line and the tone: PR #38, merged; the tone heard on the device by the user; then the novelty detector and the panorama — ask the user how each looks before building it |
+| 6 Sweep and novelty | alerts and recording on an event done (2026-12-03), as the user decided (the plan's section 12), and checked by the user on the device ("functionality checked"): the rules of `alerts.toml`, the status line and the tone (PR #38); `!` on the strip and the log appends a rule (#39); recording the event's own band, narrowed, no wider than the rule's, with the limit and 4 at once (#40); `!` again removes a rule, `R` twice makes it record, `R` once stops it, the strip marks `!` and `!R` (#41) — all merged. Not started: the novelty detector and the panorama |
 | 7–8 | not started |
 
-Next: alerts, each its own pull request — (1) the rules of
-`alerts.toml`, an alert on the status line and a tone through the
-speaker (PR #38, merged); (2) `!` on the channel strip and the log,
-which appends a rule (PR #39, merged); (3) recording the event's own
-band, decimated, with the limit (PR #40; its 4 at once approved by the
-user); (4) `!` again on the band of a rule removes it from the file,
-`R` twice makes it record and once stops it, and the strip marks the
-channels that have one `!` or `!R` (the user's asks after #39).
+Next: the rest of phase 6 — the novelty detector (the plan's section
+6, item 1: the usual picture by frequency and time of day learnt, what
+was not there before shown) and the panorama (5.7: a sweep over a wide
+range with max hold and occupancy, Enter to stay and listen). Nothing
+about how they look is decided: ask the user which comes first and how
+each looks (the screens, the keys, what is kept), record the answers in
+the plan's section 12, then build each in its own pull request.
 Open questions are in the plan's section 13. SDR and LoRa stay apart
 (asked again on 2026-11-20: never together).
 
@@ -61,7 +60,8 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   a script. Below 80x24 it prints only "too small". `--screen 2` prints the channel strip, `--screen 3` the
   periodicity of the channel that repeats most surely (or of the first
   row), `--screen 4` the density screen instead. `--alerts FILE` lists
-  the alerts of its rules after the events.
+  the alerts of its rules after the events, and the strip marks the
+  channels of their bands (`!`, `!R`).
 - `cargo test --release -p sdr-core -p sdr-dsp -- --ignored --nocapture
   bench_` — cost of the generator, of the IQ ring and of the
   downconverter of an alert's recording per sample.
@@ -141,7 +141,8 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-11-20 `sdr-viewer` there is PR #41's build (`!` again and
+  Since 2026-11-20 `sdr-viewer` there is PR #41's build — the same code
+  as `main` once #40 and #41 were merged (2026-12-03) — (`!` again and
   `R`: tried there with the generator, `--alerts test-toggle.toml` and
   `--iq-dir iq-test` — `!` and `R R` on the burst's channel wrote
   `record = true` and its next bursts were recorded at 50 kS/s; `R` and
@@ -328,9 +329,9 @@ a crate is added in the phase that needs it):
   (`Recordings`: the worker's side — narrowing, `ci16_le` SigMF in
   `alerts/` of the IQ directory, the limit counted with what is there),
   `channels` (read the channels file; the thread that adds to it),
-  `alerts` (read, or make, the alerts file; the thread that adds the
-  rules made with `!` to it; the tone's WAV and its thread, which plays
-  it with `aplay`),
+  `alerts` (read, or make, the alerts file; the thread that carries out
+  on it what `!` and `R` changed, one write a change; the tone's WAV and
+  its thread, which plays it with `aplay`),
   `mesh` (the client's thread, its updates as `Update::Mesh`;
   `for_the_pulse`: the kept history as the view takes it; the pulse's
   snapshot), `snapshot` (`--snapshot`), `main` (`Reception`: the

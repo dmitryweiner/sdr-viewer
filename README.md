@@ -9,10 +9,11 @@ often something was transmitted.
 screen, the channel strip, the spectral density, the periodicity screen and the signal log work on the built-in
 signal generator, on IQ recordings and on an RTL-SDR: tuning, gain and
 zoom from the keyboard, detected events kept in a database, their pictures
-and their samples, alerts on the user's rules. The Meshtastic pulse listens to `meshtasticd`: every
+and their samples, alerts on the user's rules with a tone and recordings of
+the signals that meet them. The Meshtastic pulse listens to `meshtasticd`: every
 node's packets on one time axis, their texts, batteries and positions,
-kept in the same database. The panorama and the decoders are still to
-come. See [plans/PLAN.md](plans/PLAN.md) for what comes next.
+kept in the same database. The novelty detector, the panorama and the
+decoders are still to come. See [plans/PLAN.md](plans/PLAN.md) for what comes next.
 
 ## Run
 
