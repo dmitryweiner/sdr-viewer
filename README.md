@@ -74,18 +74,21 @@ repeats for sure (see the periodicity screen below), the share of the
 shown time the channel was busy, and how long it has been quiet (`now`
 while a signal is on). A channel outside the band being received is
 dimmed. Before the name, `!` marks a channel with an alert on its band,
-`!R` one whose alert records (see "Alerts").
+`!R` one whose alert records (see "Alerts"), and a yellow `✦` one that
+had something new in the 4 hours the strip keeps; the columns it was new
+in are yellow (see "What is new").
 
 ```
-!R LPD 17       ····▂····▂····▂····▂····▂····▂····▂····  5.00 s  6.0%   4 s
-   433.700 MHz  ·····████████████████████··············           36%  30 s
-   434.100 MHz  ···························▄███████████           21%   now
+!R  LPD 17       ····▂····▂····▂····▂····▂····▂····▂····  5.00 s  6.0%   4 s
+  ✦ 433.700 MHz  ·····████████████████████··············           36%  30 s
+    434.100 MHz  ···························▄███████████           21%   now
 ```
 
 | Key | What |
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a channel (`Esc` lets go) |
 | `+` `-` | fewer, more seconds to a column: 1, 10, 60, 300 |
+| `n` | only the channels with something new (`✦`), or all again |
 | `Enter` | tune to the selected channel and show the spectrum |
 | `!` | an alert on the selected channel; again, none (see "Alerts") |
 | `R` `R` | its alert records (it asks once); `R` once, it records no more |
@@ -372,7 +375,10 @@ With the event database (below) the app learns what is usual on each
 frequency at each time of day, and the log marks with a yellow `✦` an
 event that was not: one on a frequency where, on the days before, in the
 same hour of the day (±1 h), the app listened and heard nothing. The
-header counts them (`3 new`); `n` shows them alone. Until the app has
+header counts them (`3 new`); `n` shows them alone. The channel strip
+marks such an event's channel with `✦` and draws the columns it was in
+yellow, for as long as it keeps them (4 hours of this run); its header
+counts the channels (`2 with new`), and its `n` leaves only those. Until the app has
 listened at a frequency at that time of day for 30 minutes in all on the
 days before, the frequency is learning and nothing there is marked: the
 first marks come on the second day of listening at the same hours.

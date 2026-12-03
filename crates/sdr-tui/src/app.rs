@@ -207,6 +207,10 @@ const CURSOR_LEAP: f64 = 0.05;
 /// Rows a page key moves the log's selection.
 const LOG_PAGE: isize = 10;
 
+/// What `n` says without the database: what is new is told by what it
+/// kept as usual (the reader judges only with it).
+const NOT_JUDGED: &str = "nothing is judged new without the event database (--db)";
+
 impl App {
     pub fn new(source: SourceInfo) -> Self {
         App {
@@ -434,6 +438,10 @@ impl App {
         match key.code {
             KeyCode::Char('+' | '=') => self.channels.zoom_in(),
             KeyCode::Char('-') => self.channels.zoom_out(),
+            KeyCode::Char('n') => match self.log.clock() {
+                Some(_) => self.channels.toggle_only_new(),
+                None => self.notice = Some(NOT_JUDGED.into()),
+            },
             // Not to be undone: asked twice.
             KeyCode::Char('X') => match self.channels.made() {
                 0 => self.notice = Some("no silent channel made by the app: nothing to go".into()),
@@ -626,10 +634,7 @@ impl App {
             // What is new is told by what the database kept as usual.
             KeyCode::Char('n') => match self.log.clock() {
                 Some(_) => self.log.toggle_only_new(),
-                None => {
-                    self.notice =
-                        Some("nothing is judged new without the event database (--db)".into());
-                }
+                None => self.notice = Some(NOT_JUDGED.into()),
             },
             KeyCode::Char('r') => self.save_selected(),
             // The event's band as a channel made for it would have it.
@@ -1464,6 +1469,31 @@ mod tests {
         press(&mut app, KeyCode::Char('!'));
         // After the selection's picture.
         assert_eq!(app.commands.last(), Some(&Command::RemoveRule(logged)));
+    }
+
+    #[test]
+    fn n_on_the_strip_shows_only_the_channels_with_something_new_with_a_database() {
+        use crate::log::WallClock;
+        use crate::log::tests::event;
+        let mut app = app_on_the_strip();
+        app.on_events(vec![Event {
+            novelty: Some(sdr_detect::Verdict::New),
+            ..event(100, 40, 600.0, 20.0)
+        }]);
+        assert_eq!(app.channels.rows().len(), 2);
+        press(&mut app, KeyCode::Char('n'));
+        assert!(!app.channels.only_new());
+        let notice = app.notice.take().unwrap();
+        assert!(notice.contains("event database"), "{notice}");
+        app.log.set_clock(WallClock {
+            stream_start: std::time::UNIX_EPOCH,
+            utc_offset_s: 0,
+        });
+        press(&mut app, KeyCode::Char('n'));
+        assert!(app.channels.only_new());
+        assert_eq!(app.channels.rows().len(), 1);
+        press(&mut app, KeyCode::Char('n'));
+        assert_eq!(app.channels.rows().len(), 2);
     }
 
     #[test]

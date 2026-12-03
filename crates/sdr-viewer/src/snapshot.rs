@@ -376,11 +376,11 @@ mod tests {
             "{text}"
         );
         // On all the time, and on at the end.
-        assert!(screen[2].starts_with("!R the carrier"), "{text}");
+        assert!(screen[2].starts_with("!R  the carrier"), "{text}");
         assert!(screen[2].contains("█████"), "{text}");
         assert!(screen[2].ends_with("100%   now"), "{text}");
         // 0.3 s of every 2.04: at 0, 2.04 and 4.08 s.
-        assert!(screen[3].starts_with("   434.200 MHz"), "{text}");
+        assert!(screen[3].starts_with("    434.200 MHz"), "{text}");
         assert!(screen[3].contains("▂·▂·▂"), "{text}");
     }
 
