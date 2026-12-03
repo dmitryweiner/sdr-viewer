@@ -13,7 +13,10 @@ kills the built-in keyboard (section 5); the app receives through
 
 Installed on the device since, with the user's permission: `rtl-sdr`
 2.0.2, `gpsd` 3.25, `gpsd-clients` (Debian packages); `meshtasticd`
-2.7.26 from the Meshtastic repository (section 6). `sudo` works without
+2.7.26 from the Meshtastic repository (section 6); `rtl-433` 25.02
+(2026-12-03, for phase 7's bridge; it brought SoapySDR's modules, whose
+udev rules are for other receivers' USB ids, not the RTL-SDR's, and a
+modprobe file that blacklists `hackrf`). `sudo` works without
 a password there.
 
 ## 1. System
