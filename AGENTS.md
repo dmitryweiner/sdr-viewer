@@ -78,7 +78,8 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
 - `cargo run --release -- [--rtlsdr …] --sweep 430M-440M` — the panorama
   (screen 7) sweeping that range from the start; `--snapshot 160x45
   --screen 7 --secs 10` prints it after the seconds (a range by
-  `--sweep`, or the band around `--center`).
+  `--sweep`, or the band around `--center`), and its max hold's peaks
+  with how busy each was (a station 100%, a pager now and then).
 - With any source `rtl_433` (when installed) decodes a 250 kHz window of
   the band for screen 8; `--no-rtl433` runs none. At `--center 162M`
   AIS-catcher (when installed) decodes AIS instead, `--no-rtl433` or
@@ -156,6 +157,11 @@ request gets no run: open a draft one to get a binary.
   waits for port 4403; `off` stops it and cuts the power.
 - `scripts/hs-probe.sh` — the first 480M probe with `rtl_sdr`/`rtl_test`;
   kept as a cross-check against librtlsdr.
+- `scripts/find-pagers.py FILE --center FREQ [--above 15] [--only FREQ]
+  [--text]` — pagers in a `cu8` recording: every channel that comes up
+  narrowed, FM-demodulated and handed to multimon-ng (POCSAG, FLEX);
+  prints per channel what decoded and the addresses, the texts only
+  with `--text`. Python 3 with numpy, so on the device too.
 - `scripts/novelty-yesterday.py DB [--days 1] [--listened-min 40]` —
   moves what a check's database holds back by whole days and makes every
   band listened to 40 minutes long, so the next run within an hour of
