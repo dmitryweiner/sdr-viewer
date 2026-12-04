@@ -16,8 +16,11 @@ kept in the same database. The novelty detector marks in the log and on
 the channel strip what was not there before at that time of day. The
 panorama sweeps a range wider than the receiver's band: max hold, how
 busy each frequency was, the passes. The decoders' screen shows what
-`rtl_433` decodes in a window of the band: ISM sensors and remotes, one
-row a device. See [plans/PLAN.md](plans/PLAN.md) for what comes next.
+`rtl_433` decodes in a window of the band — ISM sensors and remotes, a
+car's tyres as one row — and, tuned to their bands, aircraft (ADS-B,
+the app's own decoder), ships (AIS, through AIS-catcher) and radio
+amateurs' packets (APRS, through direwolf). See
+[plans/PLAN.md](plans/PLAN.md) for what comes next.
 
 ## Run
 
@@ -347,12 +350,13 @@ latest messages with their frequency, level and every field, of the
 selected device alone while one is. With the event database (see "The
 event database") every message is kept for 7 days and the screen starts
 with the last day of them; erasing the log (`X` `X` on screen 5) leaves
-them.
+them, `X` `X` here erases them.
 
 | Key | What |
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a device (`Esc` lets go) |
 | `+` `-` | less, more time to a column: 10 s, 30 s, 1 m, 5 m, 15 m, 1 h |
+| `X` `X` | erase every device (it asks once): the rows, the feed, and with a database the decoders' messages there too; what is decoded from then on is caught afresh. The log's events stay |
 
 The built-in generator has a remote at 433.95 MHz, pressed every 7 s
 from 3.5 s on, which `rtl_433` reads as a `Generic-Remote`:
@@ -588,8 +592,9 @@ listens); `heard` the judged events as the detector keeps them: the
 `decoded` has what the decoders read: the session, the wall-clock start
 (the session's start plus the time in the stream) and the stream's time,
 the device (`model`, `channel`, `device_id`), where and how strong
-(`freq_hz`, `rssi_db`, `snr_db`), and `rtl_433`'s line as it wrote it
-(`json`, every field):
+(`freq_hz`, `rssi_db`, `snr_db`), and the decoder's line as `rtl_433`
+writes one (`json`, every field; ADS-B's, AIS-catcher's and direwolf's
+are written so). They go after 7 days, or with `X` `X` on screen 8:
 
 ```sh
 sqlite3 ~/.local/share/sdr-viewer/events.db "

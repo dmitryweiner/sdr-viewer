@@ -77,6 +77,12 @@ pub struct DecodersView {
     stream_start_s: f64,
     axis: TimeAxis,
     selected: Option<Device>,
+    /// The messages are kept in the database: erasing deletes them there
+    /// too.
+    pub kept: bool,
+    /// When the user erased the devices, Unix seconds: what began before
+    /// and is told only now is let go.
+    erased_at: u64,
 }
 
 impl Default for DecodersView {
@@ -95,6 +101,8 @@ impl DecodersView {
             stream_start_s: 0.0,
             axis: TimeAxis::new(FIRST_SCALE),
             selected: None,
+            kept: false,
+            erased_at: 0,
         }
     }
 
@@ -137,8 +145,22 @@ impl DecodersView {
         self.add(at, message);
     }
 
+    /// Forgets every device and message: `X` twice. Returns how many
+    /// devices went.
+    pub fn erase(&mut self) -> usize {
+        let gone = self.devices.len();
+        self.devices.clear();
+        self.feed.clear();
+        self.selected = None;
+        self.erased_at = self.now();
+        gone
+    }
+
     /// `message`, which began at `at`, Unix seconds.
     fn add(&mut self, at: u64, message: Message) {
+        if at < self.erased_at {
+            return;
+        }
         let index = self.row_of(at, &message);
         let row = &mut self.devices[index];
         // In the order they began, whatever order they came in.
@@ -503,6 +525,24 @@ pub(crate) mod tests {
 
     fn told(view: &mut DecodersView, message: Message) {
         view.on_update(DecoderUpdate::Message(message));
+    }
+
+    #[test]
+    fn erasing_forgets_every_device_and_what_began_before_it() {
+        let mut view = view(200);
+        told(&mut view, message("Acurite-Tower", "3821", 10.0, &[]));
+        told(&mut view, message("Toyota", "d7ee1819", 20.0, &[]));
+        view.move_selection(1);
+        assert_eq!(view.erase(), 2);
+        assert_eq!((view.known(), view.heard()), (0, 0));
+        assert!(view.feed(5).is_empty());
+        assert!(view.selected().is_none());
+        // Told after it, one that began before it is let go; one that
+        // began at it or after is caught afresh.
+        told(&mut view, message("Toyota", "d7ee1819", 199.0, &[]));
+        assert_eq!(view.known(), 0);
+        told(&mut view, message("Toyota", "d7ee1819", 200.0, &[]));
+        assert_eq!((view.known(), view.heard()), (1, 1));
     }
 
     #[test]

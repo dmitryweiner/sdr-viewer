@@ -381,6 +381,7 @@ impl Reception {
                 // of the log's events, after the clock they are on.
                 app.log.load_decoded(decoded.iter().cloned());
                 app.decoders.load_history(decoded);
+                app.decoders.kept = true;
                 // And what is new is told by what was usual.
                 let judge = Judge::new(kept.usual, started, &source.info());
                 (Some(kept.events), Some(kept.writer), Some(judge))

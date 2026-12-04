@@ -83,6 +83,8 @@ pub enum Kept {
     /// A decoder read a message: from the decoders' bridge, not the
     /// reader.
     Decoded(sdr_decode::Message),
+    /// The user erased the decoders' messages: delete those kept.
+    EraseDecoded,
 }
 
 /// Work on an event's samples that is not the reader's to do.
@@ -292,6 +294,12 @@ pub fn run(
                 }
                 // The mesh's writer's, not the source's.
                 Command::EraseMesh => Ok(None),
+                // In order with the bridge's messages: those it handed
+                // the store before go, those after stay.
+                Command::EraseDecoded => {
+                    tell(vec![Kept::EraseDecoded]);
+                    Ok(None)
+                }
                 Command::AddRule(rule) => {
                     pipeline.add_rule(rule);
                     Ok(None)
@@ -1123,6 +1131,24 @@ mod tests {
         command_tx.send(Command::EraseEvents).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         run(demo(), tx, command_rx, stop, Sinks::default());
+    }
+
+    #[test]
+    fn erasing_the_decoders_reaches_the_store_and_nothing_else() {
+        let (tx, rx) = sync_channel(1024);
+        let (command_tx, command_rx) = channel();
+        let (store_tx, store_rx) = channel();
+        command_tx.send(Command::EraseDecoded).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        run(demo(), tx, command_rx, stop, events_to(store_tx));
+        let stored: Vec<Kept> = store_rx.iter().flatten().collect();
+        assert_eq!(stored[0], Kept::EraseDecoded);
+        // The log's events are not the decoders'.
+        assert!(!stored.contains(&Kept::EraseAll));
+        assert!(
+            !rx.try_iter()
+                .any(|update| matches!(update, Update::Notice(_) | Update::Done(_)))
+        );
     }
 
     #[test]

@@ -149,6 +149,9 @@ pub enum Command {
     EraseEvents,
     /// Forget what the mesh told, in the database: the nodes were erased.
     EraseMesh,
+    /// Forget the decoders' messages, in the database: the devices were
+    /// erased.
+    EraseDecoded,
     /// Hold the events going on against this rule too: one of the
     /// alerts file's, at the start, or one made with `!`.
     AddRule(Rule),
@@ -435,6 +438,26 @@ impl App {
             KeyCode::End => self.decoders.move_selection(isize::MAX),
             KeyCode::Char('+' | '=') => self.decoders.zoom_in(),
             KeyCode::Char('-') => self.decoders.zoom_out(),
+            // Not to be undone: asked twice.
+            KeyCode::Char('X') => match (self.decoders.known(), self.decoders.heard()) {
+                (0, _) => self.notice = Some("nothing decoded: nothing to erase".into()),
+                (known, heard) => {
+                    self.armed = Some((Screen::Decoders, 'X'));
+                    let (devices, their) = match known {
+                        1 => ("1 device".to_string(), "its"),
+                        known => (format!("{known} devices"), "their"),
+                    };
+                    let kept = if self.decoders.kept {
+                        ", in the database too"
+                    } else {
+                        ""
+                    };
+                    self.notice = Some(format!(
+                        "X again erases the {devices} and {their} {heard} message{}{kept}; what comes after is caught afresh",
+                        if heard == 1 { "" } else { "s" }
+                    ));
+                }
+            },
             _ => {}
         }
     }
@@ -799,6 +822,14 @@ impl App {
                 let gone = self.log.clear();
                 self.commands.push(Command::EraseEvents);
                 self.done = Some(format!("{gone} events erased"));
+            }
+            Screen::Decoders => {
+                let gone = self.decoders.erase();
+                self.commands.push(Command::EraseDecoded);
+                self.done = Some(format!(
+                    "{gone} device{} erased; caught afresh from now",
+                    if gone == 1 { "" } else { "s" }
+                ));
             }
             Screen::Mesh => {
                 let gone = self.mesh.erase();
@@ -1212,6 +1243,52 @@ mod tests {
         press(&mut app, KeyCode::Char('5'));
         press(&mut app, KeyCode::Char('X'));
         assert_eq!(app.channels.rows().len(), 1);
+    }
+
+    #[test]
+    fn x_twice_on_the_decoders_erases_every_device() {
+        use sdr_decode::bridge::DecoderUpdate;
+        let mut app = app();
+        app.screen = Screen::Decoders;
+        press(&mut app, KeyCode::Char('X'));
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("nothing decoded: nothing to erase")
+        );
+        app.decoders = crate::decoders::tests::view(200);
+        for (id, start_s) in [("3821", 10.0), ("3821", 70.0), ("d7ee1819", 20.0)] {
+            let message = crate::decoders::tests::message("Acurite-Tower", id, start_s, &[]);
+            app.decoders.on_update(DecoderUpdate::Message(message));
+        }
+        press(&mut app, KeyCode::Char('X'));
+        assert_eq!(
+            app.notice.as_deref(),
+            Some(
+                "X again erases the 2 devices and their 3 messages; what comes after is caught afresh"
+            )
+        );
+        assert!(app.commands.is_empty());
+        press(&mut app, KeyCode::Char('X'));
+        assert_eq!(app.decoders.known(), 0);
+        assert_eq!(app.commands, [Command::EraseDecoded]);
+        assert_eq!(
+            app.done.as_deref(),
+            Some("2 devices erased; caught afresh from now")
+        );
+        // With a database it says so; another key disarms it.
+        let message = crate::decoders::tests::message("Acurite-Tower", "3821", 200.0, &[]);
+        app.decoders.on_update(DecoderUpdate::Message(message));
+        app.decoders.kept = true;
+        press(&mut app, KeyCode::Char('X'));
+        assert_eq!(
+            app.notice.as_deref(),
+            Some(
+                "X again erases the 1 device and its 1 message, in the database too; what comes after is caught afresh"
+            )
+        );
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Char('X'));
+        assert_eq!(app.decoders.known(), 1);
     }
 
     #[test]

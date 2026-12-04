@@ -62,9 +62,10 @@ const MESH_KEYS: [(&str, &str); 6] = [
     ("X, X", "erase every node: those heard again come back"),
 ];
 
-const DECODER_KEYS: [(&str, &str); 2] = [
+const DECODER_KEYS: [(&str, &str); 3] = [
     ("↑, ↓", "select a device (PgUp, PgDn, Home, End)"),
     ("+, -", "less, more time to a column"),
+    ("X, X", "erase every device: catch afresh from now"),
 ];
 
 const PANORAMA_KEYS: [(&str, &str); 5] = [
@@ -658,6 +659,7 @@ mod tests {
             assert_eq!(has("shorter, longer delays"), screen == Screen::Periodicity);
             assert_eq!(has("sort by time"), screen == Screen::Log);
             assert_eq!(has("select a device"), screen == Screen::Decoders);
+            assert_eq!(has("erase every device"), screen == Screen::Decoders);
             let decode = matches!(
                 screen,
                 Screen::Spectrum | Screen::Density | Screen::Channels
