@@ -18,8 +18,9 @@ panorama sweeps a range wider than the receiver's band: max hold, how
 busy each frequency was, the passes. The decoders' screen shows what
 `rtl_433` decodes in a window of the band — ISM sensors and remotes, a
 car's tyres as one row — and, tuned to their bands, aircraft (ADS-B,
-the app's own decoder), ships (AIS, through AIS-catcher) and radio
-amateurs' packets (APRS, through direwolf). See
+the app's own decoder), ships (AIS, through AIS-catcher), radio
+amateurs' packets (APRS, through direwolf) and the broadcast stations'
+names and texts (RDS, through redsea). See
 [plans/PLAN.md](plans/PLAN.md) for what comes next.
 
 ## Run
@@ -420,6 +421,32 @@ every 10 s from 2.5 s:
 sdr-viewer --center 144.8M --snapshot 160x45 --screen 8 --secs 15
 ```
 
+**RDS.** Tuned to the FM broadcast band (87.5–108 MHz, `f 101M`,
+`--center 101M`), the screen hears what its stations send beside their
+programme through [redsea](https://github.com/windytan/redsea), which
+must be built (`meson setup build && meson compile -C build`; the
+screen says so otherwise). The app goes round the band's stations: a
+spectrum of the band shows where they are (the mean power within 50 kHz
+of each point of a 50 kHz raster, 6 dB over the band's median, the
+strongest within 100 kHz: an FM station's power is its carrier's,
+whatever it plays), and each is heard in turn — narrowed to 171 kS/s,
+redsea's own rate, FM-demodulated and handed to a redsea of its own —
+until its name and RadioText are read: 4 s for a station with no RDS,
+3 s for one that sends its name alone, 12 s at most; then the band is
+looked at again. A row a transmitter, by its frequency (its PI is its
+id): its name, programme type and RadioText. A visit is one message,
+kept when it says something new or a minute after the station's last.
+Haifa's stations are strong: at gain 15 a third of the samples were at
+full scale; at `--gain 1` none, and 20 s at 101 MHz read five of them:
+
+```sh
+sdr-viewer fm-101.cu8 --rate 2.4M --center 101M --snapshot 160x45 --screen 8 --secs 20
+```
+
+The generator has two stations: `SDR DEMO` at 99.6 MHz with a
+RadioText and `SDR NEWS` at 100.4 MHz with its name alone
+(`--center 100M`).
+
 ### Saving an event's samples
 
 The app holds the last 30 s of samples in memory (`--iq-buffer SECS`;
@@ -593,8 +620,8 @@ listens); `heard` the judged events as the detector keeps them: the
 (the session's start plus the time in the stream) and the stream's time,
 the device (`model`, `channel`, `device_id`), where and how strong
 (`freq_hz`, `rssi_db`, `snr_db`), and the decoder's line as `rtl_433`
-writes one (`json`, every field; ADS-B's, AIS-catcher's and direwolf's
-are written so). They go after 7 days, or with `X` `X` on screen 8:
+writes one (`json`, every field; ADS-B's, AIS-catcher's, direwolf's and
+redsea's are written so). They go after 7 days, or with `X` `X` on screen 8:
 
 ```sh
 sqlite3 ~/.local/share/sdr-viewer/events.db "

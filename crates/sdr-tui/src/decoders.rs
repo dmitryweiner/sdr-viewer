@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sdr_decode::bridge::{Decoder, DecoderUpdate};
-use sdr_decode::{Device, Message};
+use sdr_decode::{Device, Message, rds};
 
 use crate::axis::TimeAxis;
 
@@ -357,8 +357,13 @@ impl DeviceRow {
     }
 
     /// Its id as the row shows it: a car of more than one tyre as what
-    /// its sensors' ids share, a dot for each digit after ("413468··").
+    /// its sensors' ids share, a dot for each digit after ("413468··");
+    /// a broadcast station by its frequency, as people know it, not its
+    /// PI.
     pub fn name(&self) -> String {
+        if let (rds::MODEL, Some(channel)) = (self.device.model.as_str(), &self.device.channel) {
+            return channel.clone();
+        }
         if self.sensors.len() < 2 {
             return id_of(&self.device);
         }
@@ -423,7 +428,16 @@ pub fn summary(fields: &[(String, String)]) -> String {
         if name == "humidity" {
             return Some(format!("{value}%"));
         }
-        if ["flight", "shipname", "comment"].contains(&name.as_str()) {
+        if [
+            "flight",
+            "shipname",
+            "comment",
+            "ps",
+            "prog_type",
+            "radiotext",
+        ]
+        .contains(&name.as_str())
+        {
             return Some(value.clone());
         }
         if PLACE.contains(&name.as_str()) {
@@ -857,6 +871,25 @@ pub(crate) mod tests {
             summary(&said),
             "ILAN I  12.5 kt  68.2°  70°  callsign 4XJA  status Under way using engine  32.82791°  34.99827°"
         );
+    }
+
+    #[test]
+    fn a_station_is_summed_up_by_its_name_type_and_text() {
+        let fields = [
+            ("ps", "SDR DEMO"),
+            ("prog_type", "Pop music"),
+            ("radiotext", "sdr-viewer demo station"),
+        ];
+        let mut station = message("RDS", "4DE0", 1.0, &fields);
+        assert_eq!(
+            summary(&station.fields),
+            "SDR DEMO  Pop music  sdr-viewer demo station"
+        );
+        // Its row by its frequency.
+        station.device.channel = Some("101.25".into());
+        let mut view = view(NOON);
+        told(&mut view, station);
+        assert_eq!(view.rows()[0].name(), "101.25");
     }
 
     #[test]

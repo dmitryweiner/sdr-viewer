@@ -6,7 +6,9 @@
 //! them to `rtl_433`'s input, and a thread for each `rtl_433` reads its
 //! lines into messages, placed in the stream by the `Timeline`. A new
 //! window, or a new band, starts `rtl_433` afresh there: it is told the
-//! window's frequency once, when it starts.
+//! window's frequency once, when it starts. In the FM broadcast band the
+//! window goes round the stations (`rds::Tour`), each heard by a redsea
+//! of its own.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
@@ -24,7 +26,9 @@ use sdr_dsp::Downconverter;
 use crate::Message;
 use crate::adsb::{self, Adsb};
 use crate::ais;
-use crate::aprs::{self, Fm};
+use crate::aprs;
+use crate::fm::Fm;
+use crate::rds::{self, Heard, Told, Tour, Visit};
 use crate::repeats::Repeats;
 use crate::rtl433;
 use crate::timeline::Timeline;
@@ -37,6 +41,7 @@ pub enum Decoder {
     Adsb,
     Ais,
     Aprs,
+    Rds,
 }
 
 impl Decoder {
@@ -46,6 +51,19 @@ impl Decoder {
             Decoder::Adsb => "ADS-B",
             Decoder::Ais => "AIS",
             Decoder::Aprs => "APRS",
+            Decoder::Rds => "RDS",
+        }
+    }
+
+    /// Its place among the processes that may be missing; none for
+    /// ADS-B, the bridge's own.
+    fn slot(self) -> Option<usize> {
+        match self {
+            Decoder::Rtl433 => Some(0),
+            Decoder::Ais => Some(1),
+            Decoder::Aprs => Some(2),
+            Decoder::Rds => Some(3),
+            Decoder::Adsb => None,
         }
     }
 
@@ -54,6 +72,7 @@ impl Decoder {
         match self {
             Decoder::Ais => ais::PROGRAM,
             Decoder::Aprs => aprs::PROGRAM,
+            Decoder::Rds => rds::PROGRAM,
             _ => self.name(),
         }
     }
@@ -104,9 +123,9 @@ pub struct Feed {
     /// And those of pieces there was no room for.
     kept: Vec<Vec<Iq>>,
     dropped: u64,
-    /// Whether `rtl_433` and AIS-catcher hear their windows: a band of
-    /// a decoder that does not is not handed over.
-    heard: Arc<[AtomicBool; 3]>,
+    /// Whether `rtl_433`, AIS-catcher, direwolf and redsea hear: a band
+    /// of a decoder that does not is not handed over.
+    heard: Arc<[AtomicBool; DECODERS]>,
     /// The decoder of the last piece's band: coming to a band nobody
     /// hears is told with an empty piece, so the screen learns why.
     last: Option<Decoder>,
@@ -116,14 +135,17 @@ pub struct Feed {
 pub struct Inlet {
     pieces: Receiver<Piece>,
     spare: Sender<Vec<Iq>>,
-    heard: Arc<[AtomicBool; 3]>,
+    heard: Arc<[AtomicBool; DECODERS]>,
 }
+
+/// The decoders run as processes, which may be missing.
+const DECODERS: usize = 4;
 
 /// A feed and its inlet, room for `depth` pieces between them.
 pub fn channel(depth: usize) -> (Feed, Inlet) {
     let (pieces_tx, pieces) = sync_channel(depth);
     let (spare, spare_rx) = std::sync::mpsc::channel();
-    let heard = Arc::new([const { AtomicBool::new(true) }; 3]);
+    let heard = Arc::new([const { AtomicBool::new(true) }; DECODERS]);
     let feed = Feed {
         pieces: pieces_tx,
         spare: spare_rx,
@@ -196,11 +218,9 @@ impl Feed {
         window_hz: f64,
     ) -> Option<Piece> {
         let decoder = decoder_of(info.center_hz, info.sample_rate);
-        let wanted = match decoder {
-            Decoder::Adsb => true,
-            Decoder::Rtl433 => self.heard[0].load(Ordering::Relaxed),
-            Decoder::Ais => self.heard[1].load(Ordering::Relaxed),
-            Decoder::Aprs => self.heard[2].load(Ordering::Relaxed),
+        let wanted = match decoder.slot() {
+            Some(slot) => self.heard[slot].load(Ordering::Relaxed),
+            None => true,
         };
         let arrived = self.last.replace(decoder) != Some(decoder);
         if !wanted && !arrived {
@@ -226,7 +246,8 @@ impl Feed {
 }
 
 /// Which decoder a band is for: ADS-B while it is centred on 1090 MHz,
-/// AIS on 162 MHz, APRS on 144.800 MHz, otherwise `rtl_433`'s window.
+/// AIS on 162 MHz, APRS on 144.800 MHz, RDS in the FM broadcast band,
+/// otherwise `rtl_433`'s window.
 pub fn decoder_of(center_hz: f64, rate: u32) -> Decoder {
     if adsb::hears(center_hz, rate) {
         Decoder::Adsb
@@ -234,6 +255,8 @@ pub fn decoder_of(center_hz: f64, rate: u32) -> Decoder {
         Decoder::Ais
     } else if aprs::hears(center_hz, rate) {
         Decoder::Aprs
+    } else if rds::hears(center_hz, rate) {
+        Decoder::Rds
     } else {
         Decoder::Rtl433
     }
@@ -265,12 +288,13 @@ impl Setup {
     }
 
     /// Its window narrowed for its decoder: 250 kHz for `rtl_433`,
-    /// exactly AIS-catcher's rate for it.
+    /// exactly AIS-catcher's rate for it, a station at redsea's.
     fn downconverter(&self) -> Downconverter {
         let offset = self.window_hz - self.center_hz;
         match self.decoder {
             Decoder::Ais => Downconverter::exactly(self.rate, offset, ais::decimation(self.rate)),
             Decoder::Aprs => Downconverter::exactly(self.rate, offset, aprs::decimation(self.rate)),
+            Decoder::Rds => Downconverter::exactly(self.rate, offset, rds::decimation(self.rate)),
             _ => Downconverter::to_rate(self.rate, offset, window::WIDTH_HZ),
         }
     }
@@ -293,7 +317,8 @@ pub struct Launch {
 /// `spawn_decoders`, or a test's own.
 pub type Spawn = Box<dyn FnMut(&Launch) -> Option<io::Result<Child>> + Send>;
 
-/// Starts `rtl_433` (unless not `rtl433`) and AIS-catcher.
+/// Starts `rtl_433` (unless not `rtl433`), AIS-catcher, direwolf and
+/// redsea.
 pub fn spawn_decoders(rtl433: bool) -> Spawn {
     Box::new(move |launch| {
         use std::process::{Command, Stdio};
@@ -302,6 +327,7 @@ pub fn spawn_decoders(rtl433: bool) -> Spawn {
             // Its samples and messages go through sockets.
             Decoder::Ais => (ais::PROGRAM, false),
             Decoder::Aprs => (aprs::PROGRAM, true),
+            Decoder::Rds => (rds::PROGRAM, true),
             Decoder::Rtl433 | Decoder::Adsb => return None,
         };
         let pipe = || if piped { Stdio::piped() } else { Stdio::null() };
@@ -323,7 +349,9 @@ pub fn spawn_decoders(rtl433: bool) -> Spawn {
 /// what it decoded, until the feed is dropped; then waits for the
 /// decoders to finish. ADS-B while the band is centred on 1090 MHz; a
 /// window of it, narrowed, to a process `spawn` starts otherwise —
-/// AIS-catcher's on 162 MHz, `rtl_433`'s elsewhere. A decoder not run or
+/// AIS-catcher's on 162 MHz, direwolf's on 144.800 MHz, a redsea for
+/// each station in turn in the FM broadcast band, `rtl_433`'s
+/// elsewhere. A decoder not run or
 /// not installed is said once each time the band comes to it, and the
 /// feed hands nothing for it from then on.
 pub fn run<S, T>(inlet: Inlet, mut spawn: S, tell: T)
@@ -339,9 +367,10 @@ where
     let (mut dropped, mut told_lost_s) = (0u64, 0u64);
     let mut adsb: Option<(Adsb, u32)> = None;
     let (mut adsb_repeats, mut decoded) = (Repeats::default(), Vec::new());
-    // Why each process is not run, `rtl_433`'s, AIS-catcher's and
-    // direwolf's, said once each time the band comes to it.
-    let mut quiet: [Option<DecoderUpdate>; 3] = [None, None, None];
+    let (mut tour, told) = (Tour::default(), Arc::new(Mutex::new(Told::default())));
+    // Why each process is not run, said once each time the band comes to
+    // it.
+    let mut quiet: [Option<DecoderUpdate>; DECODERS] = Default::default();
     let (mut current, mut told_quiet) = (None, false);
     for piece in inlet.pieces.iter() {
         dropped += piece.dropped;
@@ -350,7 +379,7 @@ where
             told_lost_s = lost_s;
             tell(DecoderUpdate::Behind { lost_s });
         }
-        let setup = Setup::of(&piece);
+        let mut setup = Setup::of(&piece);
         if current != Some(setup.decoder) {
             current = Some(setup.decoder);
             told_quiet = false;
@@ -377,19 +406,32 @@ where
             continue;
         }
         adsb = None;
+        let slot = setup.decoder.slot().unwrap_or(0);
+        if setup.decoder == Decoder::Rds && quiet[slot].is_none() {
+            let heard = session.as_ref().map_or(Heard::default(), Session::heard);
+            let band = SourceInfo {
+                sample_rate: piece.rate,
+                center_hz: piece.center_hz,
+                description: String::new(),
+            };
+            match tour.push(&piece.samples, piece.first, &band, heard) {
+                Some(station) => setup.window_hz = station,
+                // Looking at the band: no station is heard.
+                None => {
+                    ending.extend(session.take().map(Session::end));
+                    let _ = inlet.spare.send(piece.samples);
+                    continue;
+                }
+            }
+        }
         if session
             .as_ref()
             .is_some_and(|session| session.setup != setup)
         {
             ending.extend(session.take().map(Session::end));
         }
-        let slot = match setup.decoder {
-            Decoder::Ais => 1,
-            Decoder::Aprs => 2,
-            _ => 0,
-        };
         if session.is_none() && quiet[slot].is_none() && failed != Some(setup) {
-            match Session::start(setup, &mut spawn, tell.clone()) {
+            match Session::start(setup, &mut spawn, tell.clone(), &told) {
                 Ok(started) => {
                     tell(DecoderUpdate::Listening {
                         decoder: setup.decoder,
@@ -412,6 +454,9 @@ where
                         }
                         NotStarted::Missing if setup.decoder == Decoder::Aprs => {
                             DecoderUpdate::Stopped(aprs::MISSING.into())
+                        }
+                        NotStarted::Missing if setup.decoder == Decoder::Rds => {
+                            DecoderUpdate::Stopped(rds::MISSING.into())
                         }
                         NotStarted::Missing => DecoderUpdate::Stopped(MISSING.into()),
                         _ => DecoderUpdate::Off,
@@ -461,8 +506,11 @@ const CONNECT_WITHIN: Duration = Duration::from_secs(5);
 struct Session {
     setup: Setup,
     ddc: Downconverter,
-    /// For direwolf, which takes sound: the channel demodulated.
+    /// For direwolf and redsea, which take sound: the channel
+    /// demodulated.
     fm: Option<Fm>,
+    /// For redsea: what its station's visit has read.
+    visit: Option<Arc<Mutex<Visit>>>,
     input: Input,
     timeline: Arc<Mutex<Timeline>>,
     /// The stream's number of the sample after the last one written.
@@ -491,7 +539,12 @@ enum Output {
 }
 
 impl Session {
-    fn start<S, T>(setup: Setup, spawn: &mut S, tell: T) -> Result<Self, NotStarted>
+    fn start<S, T>(
+        setup: Setup,
+        spawn: &mut S,
+        tell: T,
+        told: &Arc<Mutex<Told>>,
+    ) -> Result<Self, NotStarted>
     where
         S: FnMut(&Launch) -> Option<io::Result<Child>>,
         T: Fn(DecoderUpdate) + Send + 'static,
@@ -529,6 +582,7 @@ impl Session {
                 dir = Some(temp);
                 aprs::args(&name)
             }
+            None if setup.decoder == Decoder::Rds => rds::args(rate),
             None => rtl433::args(setup.window_hz, rate),
         };
         let launch = Launch {
@@ -579,8 +633,15 @@ impl Session {
         };
         let decoder = setup.decoder;
         let told_to_end = Arc::clone(&ended);
+        let visit = (decoder == Decoder::Rds).then(|| Arc::new(Mutex::new(Visit::default())));
+        let station = visit.as_ref().map(|visit| Station {
+            visit: Arc::clone(visit),
+            told: Arc::clone(told),
+            freq_hz: setup.window_hz,
+        });
         let reader = std::thread::spawn(move || {
-            read(child, (output, errors), told_to_end, decoder, place, tell);
+            let output = (output, errors);
+            read(child, output, told_to_end, (decoder, station), place, tell);
             // Read as it started; its own, since none is shared.
             if let Some(config) = config {
                 let _ = std::fs::remove_file(config);
@@ -589,7 +650,12 @@ impl Session {
         Ok(Session {
             setup,
             ddc,
-            fm: (decoder == Decoder::Aprs).then(Fm::default),
+            fm: match decoder {
+                Decoder::Aprs => Some(Fm::new(rate, aprs::DEVIATION_HZ)),
+                Decoder::Rds => Some(Fm::new(rate, rds::DEVIATION_HZ)),
+                _ => None,
+            },
+            visit,
             input,
             timeline,
             written_to,
@@ -600,8 +666,14 @@ impl Session {
         })
     }
 
+    /// What its station's visit has read: nothing for another decoder.
+    fn heard(&self) -> Heard {
+        let visit = self.visit.as_ref().map(|visit| lock(visit).heard());
+        visit.unwrap_or_default()
+    }
+
     /// Narrows a piece and writes it as 16-bit samples — or, for
-    /// direwolf, as the sound of its FM.
+    /// direwolf and redsea, as the sound of its FM.
     fn write(&mut self, piece: &Piece, out: &mut Vec<Iq>, bytes: &mut Vec<u8>) -> io::Result<()> {
         if self.next != Some(piece.first) {
             let mut timeline = self.timeline.lock().unwrap_or_else(|err| err.into_inner());
@@ -708,16 +780,29 @@ impl Place {
     }
 }
 
+/// A station redsea hears: its visit, read by the tour too, and what its
+/// visits and the others' told.
+struct Station {
+    visit: Arc<Mutex<Visit>>,
+    told: Arc<Mutex<Told>>,
+    freq_hz: f64,
+}
+
+fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(|err| err.into_inner())
+}
+
 /// A decoder's reader: its lines or datagrams into messages, a
 /// transmission's copies let go, to its end; then, if it failed, why —
 /// the last line of its errors. AIS-catcher, which does not end by
 /// itself, is ended once the app has `ended` the session and nothing
-/// more came for `QUIET`.
+/// more came for `QUIET`. redsea's lines are its station's visit, one
+/// message when it ends, if it tells something.
 fn read<T>(
     mut child: Child,
     (output, errors): (Output, ChildStderr),
     ended: Arc<AtomicBool>,
-    decoder: Decoder,
+    (decoder, station): (Decoder, Option<Station>),
     place: Place,
     tell: T,
 ) where
@@ -727,6 +812,10 @@ fn read<T>(
     let mut repeats = Repeats::default();
     let mut packets = aprs::Lines::default();
     let mut said = |line: &str| {
+        if let Some(station) = &station {
+            lock(&station.visit).read(line);
+            return;
+        }
         let parsed = match decoder {
             Decoder::Ais => ais::parse(line).map(|message| (None, message)),
             Decoder::Aprs => packets.read(line).map(|message| (None, message)),
@@ -746,6 +835,15 @@ fn read<T>(
         Output::Lines(output) => {
             for line in BufReader::new(output).lines().map_while(Result::ok) {
                 said(&line);
+            }
+            if let Some(station) = &station {
+                let visit = lock(&station.visit).message(station.freq_hz);
+                if let Some(mut message) = visit {
+                    message.start = place.now();
+                    if lock(&station.told).news(&message) {
+                        tell(DecoderUpdate::Message(message));
+                    }
+                }
             }
             Some(child.wait())
         }
@@ -992,6 +1090,8 @@ mod tests {
         assert_eq!(decoder_of(144.8e6, RATE), Decoder::Aprs);
         assert_eq!(decoder_of(145.5e6, RATE), Decoder::Aprs);
         assert_eq!(decoder_of(433.92e6, RATE), Decoder::Rtl433);
+        assert_eq!(decoder_of(101e6, RATE), Decoder::Rds);
+        assert_eq!(decoder_of(87.5e6, RATE), Decoder::Rds);
         // AIS-catcher takes a multiple of its 96 kS/s.
         assert_eq!(decoder_of(162e6, 2_048_000), Decoder::Rtl433);
     }
@@ -1175,6 +1275,114 @@ echo "0,1796392400,2026-12-04T13:53:20Z,N0CALL-9,N0CALL-9,50(14/14),0,!,N0CALL-9
         assert_eq!(next(&updates), DecoderUpdate::Stopped(ais::MISSING.into()));
         drop(feed);
         thread.join().unwrap();
+    }
+
+    /// The generator tuned to 100 MHz, its two broadcast stations
+    /// sending RDS: `secs` of it, as the reader hands them over.
+    fn broadcast(secs: f64) -> (Vec<Vec<Iq>>, SourceInfo) {
+        use sdr_core::Source;
+        use sdr_core::generator::{Generator, GeneratorConfig};
+        let mut generator = Generator::new(GeneratorConfig::demo());
+        generator.tune(100e6).unwrap();
+        let mut buf = vec![Iq::new(0.0, 0.0); 16 * 1024];
+        let mut pieces = Vec::new();
+        while (pieces.len() * buf.len()) as f64 / f64::from(RATE) < secs {
+            let n = generator.read(&mut buf).unwrap();
+            pieces.push(buf[..n].to_vec());
+        }
+        (pieces, generator.info())
+    }
+
+    /// Runs the bridge over `pieces` of `info`, decoders started by
+    /// `spawn`: what it told.
+    fn heard<S>(pieces: &[Vec<Iq>], info: &SourceInfo, spawn: S) -> Vec<DecoderUpdate>
+    where
+        S: FnMut(&Launch) -> Option<io::Result<Child>>,
+    {
+        let (mut feed, inlet) = channel(pieces.len());
+        let mut first = 0;
+        for piece in pieces {
+            assert!(feed.hand(piece, first, info, 433.92e6));
+            first += piece.len() as u64;
+        }
+        drop(feed);
+        let (told, updates) = mpsc::channel();
+        run(inlet, spawn, move |update| {
+            let _ = told.send(update);
+        });
+        updates.try_iter().collect()
+    }
+
+    #[test]
+    fn in_the_fm_band_each_station_is_heard_in_turn_by_a_redsea_of_its_own() {
+        let (pieces, info) = broadcast(6.0);
+        let (started, launches) = mpsc::channel();
+        // It tells at once the station's name and text, from where it was
+        // started: the tour goes on to the next station.
+        let spawn = move |launch: &Launch| {
+            let _ = started.send(launch.clone());
+            let pi = if launch.center_hz < 100e6 {
+                "4DE0"
+            } else {
+                "4DE1"
+            };
+            let group = format!(
+                r#"{{"pi":"0x{pi}","group":"2A","ps":"FAKE {pi}","radiotext":"rate {}"}}"#,
+                launch.args[1]
+            );
+            let script = format!("echo '{group}'; cat > /dev/null");
+            let child = Command::new("sh")
+                .args(["-c", &script])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn();
+            Some(child)
+        };
+        let updates = heard(&pieces, &info, spawn);
+        let launches: Vec<Launch> = launches.try_iter().collect();
+        // In turn, from the lowest, again and again.
+        let stations: Vec<f64> = launches.iter().map(|launch| launch.center_hz).collect();
+        assert!(stations.len() >= 2, "{updates:?}");
+        for (at, station) in stations.iter().enumerate() {
+            assert_eq!(*station, [99.6e6, 100.4e6][at % 2]);
+        }
+        assert!(launches.iter().all(|launch| launch.decoder == Decoder::Rds));
+        assert_eq!(launches[0].args, ["-r", "171429", "-p"]);
+        let listening = DecoderUpdate::Listening {
+            decoder: Decoder::Rds,
+            center_hz: 99.6e6,
+            rate: 2.4e6 / 14.0,
+        };
+        assert_eq!(updates[0], listening);
+        // One message a station: its visits after the first say the same.
+        let messages = messages(&updates);
+        let said: Vec<(Option<&str>, Option<&str>, &str)> = messages
+            .iter()
+            .map(|message| {
+                let device = &message.device;
+                let ps = &message.fields[0].1;
+                (device.channel.as_deref(), device.id.as_deref(), ps.as_str())
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [
+                (Some("99.6"), Some("4DE0"), "FAKE 4DE0"),
+                (Some("100.4"), Some("4DE1"), "FAKE 4DE1")
+            ]
+        );
+        assert!(messages.iter().all(|message| !message.placed));
+        // Of when its visit ended: after the band was looked at.
+        assert!(messages[0].start > Duration::from_millis(55));
+    }
+
+    #[test]
+    fn without_redsea_the_fm_band_says_how_to_install_it() {
+        let (pieces, info) = broadcast(0.2);
+        let missing = |_: &Launch| Some(Err(io::Error::from(io::ErrorKind::NotFound)));
+        let updates = heard(&pieces, &info, missing);
+        assert_eq!(updates, [DecoderUpdate::Stopped(rds::MISSING.into())]);
     }
 
     #[test]
@@ -1379,6 +1587,33 @@ echo "0,1796392400,2026-12-04T13:53:20Z,N0CALL-9,N0CALL-9,50(14/14),0,!,N0CALL-9
             comment.map(|(_, said)| said.as_str()),
             Some("sdr-viewer demo")
         );
+    }
+
+    /// The demo's two broadcast stations through the bridge to the
+    /// redsea installed: each one's name, type and text.
+    #[test]
+    #[ignore = "needs redsea installed"]
+    fn live_redsea_reads_the_demo_s_stations() {
+        let (pieces, info) = broadcast(8.0);
+        let updates = heard(&pieces, &info, spawn_decoders(false));
+        let messages = messages(&updates);
+        assert_eq!(messages.len(), 2, "{updates:?}");
+        let field = |at: usize, name: &str| {
+            let found = messages[at].fields.iter().find(|(field, _)| field == name);
+            found.map(|(_, said)| said.as_str())
+        };
+        assert_eq!(messages[0].device.channel.as_deref(), Some("99.6"));
+        assert_eq!(messages[0].device.id.as_deref(), Some("4DE0"));
+        assert_eq!(field(0, "ps"), Some("SDR DEMO"));
+        assert_eq!(field(0, "prog_type"), Some("Pop music"));
+        assert_eq!(field(0, "radiotext"), Some("sdr-viewer demo station"));
+        assert_eq!(messages[1].device.id.as_deref(), Some("4DE1"));
+        assert_eq!(field(1, "ps"), Some("SDR NEWS"));
+        assert_eq!(field(1, "prog_type"), Some("Information"));
+        assert_eq!(field(1, "radiotext"), None);
+        // The first visit ends with its text, the second 3 s on.
+        let ended: Vec<f64> = messages.iter().map(|m| m.start.as_secs_f64()).collect();
+        assert!(ended[0] < 3.0 && ended[1] - ended[0] > 2.9, "{ended:?}");
     }
 
     #[test]
