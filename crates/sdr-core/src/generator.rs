@@ -36,6 +36,47 @@ pub struct Code {
     pub edge_s: f64,
 }
 
+/// A carrier frequency-modulated by a sound, as a radio amateur's packet
+/// is sent: from `first_s` into every `period_s` for the sound's length,
+/// each of its samples (at `sound_rate`, full scale ±1) moving the
+/// carrier by up to `deviation_hz`; silent between.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fm {
+    pub freq_hz: f64,
+    pub level_dbfs: f32,
+    pub first_s: f64,
+    pub period_s: f64,
+    pub sound: Vec<f32>,
+    pub sound_rate: u32,
+    pub deviation_hz: f64,
+}
+
+/// An APRS packet's sound, as direwolf's `gen_packets -r 24000` made it:
+/// `N0CALL-9>APDW18,WIDE1-1:!3249.00N/03459.00E>090/027/A=000150
+/// sdr-viewer demo`, 16-bit little-endian, its peaks at 8191.
+const APRS_DEMO: &[u8] = include_bytes!("aprs-demo.s16");
+
+impl Fm {
+    /// The demo's APRS station, a car beaconing its position: ±3 kHz,
+    /// as stations send.
+    pub fn aprs_demo(freq_hz: f64, level_dbfs: f32, first_s: f64, period_s: f64) -> Self {
+        let (pairs, _) = APRS_DEMO.as_chunks::<2>();
+        let sound = pairs
+            .iter()
+            .map(|&pair| f32::from(i16::from_le_bytes(pair)) / 8191.0)
+            .collect();
+        Fm {
+            freq_hz,
+            level_dbfs,
+            first_s,
+            period_s,
+            sound,
+            sound_rate: 24_000,
+            deviation_hz: 3_000.0,
+        }
+    }
+}
+
 /// A remote's pulses rise and fall over this long, as a transmitter's
 /// do: keyed hard, they would splash over a hundred kilohertz around it.
 pub const CODE_EDGE_S: f64 = 20e-6;
@@ -145,14 +186,16 @@ pub struct GeneratorConfig {
     pub noise_dbfs: Option<f32>,
     pub tones: Vec<Tone>,
     pub codes: Vec<Code>,
+    pub fm: Vec<Fm>,
     pub seed: u64,
 }
 
 impl GeneratorConfig {
     /// The scene the app shows without hardware: noise, a steady carrier,
     /// a burst repeating every 2.04 s (the plan's periodicity example), a
-    /// remote pressed every 7 s within the window `rtl_433` hears, and,
-    /// tuned to 1090 MHz, an aircraft.
+    /// remote pressed every 7 s within the window `rtl_433` hears; tuned
+    /// to 1090 MHz, an aircraft; tuned to 144.8 MHz, an APRS station
+    /// beaconing every 10 s.
     pub fn demo() -> Self {
         GeneratorConfig {
             sample_rate: 2_400_000,
@@ -177,6 +220,7 @@ impl GeneratorConfig {
                 Code::ev1527(433_950_000.0, -45.0, DEMO_REMOTE, 3.5, 7.0),
                 Code::mode_s(1090e6, -30.0, &DEMO_AIRCRAFT, 0.6, 1.0),
             ],
+            fm: vec![Fm::aprs_demo(144.8e6, -40.0, 2.5, 10.0)],
             seed: 1,
         }
     }
@@ -191,6 +235,7 @@ pub struct Generator {
     /// Index of the next sample: the generator's clock.
     index: u64,
     tones: Vec<ToneState>,
+    fm: Vec<FmState>,
     /// Gaussian values already scaled to the noise level; empty for no noise.
     noise: Vec<f32>,
 }
@@ -207,6 +252,21 @@ struct ToneState {
     /// beyond it, which sampling would otherwise fold into it.
     heard: bool,
     gate: Option<GateState>,
+}
+
+/// A sound's carrier, turned by the turn of the sound's sample it is at.
+struct FmState {
+    amplitude: f32,
+    phasor: Complex64,
+    /// The turn per sample for each of the sound's samples, at the
+    /// current centre frequency.
+    turns: Vec<Complex64>,
+    heard: bool,
+    /// In samples of the band: the period, where in it the sound starts,
+    /// and where in it the next sample is.
+    period: u64,
+    first: u64,
+    position: u64,
 }
 
 /// A gate counted in samples, so it is exact and needs no division: on
@@ -317,6 +377,22 @@ impl Generator {
             state(code.level_dbfs, Some(gate))
         });
         let tones = tones.chain(codes).collect();
+        let fm = config
+            .fm
+            .iter()
+            .map(|fm| {
+                let period = samples(fm.period_s).max(1);
+                FmState {
+                    amplitude: 10f32.powf(fm.level_dbfs / 20.0),
+                    phasor: Complex64::new(1.0, 0.0),
+                    turns: Vec::new(),
+                    heard: true,
+                    period,
+                    first: samples(fm.first_s) % period,
+                    position: 0,
+                }
+            })
+            .collect();
         let mut rng = SplitMix64::new(config.seed);
         let noise = config
             .noise_dbfs
@@ -325,6 +401,7 @@ impl Generator {
             rng,
             index: 0,
             tones,
+            fm,
             noise,
             config,
         };
@@ -341,6 +418,19 @@ impl Generator {
             let step = std::f64::consts::TAU * offset / rate;
             state.rotation = Complex64::from_polar(1.0, step);
             state.heard = offset.abs() < rate / 2.0;
+        }
+        for (state, fm) in self.fm.iter_mut().zip(&self.config.fm) {
+            let offset = fm.freq_hz - self.config.center_hz;
+            state.heard = offset.abs() < rate / 2.0;
+            state.turns = match state.heard {
+                true => (fm.sound.iter())
+                    .map(|&sound| {
+                        let hz = offset + fm.deviation_hz * f64::from(sound);
+                        Complex64::from_polar(1.0, std::f64::consts::TAU * hz / rate)
+                    })
+                    .collect(),
+                false => Vec::new(),
+            };
         }
     }
 
@@ -362,6 +452,25 @@ impl Generator {
                 sample += phasor * (tone.amplitude * gain);
             }
             tone.phasor *= tone.rotation;
+        }
+        let rate = u64::from(self.config.sample_rate);
+        for (fm, config) in self.fm.iter_mut().zip(&self.config.fm) {
+            let at = fm.position;
+            fm.position = (fm.position + 1) % fm.period;
+            let Some(into) = at.checked_sub(fm.first) else {
+                continue;
+            };
+            let sound = into * u64::from(config.sound_rate) / rate;
+            // Beyond the band its turns are none.
+            let Some(turn) = usize::try_from(sound).ok().and_then(|at| fm.turns.get(at)) else {
+                continue;
+            };
+            if renormalize {
+                fm.phasor /= fm.phasor.norm();
+            }
+            let phasor = Iq::new(fm.phasor.re as f32, fm.phasor.im as f32);
+            sample += phasor * fm.amplitude;
+            fm.phasor *= turn;
         }
         if !self.noise.is_empty() {
             // One random word picks both values; the table is far shorter
@@ -434,8 +543,48 @@ mod tests {
             noise_dbfs,
             tones,
             codes: vec![],
+            fm: vec![],
             seed: 42,
         }
+    }
+
+    #[test]
+    fn a_sound_moves_its_carrier_by_its_deviation_while_it_plays() {
+        // Half of full scale for 10 ms, every 50 ms from 20 ms on.
+        let fm = Fm {
+            freq_hz: CENTER + 10_000.0,
+            level_dbfs: -20.0,
+            first_s: 0.02,
+            period_s: 0.05,
+            sound: vec![0.5; 100],
+            sound_rate: 10_000,
+            deviation_hz: 2_000.0,
+        };
+        let mut generator = Generator::new(GeneratorConfig {
+            fm: vec![fm],
+            ..config(None, vec![])
+        });
+        let quiet = take(&mut generator, 20_000);
+        assert_eq!(power(&quiet), 0.0);
+        let playing = take(&mut generator, 10_000);
+        assert!((frequency_offset(&playing) - 11_000.0).abs() < 1.0);
+        assert!((power(&playing) - 0.01).abs() < 1e-4);
+        assert_eq!(power(&take(&mut generator, 20_000)), 0.0);
+        // Again 20 ms into the next period; beyond the band, nothing.
+        assert_eq!(power(&take(&mut generator, 20_000)), 0.0);
+        assert!((power(&take(&mut generator, 10_000)) - 0.01).abs() < 1e-4);
+        generator.tune(CENTER + 2e6).unwrap();
+        assert_eq!(power(&take(&mut generator, 50_000)), 0.0);
+    }
+
+    #[test]
+    fn the_demo_beacon_is_aprs_at_144_8_mhz() {
+        let beacon = Fm::aprs_demo(144.8e6, -40.0, 2.5, 10.0);
+        assert_eq!(beacon.sound_rate, 24_000);
+        assert_eq!(beacon.sound.len(), 18_930);
+        let peak = beacon.sound.iter().fold(0f32, |peak, s| peak.max(s.abs()));
+        assert!((0.99..=1.0).contains(&peak), "{peak}");
+        assert!(GeneratorConfig::demo().fm.contains(&beacon));
     }
 
     fn tone(freq_hz: f64, level_dbfs: f32) -> Tone {

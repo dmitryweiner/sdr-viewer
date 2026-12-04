@@ -154,7 +154,7 @@ fn header_line(view: &DecodersView) -> Line<'static> {
             )));
         }
         Link::Listening {
-            decoder: Decoder::Adsb | Decoder::Ais,
+            decoder: Decoder::Adsb | Decoder::Ais | Decoder::Aprs,
             center_hz,
             rate,
         } => {
@@ -184,7 +184,8 @@ fn header_line(view: &DecodersView) -> Line<'static> {
 fn empty_text(link: &Link) -> String {
     let moves = "d on the spectrum (at the cursor) or the channel strip (the selected channel) \
                  moves its window.";
-    let adsb = "Tuned to 1090 MHz, ADS-B hears aircraft; to 162 MHz, AIS-catcher hears ships.";
+    let adsb = "Tuned to 1090 MHz, ADS-B hears aircraft; to 162 MHz, AIS-catcher hears ships; \
+                to 144.8 MHz, direwolf hears APRS.";
     match link {
         Link::Off => format!("rtl_433 is off: started with --no-rtl433. {adsb}"),
         Link::Starting => "Starting rtl_433…".into(),
@@ -202,6 +203,12 @@ fn empty_text(link: &Link) -> String {
             ..
         } => "No aircraft heard yet. ADS-B wants an antenna for 1090 MHz and a sky the walls \
               do not hide."
+            .into(),
+        Link::Listening {
+            decoder: Decoder::Aprs,
+            ..
+        } => "No station heard yet. direwolf hears 144.800 MHz: a station beacons every 10 \
+              to 30 minutes, a car on the move more often."
             .into(),
         Link::Listening {
             decoder: Decoder::Ais,

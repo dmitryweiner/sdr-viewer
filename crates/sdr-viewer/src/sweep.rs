@@ -216,6 +216,7 @@ mod tests {
             noise_dbfs: Some(-60.0),
             tones,
             codes: vec![],
+            fm: vec![],
             seed: 7,
         })
     }

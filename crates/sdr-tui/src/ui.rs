@@ -417,6 +417,7 @@ mod tests {
                 },
             ],
             codes: vec![],
+            fm: vec![],
             seed: 5,
         });
         app.source = generator.info();
@@ -1498,6 +1499,27 @@ mod tests {
         );
         assert!(
             text.contains("413468be  type TPMS  pressure_kPa 249.5"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn on_144_8_mhz_the_decoders_say_direwolf_hears() {
+        use crate::decoders::{DecodersView, Link};
+        let mut app = app();
+        app.screen = Screen::Decoders;
+        app.decoders = DecodersView::new(Link::Listening {
+            decoder: sdr_decode::bridge::Decoder::Aprs,
+            center_hz: 144.8e6,
+            rate: 24e3,
+        });
+        let text = render_text(&app, 100, 24);
+        assert!(
+            text.contains(" APRS · 144.800 MHz · 24.000 kS/s · 0 devices"),
+            "{text}"
+        );
+        assert!(
+            text.contains("No station heard yet. direwolf hears 144.800 MHz"),
             "{text}"
         );
     }

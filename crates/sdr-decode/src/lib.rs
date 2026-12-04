@@ -5,6 +5,7 @@
 
 pub mod adsb;
 pub mod ais;
+pub mod aprs;
 pub mod bridge;
 pub mod repeats;
 pub mod rtl433;
