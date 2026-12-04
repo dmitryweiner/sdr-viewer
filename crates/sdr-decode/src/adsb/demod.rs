@@ -18,8 +18,17 @@ const CHIPS: usize = 16 + 2 * 112;
 /// Where a frame may begin between whole samples, in samples.
 const PHASES: [f32; 7] = [-0.6, -0.4, -0.2, 0.0, 0.2, 0.4, 0.6];
 
-/// A preamble's pulses stand this many times over the noise at least.
-const OVER_NOISE: f32 = 3.0;
+/// A preamble's pulses stand this many times over the noise's median
+/// power at least: as three times its mean magnitude did.
+const OVER_NOISE: f32 = 10.0;
+
+/// The noise's power is the median of every so many samples' of a piece:
+/// a mean, in power, was raised by the frames themselves, and a frame in
+/// a short piece raised it over its own pulses.
+const NOISE_EVERY: usize = 16;
+
+/// And over the quiet between them (one and a half times in magnitude).
+const OVER_QUIET: f32 = 2.25;
 
 /// The noise follows each piece's mean magnitude this fast.
 const NOISE_FOLLOWS: f32 = 0.1;
@@ -39,11 +48,13 @@ pub struct Demodulator {
     chip: f32,
     /// Samples a frame takes, with room for its phase.
     span: usize,
-    /// Magnitudes not searched through yet, and the stream's number of
-    /// the first.
+    /// Powers not searched through yet, and the stream's number of the
+    /// first.
     held: Vec<f32>,
     first: u64,
     noise: Option<f32>,
+    /// The powers the noise's median is taken of.
+    every: Vec<f32>,
 }
 
 impl Demodulator {
@@ -56,6 +67,7 @@ impl Demodulator {
             held: Vec::new(),
             first: 0,
             noise: None,
+            every: Vec::new(),
         }
     }
 
@@ -68,12 +80,17 @@ impl Demodulator {
             self.first = first;
         }
         let at = self.held.len();
-        self.held.extend(samples.iter().map(|sample| sample.norm()));
-        let fresh = &self.held[at..];
-        if !fresh.is_empty() {
-            let mean = fresh.iter().sum::<f32>() / fresh.len() as f32;
-            let noise = self.noise.get_or_insert(mean);
-            *noise += NOISE_FOLLOWS * (mean - *noise);
+        // Powers: a square root a sample was half of what the search took.
+        self.held
+            .extend(samples.iter().map(|sample| sample.norm_sqr()));
+        self.every.clear();
+        self.every
+            .extend(self.held[at..].iter().step_by(NOISE_EVERY).copied());
+        if !self.every.is_empty() {
+            let middle = self.every.len() / 2;
+            let (_, &mut median, _) = self.every.select_nth_unstable_by(middle, f32::total_cmp);
+            let noise = self.noise.get_or_insert(median);
+            *noise += NOISE_FOLLOWS * (median - *noise);
         }
         let noise = self.noise.unwrap_or(0.0);
         let end = self.held.len().saturating_sub(self.span);
@@ -86,7 +103,9 @@ impl Demodulator {
                         sample,
                         frame,
                         level,
-                        noise,
+                        // The noise's mean magnitude, as its median power
+                        // over ln 2 is its mean power.
+                        noise: (noise / std::f32::consts::LN_2).sqrt(),
                     });
                     start += (self.chip * CHIPS as f32) as usize;
                 }
@@ -110,12 +129,17 @@ impl Demodulator {
         };
         // And the quiet well inside its stretches, wherever it began.
         let quiet_at = |chip: f32| self.held[start + (self.chip * chip) as usize];
+        // Most samples are noise: the first pulse alone tells them.
+        let threshold = OVER_NOISE * noise;
+        if pulse_at(PULSES[0]) <= threshold {
+            return None;
+        }
         let pulse = PULSES.map(pulse_at).into_iter().fold(f32::MAX, f32::min);
         let quiet = [4.5, 5.5, 12.0, 13.5]
             .map(quiet_at)
             .into_iter()
             .fold(0.0, f32::max);
-        if pulse <= OVER_NOISE * noise || pulse <= 1.5 * quiet {
+        if pulse <= threshold || pulse <= OVER_QUIET * quiet {
             return None;
         }
         PHASES
@@ -126,11 +150,13 @@ impl Demodulator {
     /// The frame read from `start`, a fraction of a sample, when its
     /// preamble holds and its parity does, and its preamble's magnitude.
     fn read(&self, start: f32) -> Option<(Frame, f32)> {
+        // Read in magnitudes, between samples as a line: the few samples
+        // of a frame looked at pay for their square roots.
         let chip = |k: usize| {
             let t = start + self.chip * (k as f32 + 0.5);
             let i = t.floor() as usize;
             let f = t - i as f32;
-            self.held[i] * (1.0 - f) + self.held[i + 1] * f
+            self.held[i].sqrt() * (1.0 - f) + self.held[i + 1].sqrt() * f
         };
         let low = PULSES.map(chip).into_iter().fold(f32::MAX, f32::min);
         let high = QUIET.map(chip).into_iter().fold(0.0, f32::max);
@@ -260,6 +286,27 @@ pub(crate) mod tests {
         let noisy = sent(&frames, 0.022, 8.0 / 127.5, 1.2 / 127.5);
         let read = found(&noisy, 16 * 1024).len();
         assert!(read >= 18, "{read} of 20");
+    }
+
+    #[test]
+    fn the_demo_s_frames_are_read_when_sent() {
+        let demo = [
+            "8D738DE02010534FC60820DB7F95",
+            "8D738DE0584181DDDFB8E48527D5",
+            "8D738DE09900FB00200400F1C52D",
+            "8D738DE05841858093871CBFE48C",
+        ];
+        let frames: Vec<(&str, f64)> = demo
+            .iter()
+            .enumerate()
+            .map(|(k, &hex)| (hex, 0.001 * (k + 1) as f64))
+            .collect();
+        let samples = sent(&frames, 0.006, 0.1, 0.004);
+        let got: Vec<String> = found(&samples, 16 * 1024)
+            .into_iter()
+            .map(|(_, hex)| hex)
+            .collect();
+        assert_eq!(got, demo);
     }
 
     #[test]

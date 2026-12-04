@@ -232,6 +232,82 @@ mod tests {
     }
 
     #[test]
+    fn the_generator_s_demo_aircraft_is_read_at_1090_mhz() {
+        use sdr_core::Source;
+        use sdr_core::generator::{Generator, GeneratorConfig};
+        let mut generator = Generator::new(GeneratorConfig::demo());
+        generator.tune(FREQ_HZ).unwrap();
+        let mut adsb = Adsb::new(generator.info().sample_rate);
+        let (mut buf, mut first, mut messages) =
+            (vec![Iq::new(0.0, 0.0); 16 * 1024], 0, Vec::new());
+        // Its four frames from 0.6 s on.
+        while first < 2 * u64::from(RATE) {
+            let n = generator.read(&mut buf).unwrap();
+            adsb.push(&buf[..n], first, &mut messages);
+            first += n as u64;
+        }
+        let said = |name: &str| {
+            let mut fields = messages.iter().flat_map(|message| &message.fields);
+            fields
+                .find(|(field, _)| field == name)
+                .map(|(_, value)| value.as_str())
+        };
+        assert_eq!(said("flight"), Some("DEMO1"));
+        assert_eq!(said("altitude_ft"), Some("12000"));
+        assert_eq!(said("speed_kt"), Some("250"));
+        assert_eq!(said("track_deg"), Some("90"));
+        assert_eq!(said("vertical_rate_fpm"), Some("0"));
+        let lat: f64 = said("latitude").unwrap().parse().unwrap();
+        let lon: f64 = said("longitude").unwrap().parse().unwrap();
+        assert!(
+            (lat - 32.8).abs() < 1e-3 && (lon - 35.0).abs() < 1e-3,
+            "{lat} {lon}"
+        );
+        assert!(
+            messages
+                .iter()
+                .all(|message| message.device.id.as_deref() == Some("738de0"))
+        );
+        // Its velocity first, 0.1 s into the stream.
+        assert!((messages[0].start.as_secs_f64() - 0.1).abs() < 1e-5);
+        // Two seconds: four frames twice, every one read.
+        assert_eq!(messages.len(), 8);
+    }
+
+    /// The decoder's cost a sample, over the demo at 1090 MHz:
+    /// `cargo test --release -p sdr-decode -- --ignored --nocapture bench_`
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn bench_adsb() {
+        use sdr_core::Source;
+        use sdr_core::generator::{Generator, GeneratorConfig};
+        let mut generator = Generator::new(GeneratorConfig::demo());
+        generator.tune(FREQ_HZ).unwrap();
+        let mut buf = vec![Iq::new(0.0, 0.0); 16 * 1024];
+        let pieces: Vec<Vec<Iq>> = (0..10 * RATE as usize / buf.len())
+            .map(|_| {
+                generator.read(&mut buf).unwrap();
+                buf.clone()
+            })
+            .collect();
+        let mut adsb = Adsb::new(RATE);
+        let mut messages = Vec::new();
+        let started = std::time::Instant::now();
+        let mut first = 0;
+        for piece in &pieces {
+            adsb.push(piece, first, &mut messages);
+            first += piece.len() as u64;
+        }
+        let per_sample = started.elapsed().as_secs_f64() / first as f64;
+        println!(
+            "ADS-B: {:.1} ns/sample = {:.1}% of a core at 2.4 MS/s, {} messages",
+            per_sample * 1e9,
+            per_sample * 2.4e6 * 100.0,
+            messages.len()
+        );
+    }
+
+    #[test]
     fn the_band_hears_it_when_1090_is_in_its_middle() {
         assert!(hears(1090e6, 2_400_000));
         assert!(hears(1090.2e6, 2_400_000));

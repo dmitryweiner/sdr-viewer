@@ -80,6 +80,18 @@ mod tests {
     }
 
     #[test]
+    fn the_demo_s_frames_hold() {
+        for hex in [
+            "8D738DE02010534FC60820DB7F95",
+            "8D738DE0584181DDDFB8E48527D5",
+            "8D738DE09900FB00200400F1C52D",
+            "8D738DE05841858093871CBFE48C",
+        ] {
+            assert!(Frame::from_hex(hex).is_some(), "{hex}");
+        }
+    }
+
+    #[test]
     fn a_bit_wrong_or_another_format_is_no_squitter() {
         assert_eq!(Frame::from_hex("8D4840D6202CC371C32CE0576099"), None);
         assert_eq!(Frame::from_hex("8D4840D6202CC371C32CE057609"), None);
