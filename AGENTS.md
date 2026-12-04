@@ -186,7 +186,11 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-04 (evening) `sdr-viewer` there is PR #54's build
+  Since 2026-12-04 (late) `sdr-viewer` there is PR #55's build (`X`
+  twice on screen 8: with `--db test-x.db`, removed after, two of the
+  generator's beacons kept, then `8XX` — "1 device erased"); PR #54's
+  is `sdr-viewer.before-erase-decoded`.
+  Before, `sdr-viewer` there was PR #54's build
   (APRS: its `--center 144.8M --snapshot --screen 8 --secs 15` there
   decoded the generator's `N0CALL-9` at 3.290 and 13.285 s with
   direwolf 1.7, no configuration left in `/tmp`); PR #53's is
