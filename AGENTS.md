@@ -24,7 +24,7 @@ Phases of the plan (its section 14 has the detail):
 | 7 Decoders | started (2026-12-03): the user's decisions are in the plan's section 12 ("The decoders") — the `rtl_433` bridge on a 250 kHz window, screen 8 as devices with their ticks and a feed, the messages in `events.db` for 7 days, the log's mark; then ADS-B. The first pull request, the bridge with screen 8 in memory and `d`, is merged (PR #47). The user heard nothing decoded on the air (2026-12-04); on the same 150 s the bridge read tyres' sensors where `rtl_433` on the whole band read nothing (the recording `air-433-150s.cu8`; PR #48, merged). The messages in `events.db` (layout 5): PR #49; the log's mark: PR #50, branched from #49's |
 | 8 | not started |
 
-Next: ADS-B (branch `adsb`) built as the user decided (the plan's
+Next: ADS-B (PR #51) built as the user decided (the plan's
 section 12, "ADS-B (phase 7)"); on the air at the user's place nothing
 was heard at 1090 MHz with the antenna there (2026-12-04, gain 40 and
 49.6 dB, two minutes): it is checked on the generator's aircraft until
@@ -165,7 +165,11 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-03 `sdr-viewer` there is PR #47's build (the `rtl_433`
+  Since 2026-12-04 `sdr-viewer` there is PR #51's build (ADS-B: its
+  `--center 1090M --snapshot --screen 8` there decoded the generator's
+  DEMO1); PR #50's — `main` with #49 and #50 — is
+  `sdr-viewer.before-adsb`, and PR #47's is `sdr-viewer.before-decoded-db`.
+  Before, `sdr-viewer` there was PR #47's build (the `rtl_433`
   bridge and screen 8: its `--snapshot --screen 8 --secs 12` there
   decoded the generator's remote at 3.501 and 10.501 s with Debian's
   `rtl_433` 25.02); PR #46's — the same code
@@ -696,7 +700,7 @@ Measured on the dev Mac (Apple Silicon), release build:
 | The novelty detector on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, PR #41's build and PR #42's side by side, twice, each with a fresh `--db`) | nothing measurable: spectrum (`--keys 1`) 39 and 38% before, 38 and 38% with it; log (`--keys 5`) 27 and 27% before, 27 and 28% with it. Judging some 60 events a second against a day's history (the demo above) is in the same noise |
 | The strip's novelty on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, `smoke.py --keys 2`, PR #43's build and PR #44's side by side, twice, each on a copy of one database made "yesterday": some 25–65 channels with something new) | nothing measurable: 26 and 25% of a core before, 26 and 26% with the marks and the yellow columns |
 | The decoders' bridge on the CM4 (`bench-on-device.sh`, at full clock) | the bridge (narrowing, 16-bit pairs, the pipe) **39 ns a sample = 9.4%** of a core at 2.4 MS/s with the window off the band's middle; the downconverter alone 35.4 ns for it, **27.9 with the window in the middle** (nothing turned: the usual `--center 433.92M`), 57.8 for a 200 kHz band (86 before the filters' eight lanes), 17.9 for a narrow one (23.5). Tried and not taken, as they gained nothing there: the samples' parts apart with fused multiply-adds in vectors, four phasors, one pass for both parts. `rtl_433` itself on the window some 3% of a core. Live on the CM4, 160×45, 15 s, PR #46's build and PR #47's side by side, twice: `capture-433.cu8` looped, screen 8 (`--keys 8`) **41–42%** of a core against 24% with `--no-rtl433` and 24% before; the spectrum (`--keys 1`) 55% against 37 and 37–38%. The generator: screen 8 52% against 34 (30 before: its remote costs some 4), the spectrum 64 against 46 (43). By thread, live: the reader 22–23 → 25% (the copy it hands over), the bridge's 14%, `rtl_433` 3% — a light load runs at the governor's lower clock. `rtl_433` over `capture-433.cu8` at the whole 2.4 MS/s: 0.98 s of a core for its 10 s. On the Mac the bridge is 7 ns a sample |
-| The ADS-B decoder on the CM4 (`bench-on-device.sh sdr-decode bench_adsb`, the demo at 1090 MHz, full clock) | **7.3 ns a sample = 1.7%** of a core at 2.4 MS/s: 45 at first, 23.6 with the first pulse looked at alone, 7.3 with powers instead of magnitudes in the search. On the Mac 1.4 ns |
+| The ADS-B decoder on the CM4 (`bench-on-device.sh sdr-decode bench_adsb`, the demo at 1090 MHz, full clock) | **7.3 ns a sample = 1.7%** of a core at 2.4 MS/s: 45 at first, 23.6 with the first pulse looked at alone, 7.3 with powers instead of magnitudes in the search. On the Mac 1.4 ns. Live on the CM4 (generator, 160×45, 15 s, screen 8, twice): at `--center 1090M` **39%** of a core with ADS-B, against 50–51% for PR #50's build there, which ran `rtl_433`'s window at 1090 MHz and turned the phasors of carriers beyond the band; at 433.92 MHz 53–55% |
 | Static aarch64 binary from CI | 6.4 MB with the `rtl_433` bridge; 6.0 MB with the novelty detector; 5.9 MB with the mesh's database; 5.7 MB with the mesh client; 5.3 MB with periodicity; 5.1 MB before (4.8 before the `toml` crate, 2.4 before SQLite) |
 
 Before phasors and the noise table the generator took 70% of a CM4 core:
