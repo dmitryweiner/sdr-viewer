@@ -171,12 +171,12 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-04 (afternoon) `sdr-viewer` there is PR #52's build
-  (cars: on a copy of the user's `events.db`, `test-cars.db`, removed
-  after, screen 8 showed `413468·· ×4` and the others as one row each);
-  `sdr-viewer.pr53` beside it is PR #53's (AIS: its `--snapshot
-  --screen 8 --secs 60` of `air-162-60s.cu8` there read 214 messages of
-  44 ships). PR #51's is `sdr-viewer.before-cars`.
+  Since 2026-12-04 (afternoon) `sdr-viewer` there is PR #53's build,
+  with #52's (AIS: its `--snapshot --screen 8 --secs 60` of
+  `air-162-60s.cu8` there read 214 messages of 44 ships); PR #52's is
+  `sdr-viewer.before-ais` (cars: on a copy of the user's `events.db`,
+  `test-cars.db`, removed after, screen 8 showed `413468·· ×4` and the
+  others as one row each); PR #51's is `sdr-viewer.before-cars`.
   `air-162-96k.cs16` there is that minute narrowed to 96 kS/s around
   162 MHz, for AIS-catcher alone (`-r cs16 FILE -s 96000`).
   Before, `sdr-viewer` there was PR #51's build (ADS-B: its
