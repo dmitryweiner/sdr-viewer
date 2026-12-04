@@ -180,7 +180,10 @@ the frequency under it was above the detector's threshold (`busy 4.1%`).
 `m` starts the picture afresh; `Space` holds it still.
 
 On the signal log (`5`) — one row per signal the detector found: when it
-began, how long it lasted, where, how wide, how strong:
+began, how long it lasted, where, how wide, how strong, and after that
+who sent it when a decoder read it (`Toyota d78481b0`: a message of
+screen 8 that began in the event's time, within 100 ms, and in its band,
+within 10 kHz; earlier runs' too, with the database):
 
 | Key | What |
 |---|---|

@@ -1222,6 +1222,34 @@ mod tests {
     }
 
     #[test]
+    fn an_event_a_decoder_read_is_marked_with_its_device_on_the_uconsole_screen() {
+        use crate::decoders::tests::message;
+        use crate::log::tests::event;
+        use sdr_decode::bridge::DecoderUpdate;
+        let mut app = app();
+        app.screen = Screen::Log;
+        app.log.on_events([
+            event(18_300, 120, 905.0, 24.0),
+            event(18_310, 45, 225.0, 31.0),
+            event(22_420, 110, 910.0, 26.0),
+        ]);
+        for (start_s, khz) in [(18.316, 905.0), (22.436, 910.0)] {
+            let mut tyre = message("Toyota", "d78481b0", start_s, &[]);
+            tyre.freq_hz = Some(433e6 + khz * 1e3);
+            app.on_decoder(DecoderUpdate::Message(tyre));
+        }
+        let text = render_text(&app, 160, 45);
+        let rows: Vec<&str> = text
+            .lines()
+            .filter(|line| line.contains(" dBFS "))
+            .collect();
+        assert_eq!(rows.len(), 3, "{text}");
+        assert!(rows[0].ends_with("+26.0 dB  Toyota d78481b0"), "{text}");
+        assert!(rows[1].ends_with("+31.0 dB"), "{text}");
+        assert!(rows[2].ends_with("+24.0 dB  Toyota d78481b0"), "{text}");
+    }
+
+    #[test]
     fn new_events_are_marked_and_counted_and_n_shows_only_them() {
         use crate::log::WallClock;
         use crate::log::tests::{event, noon};

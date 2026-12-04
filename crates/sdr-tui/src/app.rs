@@ -303,7 +303,12 @@ impl App {
         self.mesh.on_update(update);
     }
 
+    /// What the decoders' bridge told: a message marks the log's event
+    /// too.
     pub fn on_decoder(&mut self, update: DecoderUpdate) {
+        if let DecoderUpdate::Message(message) = &update {
+            self.log.on_decoded(message);
+        }
         self.decoders.on_update(update);
     }
 
@@ -2041,6 +2046,21 @@ mod tests {
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Char('d'));
         assert_eq!(app.commands, [Command::DecodeAt(433.475e6)]);
+    }
+
+    #[test]
+    fn a_decoded_message_marks_the_log_s_event_too() {
+        use crate::decoders::tests::message;
+        use sdr_decode::bridge::DecoderUpdate;
+        let mut app = app_on_the_log();
+        let mut tyre = message("Toyota", "d78481b0", 0.31, &[]);
+        tyre.freq_hz = Some(433.05e6);
+        app.on_decoder(DecoderUpdate::Message(tyre));
+        let rows = app.log.rows();
+        let marked: Vec<Option<&str>> = rows.iter().map(|row| app.log.decoded_of(row)).collect();
+        // The weak one is hidden.
+        assert_eq!(marked, [Some("Toyota d78481b0"), None]);
+        assert_eq!(app.decoders.known(), 1);
     }
 
     #[test]

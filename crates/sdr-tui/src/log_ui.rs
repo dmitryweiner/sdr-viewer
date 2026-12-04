@@ -73,7 +73,10 @@ pub(crate) fn draw(frame: &mut Frame, log: &LogView, picture: Option<&Picture>, 
         .enumerate()
         .skip(first)
         .take(height)
-        .map(|(index, row)| row_line(row, clock, time_width, selected == Some(index)))
+        .map(|(index, row)| {
+            let decoded = log.decoded_of(row);
+            row_line(row, decoded, clock, time_width, selected == Some(index))
+        })
         .collect();
     frame.render_widget(Paragraph::new(lines), list);
 }
@@ -202,8 +205,10 @@ fn summary_line(log: &LogView, shown: usize) -> Line<'static> {
     Line::from(spans)
 }
 
+/// An event's row; after its figures who a decoder heard in it.
 fn row_line(
     row: &Row,
+    decoded: Option<&str>,
     clock: Option<WallClock>,
     time_width: usize,
     selected: bool,
@@ -229,7 +234,11 @@ fn row_line(
         event.peak_dbfs,
         event.above_floor_db
     );
-    let line = Line::from(vec![mark, Span::raw(text)]);
+    let mut spans = vec![mark, Span::raw(text)];
+    if let Some(name) = decoded {
+        spans.push(Span::raw(format!("  {name}")).cyan());
+    }
+    let line = Line::from(spans);
     if selected {
         line.style(Style::new().add_modifier(Modifier::REVERSED))
     } else {

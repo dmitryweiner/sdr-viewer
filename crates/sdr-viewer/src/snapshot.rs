@@ -15,6 +15,7 @@ use sdr_detect::{Alert, Channel, Event, Rule};
 use sdr_tui::alerts::AlertsView;
 use sdr_tui::channels::ChannelsView;
 use sdr_tui::decoders::{self, DecodersView};
+use sdr_tui::log::{decoded_in, format_duration};
 use sdr_tui::{App, Screen, SourceState, ui};
 
 use crate::pipeline::{FFT_SIZE, Output, Pipeline};
@@ -153,12 +154,14 @@ pub fn run(
             db - floor
         );
     }
-    write_events(&mut text, &events, &pipeline.open_events());
+    let open = pipeline.open_events();
+    write_events(&mut text, &events, &open);
     if ruled {
         write_alerts(&mut text, &alerts);
     }
     if let Some(updates) = &decoded {
-        write_messages(&mut text, updates);
+        let all: Vec<&Event> = events.iter().chain(&open).collect();
+        write_messages(&mut text, updates, &all);
     }
     Ok(text)
 }
@@ -196,7 +199,8 @@ impl Decoding {
 }
 
 /// What `rtl_433` decoded, in the stream's time, or why it did not.
-fn write_messages(text: &mut String, updates: &[DecoderUpdate]) {
+/// And the detector's event each was of, as the log marks it.
+fn write_messages(text: &mut String, updates: &[DecoderUpdate], events: &[&Event]) {
     let messages: Vec<&sdr_decode::Message> = updates
         .iter()
         .filter_map(|update| match update {
@@ -221,9 +225,20 @@ fn write_messages(text: &mut String, updates: &[DecoderUpdate]) {
         let said: Vec<String> = (message.fields.iter())
             .map(|(name, value)| format!("{name} {value}"))
             .collect();
+        let of = message.freq_hz.and_then(|hz| {
+            let of_it = |event: &&&Event| decoded_in(event, event.start, message.start, hz);
+            events.iter().find(of_it)
+        });
+        let of = of.map_or("no event".to_string(), |event| {
+            format!(
+                "event {:.3} s, {}",
+                event.start.as_secs_f64(),
+                format_duration(event.duration)
+            )
+        });
         let _ = writeln!(
             text,
-            "  {:>7.3} s  {:>13}  {:>9}  {} {}  {}",
+            "  {:>7.3} s  {:>13}  {:>9}  [{of}]  {} {}  {}",
             message.start.as_secs_f64(),
             message.freq_hz.map_or(String::new(), format_hz),
             message
@@ -699,7 +714,8 @@ mod tests {
         );
         assert!(screen[3].starts_with("Generic-Remote      23100"), "{text}");
         assert!(screen[3].contains("cmd 97"), "{text}");
-        let listed = "    0.500 s    433.951 MHz   -48.3 dB  Generic-Remote 23100  cmd 97";
+        let listed =
+            "    0.500 s    433.951 MHz   -48.3 dB  [no event]  Generic-Remote 23100  cmd 97";
         assert!(
             text.contains(&format!("rtl_433 decoded 1 message.\n{listed}\n")),
             "{text}"
