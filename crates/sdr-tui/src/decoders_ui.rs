@@ -15,6 +15,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 use sdr_core::units::{format_hz, format_rate};
 use sdr_decode::Message;
+use sdr_decode::bridge::Decoder;
 use sdr_decode::window::WIDTH_HZ;
 
 use crate::axis_ui;
@@ -108,18 +109,34 @@ fn values_width(width: u16) -> u16 {
 /// messages in 24 h", or why it does not hear.
 fn header_line(view: &DecodersView) -> Line<'static> {
     let dim = |text: String| Span::raw(text).dark_gray();
-    let mut spans = vec![Span::raw(" rtl_433").bold(), dim(" · ".into())];
+    let decoder = match &view.link {
+        Link::Listening { decoder, .. } => decoder.name(),
+        _ => Decoder::Rtl433.name(),
+    };
+    let mut spans = vec![Span::raw(format!(" {decoder}")).bold(), dim(" · ".into())];
     match &view.link {
         Link::Off => spans.push(Span::raw("off").yellow()),
         Link::Starting => spans.push(Span::raw("starting…").yellow()),
         Link::Stopped(why) => spans.push(Span::raw(why.clone()).red()),
-        Link::Listening { center_hz, rate } => {
+        Link::Listening {
+            decoder: Decoder::Rtl433,
+            center_hz,
+            rate,
+        } => {
             spans.push(Span::raw(format_hz(*center_hz)));
             spans.push(dim(format!(
                 " ± {} · {}",
                 format_hz(WIDTH_HZ / 2.0),
                 format_rate(*rate)
             )));
+        }
+        Link::Listening {
+            decoder: Decoder::Adsb,
+            center_hz,
+            rate,
+        } => {
+            spans.push(Span::raw(format_hz(*center_hz)));
+            spans.push(dim(format!(" · {}", format_rate(*rate))));
         }
     }
     let devices = view.known();
@@ -144,15 +161,26 @@ fn header_line(view: &DecodersView) -> Line<'static> {
 fn empty_text(link: &Link) -> String {
     let moves = "d on the spectrum (at the cursor) or the channel strip (the selected channel) \
                  moves its window.";
+    let adsb = "Tuned to 1090 MHz, ADS-B hears aircraft.";
     match link {
-        Link::Off => "rtl_433 is off: started with --no-rtl433.".into(),
+        Link::Off => format!("rtl_433 is off: started with --no-rtl433. {adsb}"),
         Link::Starting => "Starting rtl_433…".into(),
-        Link::Listening { center_hz, .. } => format!(
-            "Nothing decoded yet. rtl_433 hears {} ± {}; {moves}",
+        Link::Listening {
+            decoder: Decoder::Rtl433,
+            center_hz,
+            ..
+        } => format!(
+            "Nothing decoded yet. rtl_433 hears {} ± {}; {moves} {adsb}",
             format_hz(*center_hz),
             format_hz(WIDTH_HZ / 2.0)
         ),
-        Link::Stopped(why) => format!("rtl_433 does not hear: {why}."),
+        Link::Listening {
+            decoder: Decoder::Adsb,
+            ..
+        } => "No aircraft heard yet. ADS-B wants an antenna for 1090 MHz and a sky the walls \
+              do not hide."
+            .into(),
+        Link::Stopped(why) => format!("rtl_433 does not hear: {why}. {adsb}"),
     }
 }
 
@@ -180,7 +208,7 @@ fn draw_row(
     let ago = format_ago(Duration::from_secs(
         view.now().saturating_sub(row.last_heard),
     ));
-    let said: String = summary(&row.last.fields)
+    let said: String = summary(&row.said)
         .chars()
         .take(usize::from(values))
         .collect();

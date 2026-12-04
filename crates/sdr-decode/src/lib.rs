@@ -3,6 +3,7 @@
 //! one process can open the RTL-SDR, so the app hands it the samples —
 //! and tells what it decoded as plain types for the interface.
 
+pub mod adsb;
 pub mod bridge;
 pub mod repeats;
 pub mod rtl433;

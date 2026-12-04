@@ -1420,6 +1420,7 @@ mod tests {
         app.screen = Screen::Decoders;
         app.decoders = view(3600);
         app.decoders.on_update(DecoderUpdate::Listening {
+            decoder: sdr_decode::bridge::Decoder::Rtl433,
             center_hz: 433.92e6,
             rate: 300e3,
         });
@@ -1471,6 +1472,7 @@ mod tests {
         let mut app = app();
         app.screen = Screen::Decoders;
         app.decoders = DecodersView::new(Link::Listening {
+            decoder: sdr_decode::bridge::Decoder::Rtl433,
             center_hz: 433.92e6,
             rate: 300e3,
         });

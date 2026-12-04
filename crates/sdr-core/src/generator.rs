@@ -24,7 +24,8 @@ pub struct Gate {
 
 /// A carrier keyed on and off by a code, as a remote or a sensor sends:
 /// from `first_s` into every `period_s`, on and off for each of `pulses`
-/// in turn (seconds on, then off).
+/// in turn (seconds on, then off), each pulse rising and falling over
+/// `edge_s`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Code {
     pub freq_hz: f64,
@@ -32,7 +33,15 @@ pub struct Code {
     pub first_s: f64,
     pub period_s: f64,
     pub pulses: Vec<(f64, f64)>,
+    pub edge_s: f64,
 }
+
+/// A remote's pulses rise and fall over this long, as a transmitter's
+/// do: keyed hard, they would splash over a hundred kilohertz around it.
+pub const CODE_EDGE_S: f64 = 20e-6;
+
+/// A Mode S half microsecond: a pulse, or none.
+const MODE_S_CHIP_S: f64 = 0.5e-6;
 
 /// An EV1527 remote's unit: a short pulse; a long one is three.
 pub const EV1527_UNIT_S: f64 = 464e-6;
@@ -59,9 +68,74 @@ impl Code {
             first_s,
             period_s,
             pulses: frame.repeat(EV1527_FRAMES),
+            edge_s: CODE_EDGE_S,
+        }
+    }
+
+    /// An aircraft's Mode S frames, `(seconds into the period, hex)`, in
+    /// order, from `first_s` into every `period_s`: each its preamble
+    /// (pulses at 0, 1, 3.5 and 4.5 us), then its bits, a one a pulse in
+    /// the first half microsecond, a zero in the second; keyed hard, as a
+    /// pulse is 0.5 us. ADS-B reads them.
+    pub fn mode_s(
+        freq_hz: f64,
+        level_dbfs: f32,
+        frames: &[(f64, &str)],
+        first_s: f64,
+        period_s: f64,
+    ) -> Self {
+        const PREAMBLE: [bool; 16] = [
+            true, false, true, false, false, false, false, true, false, true, false, false, false,
+            false, false, false,
+        ];
+        let mut pulses: Vec<(f64, f64)> = Vec::new();
+        for (index, &(at, hex)) in frames.iter().enumerate() {
+            let bits = (0..hex.len() * 4).map(|bit| {
+                let digit = u8::from_str_radix(&hex[bit / 4..bit / 4 + 1], 16).unwrap_or(0);
+                digit & (8 >> (bit % 4)) != 0
+            });
+            let data = bits.flat_map(|one| [one, !one]);
+            let chips: Vec<bool> = PREAMBLE.into_iter().chain(data).collect();
+            // A frame begins with a pulse: a new one, after the silence.
+            pulses.push((0.0, 0.0));
+            for (chip, &on) in chips.iter().enumerate() {
+                let last = pulses.last_mut().expect("pushed above");
+                match (on, chip > 0 && chips[chip - 1]) {
+                    (true, true) | (true, false) if last.1 == 0.0 => last.0 += MODE_S_CHIP_S,
+                    (true, _) => pulses.push((MODE_S_CHIP_S, 0.0)),
+                    (false, _) => last.1 += MODE_S_CHIP_S,
+                }
+            }
+            // Silent to the next frame, or to the first of the next period.
+            let next = frames
+                .get(index + 1)
+                .map_or(frames[0].0 + period_s, |&(at, _)| at);
+            let frame_s = chips.len() as f64 * MODE_S_CHIP_S;
+            if let Some(last) = pulses.last_mut() {
+                last.1 += next - at - frame_s;
+            }
+        }
+        Code {
+            freq_hz,
+            level_dbfs,
+            first_s: first_s + frames.first().map_or(0.0, |&(at, _)| at),
+            period_s,
+            pulses,
+            edge_s: 0.0,
         }
     }
 }
+
+/// The demo's aircraft, Mode S address 738DE0: callsign DEMO1, 12 000 ft
+/// over 32.8 N 35.0 E (the even and the odd half of its position), 250 kt
+/// due east, level; four frames a second, at 0.6 s into it, 0.85, 1.1
+/// and 1.35 (0.1 and 0.35 of the next).
+const DEMO_AIRCRAFT: [(f64, &str); 4] = [
+    (0.0, "8D738DE02010534FC60820DB7F95"),
+    (0.25, "8D738DE0584181DDDFB8E48527D5"),
+    (0.5, "8D738DE09900FB00200400F1C52D"),
+    (0.75, "8D738DE05841858093871CBFE48C"),
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct GeneratorConfig {
@@ -76,8 +150,9 @@ pub struct GeneratorConfig {
 
 impl GeneratorConfig {
     /// The scene the app shows without hardware: noise, a steady carrier,
-    /// a burst repeating every 2.04 s (the plan's periodicity example), and
-    /// a remote pressed every 7 s within the window `rtl_433` hears.
+    /// a burst repeating every 2.04 s (the plan's periodicity example), a
+    /// remote pressed every 7 s within the window `rtl_433` hears, and,
+    /// tuned to 1090 MHz, an aircraft.
     pub fn demo() -> Self {
         GeneratorConfig {
             sample_rate: 2_400_000,
@@ -98,7 +173,10 @@ impl GeneratorConfig {
                     }),
                 },
             ],
-            codes: vec![Code::ev1527(433_950_000.0, -45.0, DEMO_REMOTE, 3.5, 7.0)],
+            codes: vec![
+                Code::ev1527(433_950_000.0, -45.0, DEMO_REMOTE, 3.5, 7.0),
+                Code::mode_s(1090e6, -30.0, &DEMO_AIRCRAFT, 0.6, 1.0),
+            ],
             seed: 1,
         }
     }
@@ -144,10 +222,6 @@ struct GateState {
     /// keyed hard.
     ramp: Vec<f32>,
 }
-
-/// A code's pulses rise and fall over this long, as a transmitter's do:
-/// keyed hard, they would splash over a hundred kilohertz around it.
-const CODE_RAMP_S: f64 = 20e-6;
 
 impl GateState {
     fn new(period: u64, on: Vec<(u64, u64)>, ramp: usize) -> Self {
@@ -222,14 +296,24 @@ impl Generator {
             state(tone.level_dbfs, gate)
         });
         let codes = config.codes.iter().map(|code| {
+            let period = samples(code.period_s).max(1);
             let mut at = code.first_s;
-            let on = code.pulses.iter().map(|&(on_s, off_s)| {
-                let pulse = (samples(at), samples(at + on_s));
+            // Past the period's end a pulse comes round to its start, cut
+            // in two where it crosses it.
+            let mut on: Vec<(u64, u64)> = Vec::new();
+            for &(on_s, off_s) in &code.pulses {
+                let (start, end) = (samples(at), samples(at + on_s));
+                let (from, to) = (start % period, start % period + (end - start));
+                if to <= period {
+                    on.push((from, to));
+                } else {
+                    on.extend([(from, period), (0, to - period)]);
+                }
                 at += on_s + off_s;
-                pulse
-            });
-            let ramp = samples(CODE_RAMP_S) as usize;
-            let gate = GateState::new(samples(code.period_s).max(1), on.collect(), ramp);
+            }
+            on.sort_unstable();
+            let ramp = samples(code.edge_s) as usize;
+            let gate = GateState::new(period, on, ramp);
             state(code.level_dbfs, Some(gate))
         });
         let tones = tones.chain(codes).collect();
@@ -265,10 +349,15 @@ impl Generator {
         let mut sample = Iq::new(0.0, 0.0);
         for tone in &mut self.tones {
             let gain = tone.gate.as_mut().map_or(1.0, GateState::step);
+            // A carrier beyond the band costs no turning: its phase is
+            // nobody's until it is tuned to.
+            if !tone.heard {
+                continue;
+            }
             if renormalize {
                 tone.phasor /= tone.phasor.norm();
             }
-            if gain > 0.0 && tone.heard {
+            if gain > 0.0 {
                 let phasor = Iq::new(tone.phasor.re as f32, tone.phasor.im as f32);
                 sample += phasor * (tone.amplitude * gain);
             }
@@ -462,6 +551,7 @@ mod tests {
             first_s: 0.001,
             period_s: 0.01,
             pulses: vec![(0.001, 0.0005), (0.002, 0.001)],
+            edge_s: CODE_EDGE_S,
         };
         let mut config = config(None, vec![]);
         config.codes = vec![code];
@@ -484,6 +574,31 @@ mod tests {
     }
 
     #[test]
+    fn a_code_s_pulses_past_its_period_s_end_come_round_to_its_start() {
+        // From 8 ms into every 10: on 8..9, 9.5..10.5 (round to 0..0.5) and
+        // 11..12 (1..2).
+        let code = Code {
+            freq_hz: CENTER,
+            level_dbfs: 0.0,
+            first_s: 0.008,
+            period_s: 0.01,
+            pulses: vec![(0.001, 0.0005), (0.001, 0.0005), (0.001, 0.0)],
+            edge_s: 0.0,
+        };
+        let mut config = config(None, vec![]);
+        config.codes = vec![code];
+        let samples = take(&mut Generator::new(config), 10_000);
+        let on: Vec<bool> = samples.iter().map(|s| s.norm() > 0.5).collect();
+        let runs = |from: usize, to: usize| on[from..to].iter().all(|&on| on);
+        assert!(runs(0, 500) && runs(1_000, 2_000) && runs(8_000, 9_000) && runs(9_500, 10_000));
+        let off = [(500, 1_000), (2_000, 8_000), (9_000, 9_500)];
+        assert!(
+            off.iter()
+                .all(|&(from, to)| on[from..to].iter().all(|&on| !on))
+        );
+    }
+
+    #[test]
     fn an_ev1527_code_is_its_word_in_long_and_short_pulses_with_a_sync_five_times() {
         let code = Code::ev1527(CENTER, -10.0, 0b1010_0000_0000_0000_0000_0011, 1.0, 10.0);
         let unit = EV1527_UNIT_S;
@@ -493,6 +608,57 @@ mod tests {
         frame.extend([one, one, sync]);
         assert_eq!(code.pulses, frame.repeat(5));
         assert_eq!((code.first_s, code.period_s), (1.0, 10.0));
+    }
+
+    #[test]
+    fn a_mode_s_frame_is_its_preamble_and_its_bits_in_half_microseconds() {
+        // A frame of all ones but its parity: what matters is the start.
+        let code = Code::mode_s(
+            CENTER,
+            0.0,
+            &[(0.0, "8D4840D6202CC371C32CE0576098")],
+            1.0,
+            1.0,
+        );
+        let us = |count: f64| count * 1e-6;
+        // 1010000101000000, then 8D: 1000 1101 as 10 01 01 01 10 10 01 10,
+        // and 4 of 48: 0100 as 01 ...
+        let expected = [
+            (us(0.5), us(0.5)),
+            (us(0.5), us(2.0)),
+            (us(0.5), us(0.5)),
+            (us(0.5), us(3.0)),
+            (us(0.5), us(1.0)),
+            (us(0.5), us(0.5)),
+            (us(0.5), us(0.5)),
+            (us(1.0), us(0.5)),
+            (us(0.5), us(1.0)),
+            (us(1.0), us(1.0)),
+        ];
+        for (got, want) in code.pulses.iter().zip(expected) {
+            assert!(
+                (got.0 - want.0).abs() < 1e-12 && (got.1 - want.1).abs() < 1e-12,
+                "{got:?}"
+            );
+        }
+        assert_eq!(code.edge_s, 0.0);
+        // 240 half microseconds and the rest of the period silent.
+        let total: f64 = code.pulses.iter().map(|(on, off)| on + off).sum();
+        assert!((total - 1.0).abs() < 1e-9, "{total}");
+    }
+
+    #[test]
+    fn the_demo_s_aircraft_says_it_again_every_second_at_1090_mhz() {
+        let mut generator = Generator::new(GeneratorConfig::demo());
+        take(&mut generator, 2_400_000);
+        generator.tune(1090e6).unwrap();
+        // Its frames come round every second: 0.6 and 0.85 s into it, and
+        // 1.1 and 1.35 s, that is 0.1 and 0.35 s.
+        let samples = take(&mut generator, 2_400_000);
+        let start = samples.iter().position(|s| s.norm() > 0.02).unwrap();
+        assert!(start.abs_diff(240_000) < 3, "{start}");
+        let level = 10f32.powf(-30.0 / 20.0);
+        assert!((samples[start].norm() - level).abs() < 0.005);
     }
 
     #[test]

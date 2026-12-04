@@ -61,7 +61,7 @@ pub struct Args {
     /// channel strip, 3 the periodicity of the channel that repeats most
     /// surely, 4 the density, 6 the Meshtastic pulse (with --mesh), 7 the
     /// panorama (of --sweep, or of the band around --center), 8 what
-    /// rtl_433 decoded.
+    /// the decoders read (rtl_433, ADS-B at --center 1090M).
     #[arg(long, value_name = "DIGIT", default_value = "1", requires = "snapshot", value_parser = parse_screen_arg)]
     pub screen: Screen,
 
@@ -130,6 +130,7 @@ pub struct Args {
 
     /// Run no rtl_433: without it, rtl_433 (when installed) decodes a
     /// 250 kHz window of the band received, for the decoders' screen.
+    /// ADS-B is decoded anyway, tuned to 1090 MHz.
     #[arg(long)]
     pub no_rtl433: bool,
 }
