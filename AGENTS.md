@@ -373,7 +373,8 @@ a crate is added in the phase that needs it):
   `window` (`WIDTH_HZ`, `holds`, `center`: 433.92 MHz, a window chosen,
   or the band's middle), `timeline` (`Timeline`: the decoder's positions
   against the stream's samples, through gaps), `repeats` (`Repeats`: a
-  transmission's copies within 1 s are one message), `adsb` (`hears`:
+  transmission's copies within 1 s are one message, and its reading by
+  a second decoder, another model within 5 ms and 5 kHz, none), `adsb` (`hears`:
   the band centred on 1090 MHz; `frame`: `crc24`, `Frame` — DF 17, 18
   whole; `me`: `report`, a frame's `Report` — callsign, altitude,
   velocity, half a position; `cpr`: `position` of an even and an odd
@@ -392,7 +393,8 @@ a crate is added in the phase that needs it):
   source; no drawing), `ui` (frame of the interface, `render_text`),
   `axis` (`TimeAxis`: the wall clock's columns on round times, their
   counts, the clock's marks, the scale — the pulse's and the decoders'),
-  `axis_ui`, `decoders` (`DecodersView`: the devices, each one's ticks
+  `axis_ui`, `decoders` (`DecodersView`: the devices — a car's tyres'
+  sensors one row (`CAR_WITHIN_S`, `DeviceRow::sensors`, `name`) — each one's ticks
   of the last day and last message, the feed in time order, the link,
   `behind_s`, the selection; `load_history`, earlier runs' messages with
   their wall-clock times; `summary`, `id_of`), `decoders_ui`, and in

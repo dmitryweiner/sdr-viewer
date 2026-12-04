@@ -1467,6 +1467,42 @@ mod tests {
     }
 
     #[test]
+    fn a_car_s_tyres_are_one_row_and_its_feed_names_each() {
+        use crate::decoders::tests::{message, view};
+        use sdr_decode::bridge::DecoderUpdate;
+        let mut app = app();
+        app.screen = Screen::Decoders;
+        app.decoders = view(200);
+        for (id, start_s, kpa) in [
+            ("413468be", 10.0, "249.5"),
+            ("413468e2", 13.0, "251.25"),
+            ("413468da", 30.0, "250"),
+            ("413468c0", 38.0, "248.75"),
+        ] {
+            let fields = [("type", "TPMS"), ("pressure_kPa", kpa)];
+            let tyre = message("Hyundai-VDO", id, start_s, &fields);
+            app.decoders.on_update(DecoderUpdate::Message(tyre));
+        }
+        app.decoders.move_selection(1);
+        let text = render_text(&app, 160, 24);
+        let row = text
+            .lines()
+            .find(|line| line.contains("Hyundai-VDO  "))
+            .unwrap();
+        assert!(row.starts_with("Hyundai-VDO         413468··"), "{text}");
+        assert!(row.ends_with("×4  type TPMS  248.75 kPa"), "{text}");
+        assert!(text.contains("\n ── Hyundai-VDO 413468·· ×4\n"), "{text}");
+        assert!(
+            text.contains("413468c0  type TPMS  pressure_kPa 248.75"),
+            "{text}"
+        );
+        assert!(
+            text.contains("413468be  type TPMS  pressure_kPa 249.5"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn the_decoders_say_where_rtl_433_hears_or_why_not() {
         use crate::decoders::{DecodersView, Link};
         let mut app = app();
