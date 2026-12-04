@@ -4,6 +4,7 @@
 //! and tells what it decoded as plain types for the interface.
 
 pub mod adsb;
+pub mod ais;
 pub mod bridge;
 pub mod repeats;
 pub mod rtl433;
@@ -17,6 +18,10 @@ use std::time::Duration;
 pub struct Message {
     /// When it began, in the stream's time.
     pub start: Duration,
+    /// Whether `start` is its place in the samples the decoder was given;
+    /// when not, it is when the decoder told it, a fraction of a second
+    /// late: AIS-catcher tells no place.
+    pub placed: bool,
     pub device: Device,
     /// What it said besides who it is, in the order told, as text:
     /// ("temperature_C", "23.4").

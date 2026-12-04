@@ -28,7 +28,18 @@ fn said(message: &Message) -> Vec<(String, String)> {
 #[derive(Debug, Default)]
 pub struct Repeats {
     last: HashMap<Device, (Vec<(String, String)>, Duration)>,
+    /// The last message let through: when it began, where, and of which
+    /// model.
+    latest: Option<(Duration, Option<f64>, String)>,
 }
+
+/// Two decoders reading one transmission tell it as two models within
+/// this long of each other and this near in frequency: one message, the
+/// first's (a tyre's sensor at once Abarth-124Spider and Renault-0435R on
+/// the air). Of one model they are two transmitters: aircraft's frames
+/// at 1090 MHz come within a few milliseconds of each other.
+const SAME_TIME: Duration = Duration::from_millis(5);
+const SAME_HZ: f64 = 5_000.0;
 
 impl Repeats {
     /// Whether `message` is a copy of its device's last; it becomes the
@@ -41,7 +52,19 @@ impl Repeats {
             .is_some_and(|(fields, start)| {
                 *fields == said && message.start.saturating_sub(*start) < WITHIN
             });
+        let read_twice = self.latest.as_ref().is_some_and(|(start, freq_hz, model)| {
+            let near = match (freq_hz, message.freq_hz) {
+                (Some(a), Some(b)) => (a - b).abs() <= SAME_HZ,
+                _ => false,
+            };
+            near && start.abs_diff(message.start) <= SAME_TIME && *model != message.device.model
+        });
+        if read_twice {
+            return true;
+        }
         if !copy {
+            let model = message.device.model.clone();
+            self.latest = Some((message.start, message.freq_hz, model));
             // Those that cannot be copied any more are let go.
             self.last
                 .retain(|_, (_, start)| message.start.saturating_sub(*start) < WITHIN);
@@ -59,6 +82,7 @@ mod tests {
     fn message(id: &str, cmd: &str, start_ms: u64) -> Message {
         Message {
             start: Duration::from_millis(start_ms),
+            placed: true,
             device: Device {
                 model: "Generic-Remote".into(),
                 channel: None,
@@ -119,6 +143,35 @@ mod tests {
         let mut warmer = tyre("12", 141_000);
         warmer.fields[5].1 = "20".into();
         assert!(!repeats.is_copy(&warmer));
+    }
+
+    #[test]
+    fn one_transmission_two_decoders_read_is_one_message() {
+        let mut repeats = Repeats::default();
+        let mut abarth = message("bc0263cd", "1", 1_000);
+        abarth.device.model = "Abarth-124Spider".into();
+        abarth.freq_hz = Some(433.933e6);
+        let mut renault = message("bc0263", "2", 1_000);
+        renault.device.model = "Renault-0435R".into();
+        renault.freq_hz = Some(433.933e6);
+        assert!(!repeats.is_copy(&abarth));
+        assert!(repeats.is_copy(&renault));
+        // Another frequency, or a little later: another transmission.
+        renault.freq_hz = Some(433.9e6);
+        assert!(!repeats.is_copy(&renault));
+        let mut later = message("1", "3", 1_020);
+        later.device.model = "Other".into();
+        later.freq_hz = Some(433.9e6);
+        assert!(!repeats.is_copy(&later));
+        // Two aircraft's frames at once: two messages.
+        let mut aircraft = message("738de0", "4", 2_000);
+        aircraft.device.model = "ADS-B".into();
+        aircraft.freq_hz = Some(1090e6);
+        let mut another = message("4b1814", "5", 2_001);
+        another.device.model = "ADS-B".into();
+        another.freq_hz = Some(1090e6);
+        assert!(!repeats.is_copy(&aircraft));
+        assert!(!repeats.is_copy(&another));
     }
 
     #[test]

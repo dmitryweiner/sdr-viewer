@@ -23,6 +23,13 @@ const MAX_TICKS: usize = 10_000;
 /// The messages the feed keeps, the newest.
 pub const MAX_FEED: usize = 200;
 
+/// A tyre's sensor joins a car of its model heard within this long of it
+/// whose sensors' ids are its own but for their last `CAR_TAIL` digits:
+/// a car's four or five come with ids close (413468be, …e2, …da, …c0 on
+/// the air), and one passing is heard within a minute.
+pub const CAR_WITHIN_S: u64 = 60;
+const CAR_TAIL: usize = 3;
+
 /// The scale the screen opens with, of `axis::SCALES`: a sensor tells
 /// its reading every minute or so.
 const FIRST_SCALE: usize = 2;
@@ -45,7 +52,10 @@ pub enum Link {
 /// A device and what was heard of it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeviceRow {
+    /// The device, or a car's first tyre's: what the row is known by.
     pub device: Device,
+    /// A car's tyres' sensors, by their ids; none for another device.
+    pub sensors: Vec<String>,
     /// When its messages began, Unix seconds, the oldest first.
     times: VecDeque<u64>,
     pub last: Message,
@@ -129,23 +139,8 @@ impl DecodersView {
 
     /// `message`, which began at `at`, Unix seconds.
     fn add(&mut self, at: u64, message: Message) {
-        let row = match self
-            .devices
-            .iter_mut()
-            .find(|row| row.device == message.device)
-        {
-            Some(row) => row,
-            None => {
-                self.devices.push(DeviceRow {
-                    device: message.device.clone(),
-                    times: VecDeque::new(),
-                    last: message.clone(),
-                    last_heard: at,
-                    said: Vec::new(),
-                });
-                self.devices.last_mut().expect("just pushed")
-            }
-        };
+        let index = self.row_of(at, &message);
+        let row = &mut self.devices[index];
         // In the order they began, whatever order they came in.
         let place = row.times.partition_point(|&time| time <= at);
         row.times.insert(place, at);
@@ -171,6 +166,48 @@ impl DecodersView {
         if self.feed.len() > MAX_FEED {
             self.feed.pop_front();
         }
+    }
+
+    /// The row a message goes to: its device's, its car's — a car of its
+    /// sensor, or one heard within `CAR_WITHIN_S` with a sibling's id —
+    /// or a new one.
+    fn row_of(&mut self, at: u64, message: &Message) -> usize {
+        let device = &message.device;
+        let tyre = tyre_of(message);
+        let known = self.devices.iter().position(|row| match tyre {
+            Some(id) => row.device.model == device.model && row.sensors.iter().any(|s| s == id),
+            None => row.device == *device,
+        });
+        if let Some(index) = known {
+            return index;
+        }
+        let sibling = |sensor: &String| {
+            tyre.is_some_and(|id| {
+                sensor.len() == id.len()
+                    && sensor[..sensor.len() - CAR_TAIL] == id[..id.len() - CAR_TAIL]
+            })
+        };
+        let car = self.devices.iter().position(|row| {
+            row.device.model == device.model
+                && row.sensors.iter().any(sibling)
+                && row
+                    .times
+                    .iter()
+                    .any(|time| time.abs_diff(at) <= CAR_WITHIN_S)
+        });
+        if let (Some(index), Some(id)) = (car, tyre) {
+            self.devices[index].sensors.push(id.to_string());
+            return index;
+        }
+        self.devices.push(DeviceRow {
+            device: device.clone(),
+            sensors: tyre.map(|id| vec![id.to_string()]).unwrap_or_default(),
+            times: VecDeque::new(),
+            last: message.clone(),
+            last_heard: at,
+            said: Vec::new(),
+        });
+        self.devices.len() - 1
     }
 
     /// The wall clock, Unix seconds: where the right end of the ticks is.
@@ -236,10 +273,8 @@ impl DecodersView {
     /// The latest `count` messages, the newest first, with when they
     /// began: of the selected device alone while one is.
     pub fn feed(&self, count: usize) -> Vec<&(u64, Message)> {
-        let selected = self.selected.as_ref();
-        let of_it = |(_, message): &&(u64, Message)| {
-            selected.is_none_or(|device| *device == message.device)
-        };
+        let selected = self.selected();
+        let of_it = |(_, message): &&(u64, Message)| selected.is_none_or(|row| row.holds(message));
         self.feed.iter().rev().filter(of_it).take(count).collect()
     }
 
@@ -287,6 +322,50 @@ impl DecodersView {
     }
 }
 
+impl DeviceRow {
+    /// Whether `message` is of this row: of its device, or of one of its
+    /// car's tyres.
+    pub fn holds(&self, message: &Message) -> bool {
+        match tyre_of(message) {
+            Some(id) if !self.sensors.is_empty() => {
+                self.device.model == message.device.model && self.sensors.iter().any(|s| s == id)
+            }
+            _ => self.device == message.device,
+        }
+    }
+
+    /// Its id as the row shows it: a car of more than one tyre as what
+    /// its sensors' ids share, a dot for each digit after ("413468··").
+    pub fn name(&self) -> String {
+        if self.sensors.len() < 2 {
+            return id_of(&self.device);
+        }
+        let first = &self.sensors[0];
+        let shared = (0..first.len())
+            .take_while(|&at| {
+                let digit = first.as_bytes()[at];
+                self.sensors
+                    .iter()
+                    .all(|s| s.as_bytes().get(at) == Some(&digit))
+            })
+            .count();
+        let longest = self.sensors.iter().map(String::len).max().unwrap_or(0);
+        format!("{}{}", &first[..shared], "·".repeat(longest - shared))
+    }
+}
+
+/// A tyre's sensor's id, when the message is of one: TPMS, with an id
+/// long enough to have siblings.
+fn tyre_of(message: &Message) -> Option<&str> {
+    let tpms = message
+        .fields
+        .iter()
+        .any(|(name, value)| name == "type" && value == "TPMS");
+    let id = message.device.id.as_deref()?;
+    (tpms && message.device.channel.is_none() && id.len() > CAR_TAIL + 2 && id.is_ascii())
+        .then_some(id)
+}
+
 /// A device's name in a row: its model, its channel and id after it.
 pub fn id_of(device: &Device) -> String {
     match (&device.channel, &device.id) {
@@ -321,7 +400,7 @@ pub fn summary(fields: &[(String, String)]) -> String {
         if name == "humidity" {
             return Some(format!("{value}%"));
         }
-        if name == "flight" {
+        if name == "flight" || name == "shipname" {
             return Some(value.clone());
         }
         if PLACE.contains(&name.as_str()) {
@@ -339,12 +418,14 @@ pub fn summary(fields: &[(String, String)]) -> String {
     parts.collect::<Vec<_>>().join("  ")
 }
 
-/// An aircraft's fields that lead a summary, in this order.
-const FIRST: [&str; 6] = [
+/// An aircraft's and a ship's fields that lead a summary, in this order.
+const FIRST: [&str; 8] = [
     "flight",
+    "shipname",
     "altitude_ft",
     "speed_kt",
     "track_deg",
+    "course_deg",
     "airspeed_kt",
     "heading_deg",
 ];
@@ -390,6 +471,7 @@ pub(crate) mod tests {
     pub(crate) fn message(model: &str, id: &str, start_s: f64, fields: &[(&str, &str)]) -> Message {
         Message {
             start: Duration::from_secs_f64(start_s),
+            placed: true,
             device: Device {
                 model: model.into(),
                 channel: None,
@@ -611,6 +693,104 @@ pub(crate) mod tests {
         );
         // The last message alone said only its altitude.
         assert_eq!(summary(&row.last.fields), "35025 ft");
+    }
+
+    fn tyre(model: &str, id: &str, start_s: f64, kpa: &str) -> Message {
+        message(
+            model,
+            id,
+            start_s,
+            &[("type", "TPMS"), ("pressure_kPa", kpa)],
+        )
+    }
+
+    #[test]
+    fn a_car_s_tyres_are_one_row() {
+        let mut view = view(200);
+        // Four tyres of one car within 28 s, a fifth of another car of
+        // the same model, and a tyre of another model.
+        for (id, start_s) in [
+            ("413468be", 10.0),
+            ("413468e2", 13.0),
+            ("413468da", 30.0),
+            ("413468c0", 38.0),
+        ] {
+            told(&mut view, tyre("Hyundai-VDO", id, start_s, "250"));
+        }
+        told(&mut view, tyre("Hyundai-VDO", "cf2aeb98", 45.0, "240"));
+        told(&mut view, tyre("Toyota", "413468bf", 46.0, "230"));
+        let rows = view.rows();
+        let names: Vec<(String, usize)> = rows
+            .iter()
+            .map(|row| {
+                (
+                    format!("{} {}", row.device.model, row.name()),
+                    row.sensors.len(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("Toyota 413468bf".to_string(), 1),
+                ("Hyundai-VDO cf2aeb98".to_string(), 1),
+                ("Hyundai-VDO 413468··".to_string(), 4)
+            ]
+        );
+        assert_eq!(view.messages(rows[2]), 4);
+    }
+
+    #[test]
+    fn a_sensor_stays_with_its_car_and_a_late_sibling_is_another() {
+        let mut view = view(1_000);
+        told(&mut view, tyre("Toyota", "d7ee1819", 10.0, "230"));
+        told(&mut view, tyre("Toyota", "d7ee198f", 17.0, "231"));
+        // The same sensor 95 s on: its car's still.
+        told(&mut view, tyre("Toyota", "d7ee1819", 105.0, "232"));
+        // A sibling id two minutes after the car was last heard: another.
+        told(&mut view, tyre("Toyota", "d7ee1392", 300.0, "233"));
+        let rows = view.rows();
+        let names: Vec<String> = rows.iter().map(|row| row.name()).collect();
+        assert_eq!(names, ["d7ee1392", "d7ee1···"]);
+        assert_eq!(view.messages(rows[1]), 3);
+    }
+
+    #[test]
+    fn the_feed_of_a_car_is_of_every_tyre_of_it() {
+        let mut view = view(200);
+        told(&mut view, tyre("Hyundai-VDO", "413468be", 10.0, "250"));
+        told(&mut view, tyre("Hyundai-VDO", "cf2aeb98", 12.0, "240"));
+        told(&mut view, tyre("Hyundai-VDO", "413468e2", 13.0, "251"));
+        // The car, heard last, is the first row.
+        view.move_selection(1);
+        assert_eq!(view.selected().unwrap().name(), "413468··");
+        let ids: Vec<&str> = view
+            .feed(5)
+            .iter()
+            .map(|(_, message)| message.device.id.as_deref().unwrap())
+            .collect();
+        assert_eq!(ids, ["413468e2", "413468be"]);
+    }
+
+    #[test]
+    fn a_ship_is_summed_up_by_its_name_speed_and_course() {
+        let said: Vec<(String, String)> = [
+            ("callsign", "4XJA"),
+            ("status", "Under way using engine"),
+            ("speed_kt", "12.5"),
+            ("course_deg", "68.2"),
+            ("heading_deg", "70"),
+            ("latitude", "32.82791"),
+            ("longitude", "34.99827"),
+            ("shipname", "ILAN I"),
+        ]
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect();
+        assert_eq!(
+            summary(&said),
+            "ILAN I  12.5 kt  68.2°  70°  callsign 4XJA  status Under way using engine  32.82791°  34.99827°"
+        );
     }
 
     #[test]

@@ -64,6 +64,7 @@ pub fn parse(line: &str) -> Option<(Option<f64>, Message)> {
     });
     let message = Message {
         start: std::time::Duration::ZERO,
+        placed: position_s.is_some(),
         device: Device {
             model,
             channel: fields.get("channel").map(text),

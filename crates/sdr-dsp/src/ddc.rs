@@ -179,8 +179,21 @@ impl Downconverter {
         Self::with_decimation(input_rate, offset_hz, decimation_to(input_rate, least_rate))
     }
 
+    /// For a band at `offset_hz` from the centre, at exactly the input's
+    /// rate over `decimation`: a decoder may take some rates only (2.4
+    /// MS/s over 25 is AIS-catcher's 96 kS/s).
+    pub fn exactly(input_rate: u32, offset_hz: f64, decimation: usize) -> Self {
+        Self::with_decimation(input_rate, offset_hz, decimation.max(1))
+    }
+
     fn with_decimation(input_rate: u32, offset_hz: f64, decimation: usize) -> Self {
-        let last = decimation.min(LAST_FACTOR);
+        // The second stage's share: four when it divides the decimation,
+        // else the largest factor up to five that does.
+        let last = [LAST_FACTOR, 5, 3, 2]
+            .into_iter()
+            .find(|factor| decimation.is_multiple_of(*factor))
+            .unwrap_or(1)
+            .min(decimation);
         let first = decimation / last;
         let turn = -std::f64::consts::TAU * offset_hz / f64::from(input_rate);
         Downconverter {
@@ -300,6 +313,21 @@ mod tests {
             / (settled.len() - 1) as f64;
         let hz = turn / std::f64::consts::TAU * 50_000.0;
         assert!((hz - 1_000.0).abs() < 1.0, "{hz}");
+    }
+
+    #[test]
+    fn a_decimation_asked_for_is_kept_exactly() {
+        let ddc = Downconverter::exactly(RATE, 0.0, 25);
+        assert_eq!((ddc.decimation(), ddc.output_rate()), (25, 96_000.0));
+        // A tone 10 kHz off comes out at its level, 2.4 MS/s over 25.
+        let mut ddc = Downconverter::exactly(RATE, 300e3, 25);
+        let out = narrowed(&mut ddc, &tone(310e3, 0.5, 0.1), 16_384);
+        assert_eq!(out.len(), 9_600);
+        assert!((power(&out) - 0.25).abs() < 0.01, "{}", power(&out));
+        // And what was decided by the rate goes on as it was.
+        assert_eq!(Downconverter::to_rate(RATE, 0.0, 250e3).decimation(), 8);
+        assert_eq!(Downconverter::exactly(RATE, 0.0, 48).decimation(), 48);
+        assert_eq!(Downconverter::exactly(RATE, 0.0, 3).decimation(), 3);
     }
 
     #[test]

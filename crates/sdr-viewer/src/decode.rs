@@ -19,7 +19,7 @@ pub fn start(
     store: Option<Sender<Vec<Kept>>>,
 ) -> (Feed, JoinHandle<()>) {
     let (feed, inlet) = bridge::channel(depth);
-    let spawn = rtl433.then_some(bridge::spawn_rtl433);
+    let spawn = bridge::spawn_decoders(rtl433);
     let thread = std::thread::spawn(move || {
         bridge::run(inlet, spawn, move |update| {
             pass(update, &updates, store.as_ref());

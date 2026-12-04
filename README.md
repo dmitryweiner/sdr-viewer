@@ -338,7 +338,11 @@ One row a device, its model and id: a tick for each message on the wall
 clock's axis, now at the right, how long ago it was last heard, how many
 messages in the last day and what its last one said, short (`23.4°C
 61% batt ok`). A transmitter's copies of one transmission — a remote
-sends its code five times a press — are one message. Under the rows the
+sends its code five times a press — are one message, and so is one
+transmission two of `rtl_433`'s decoders read as two models. A car's
+tyres' pressure sensors are one row: sensors of one model heard within
+a minute whose ids differ in the last three digits alone
+(`Hyundai-VDO 413468·· ×4`), its feed naming each tyre. Under the rows the
 latest messages with their frequency, level and every field, of the
 selected device alone while one is. With the event database (see "The
 event database") every message is kept for 7 days and the screen starts
@@ -376,6 +380,25 @@ sdr-viewer --center 1090M --snapshot 160x45 --screen 8 --secs 5
 On the user's uConsole, with the antenna it has, two minutes at 1090
 MHz (gain 40 and 49.6 dB) brought no frame at all: an aircraft wants an
 antenna for 1090 MHz and a sky the walls do not hide.
+
+**AIS.** Tuned to 162 MHz (`f 162M`, `--center 162M`: both channels,
+161.975 and 162.025 MHz, in the band, at a multiple of 96 kS/s — 2.4
+MS/s is), the screen hears ships through
+[AIS-catcher](https://github.com/jvde-github/AIS-catcher), which must be
+installed (the project's `.deb`; the screen says so otherwise). The app
+narrows the band to 96 kS/s around 162 MHz and serves it to AIS-catcher
+as an rtl_tcp server on this machine; AIS-catcher sends each message
+back as a datagram, and shares nothing with aiscatcher.org (`-X off`).
+A row a ship, by its MMSI: its name, speed, course, heading, status and
+position as last told. AIS-catcher decodes blocks of 1.4 s, so a ship
+shows up to 1.4 s after it called, and its messages have no place in
+the samples: they are of when they came, and mark no event of the log.
+Kept like `rtl_433`'s. In Haifa a minute at 162 MHz (gain 40 dB) brought
+214 messages of 44 ships:
+
+```sh
+sdr-viewer air-162.cu8 --rate 2.4M --center 162M --snapshot 160x45 --screen 8 --secs 60
+```
 
 ### Saving an event's samples
 

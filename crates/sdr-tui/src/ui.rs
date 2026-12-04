@@ -1467,6 +1467,63 @@ mod tests {
     }
 
     #[test]
+    fn a_car_s_tyres_are_one_row_and_its_feed_names_each() {
+        use crate::decoders::tests::{message, view};
+        use sdr_decode::bridge::DecoderUpdate;
+        let mut app = app();
+        app.screen = Screen::Decoders;
+        app.decoders = view(200);
+        for (id, start_s, kpa) in [
+            ("413468be", 10.0, "249.5"),
+            ("413468e2", 13.0, "251.25"),
+            ("413468da", 30.0, "250"),
+            ("413468c0", 38.0, "248.75"),
+        ] {
+            let fields = [("type", "TPMS"), ("pressure_kPa", kpa)];
+            let tyre = message("Hyundai-VDO", id, start_s, &fields);
+            app.decoders.on_update(DecoderUpdate::Message(tyre));
+        }
+        app.decoders.move_selection(1);
+        let text = render_text(&app, 160, 24);
+        let row = text
+            .lines()
+            .find(|line| line.contains("Hyundai-VDO  "))
+            .unwrap();
+        assert!(row.starts_with("Hyundai-VDO         413468··"), "{text}");
+        assert!(row.ends_with("×4  type TPMS  248.75 kPa"), "{text}");
+        assert!(text.contains("\n ── Hyundai-VDO 413468·· ×4\n"), "{text}");
+        assert!(
+            text.contains("413468c0  type TPMS  pressure_kPa 248.75"),
+            "{text}"
+        );
+        assert!(
+            text.contains("413468be  type TPMS  pressure_kPa 249.5"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn on_162_mhz_the_decoders_say_ais_catcher_hears() {
+        use crate::decoders::{DecodersView, Link};
+        let mut app = app();
+        app.screen = Screen::Decoders;
+        app.decoders = DecodersView::new(Link::Listening {
+            decoder: sdr_decode::bridge::Decoder::Ais,
+            center_hz: 162e6,
+            rate: 96e3,
+        });
+        let text = render_text(&app, 100, 24);
+        assert!(
+            text.contains(" AIS · 162.000 MHz · 96.000 kS/s · 0 devices"),
+            "{text}"
+        );
+        assert!(
+            text.contains("No ship heard yet. AIS-catcher hears 161.975 and 162.025 MHz"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn the_decoders_say_where_rtl_433_hears_or_why_not() {
         use crate::decoders::{DecodersView, Link};
         let mut app = app();
@@ -1486,15 +1543,16 @@ mod tests {
         app.decoders.link = Link::Stopped(why.into());
         app.decoders.behind_s = 3;
         let text = render_text(&app, 160, 24);
-        assert!(
-            text.contains(&format!(" rtl_433 · {why} · 0 devices")),
-            "{text}"
-        );
+        assert!(text.contains(&format!("\n {why} · 0 devices")), "{text}");
         assert!(text.contains("behind: 3 s of samples left out"), "{text}");
         assert!(
-            text.contains(&format!("rtl_433 does not hear: {why}.")),
+            text.contains(&format!(" {why}. Tuned to 1090 MHz")),
             "{text}"
         );
+        // AIS-catcher's why is its own.
+        app.decoders.link = Link::Stopped(sdr_decode::ais::MISSING.into());
+        let text = render_text(&app, 160, 24);
+        assert!(text.contains("\n AIS-catcher is not installed"), "{text}");
         app.decoders.link = Link::Off;
         let text = render_text(&app, 100, 24);
         assert!(

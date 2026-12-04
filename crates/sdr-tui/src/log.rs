@@ -196,7 +196,8 @@ impl LogView {
     }
 
     fn keep_decoded(&mut self, when: Duration, message: &Message) {
-        let Some(freq_hz) = message.freq_hz else {
+        // Without its place in the samples it could be another's event.
+        let (Some(freq_hz), true) = (message.freq_hz, message.placed) else {
             return;
         };
         let name = format!("{} {}", message.device.model, id_of(&message.device));
@@ -558,7 +559,7 @@ pub(crate) mod tests {
     /// `khz` above 433 MHz.
     fn decoded(model: &str, start_ms: u64, khz: f64) -> sdr_decode::Message {
         let line = format!(
-            r#"{{"model" : "{model}", "id" : "d78481b0", "freq" : {} }}"#,
+            r#"{{"time" : "@0s", "model" : "{model}", "id" : "d78481b0", "freq" : {} }}"#,
             433.0 + khz / 1e3
         );
         let (_, mut message) = sdr_decode::rtl433::parse(&line).unwrap();
@@ -609,6 +610,16 @@ pub(crate) mod tests {
         let mut log = LogView::default();
         log.set_open(vec![event(0, 150_000, 920.0, 30.0)]);
         log.on_decoded(&decoded("Toyota", 22_436, 910.0));
+        assert_eq!(names(&log), [None]);
+    }
+
+    #[test]
+    fn a_message_told_late_marks_no_event() {
+        let mut log = LogView::default();
+        log.on_events([event(1_000, 300, 300.0, 20.0)]);
+        let mut ship = decoded("AIS", 1_009, 300.0);
+        ship.placed = false;
+        log.on_decoded(&ship);
         assert_eq!(names(&log), [None]);
     }
 

@@ -89,12 +89,14 @@ impl Store {
         let rows = select.query_map(params![unix_ms(since), limit], |row| {
             let json: String = row.get(9)?;
             // What it said is read from the line as the decoder wrote it.
-            let fields = rtl433::parse(&json).map_or_else(Vec::new, |(_, said)| said.fields);
+            let (placed, fields) = rtl433::parse(&json)
+                .map_or((false, Vec::new()), |(_, said)| (said.placed, said.fields));
             Ok(StoredMessage {
                 session: SessionId(row.get(0)?),
                 start: UNIX_EPOCH + Duration::from_millis(unsigned(row.get(1)?)),
                 message: Message {
                     start: Duration::from_micros(unsigned(row.get(2)?)),
+                    placed,
                     device: Device {
                         model: row.get(3)?,
                         channel: row.get(4)?,

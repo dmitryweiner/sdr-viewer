@@ -29,7 +29,7 @@ use std::time::{Duration, SystemTime};
 use clap::Parser;
 use ratatui::crossterm::event::{self, Event};
 use sdr_core::{IqRing, Source, SourceInfo};
-use sdr_decode::bridge::{self, Spawn};
+use sdr_decode::bridge;
 use sdr_detect::Channel;
 use sdr_mesh::update::MeshUpdate;
 use sdr_store::alerts::AlertsFile;
@@ -99,7 +99,7 @@ fn run(args: &cli::Args) -> Result<ExitCode, String> {
             args.screen,
             (listed, alerts_file.rules),
             args.sweep,
-            (!args.no_rtl433).then(|| Box::new(bridge::spawn_rtl433) as Spawn),
+            bridge::spawn_decoders(!args.no_rtl433),
         )
         .map_err(|err| err.to_string())?;
         print!("{text}");

@@ -23,8 +23,9 @@ use crate::channels::format_ago;
 use crate::decoders::{DecodersView, DeviceRow, Link, id_of, summary};
 use crate::spectrum::BARS;
 
-/// Columns for the model and the id: "LaCrosse-TX141THBv2 a7" and a space.
-const LABEL: u16 = 28;
+/// Columns for the model and the id: "LaCrosse-TX141THBv2 636021575" and
+/// a space — an MMSI is nine digits, a tyre's sensor eight.
+const LABEL: u16 = 30;
 const MODEL: usize = 19;
 
 /// Columns right of the ticks before the values: "  16 m    96 ".
@@ -47,10 +48,27 @@ pub(crate) fn draw(frame: &mut Frame, view: &DecodersView, area: Rect) {
     let mut feed: Vec<Line> = view
         .feed(lines)
         .into_iter()
-        .map(|(at, message)| feed_line(view, *at, message, selected.is_none()))
+        .map(|(at, message)| {
+            // All of them, by name; a car's tyres by their own ids.
+            let name = match selected {
+                None => Some(format!(
+                    "{} {}",
+                    message.device.model,
+                    id_of(&message.device)
+                )),
+                Some(row) if row.sensors.len() > 1 => Some(id_of(&message.device)),
+                Some(_) => None,
+            };
+            feed_line(view, *at, message, name)
+        })
         .collect();
     if let (Some(row), false) = (selected, feed.is_empty()) {
-        let title = format!(" ── {} {} ", row.device.model, id_of(&row.device));
+        let title = format!(
+            " ── {} {}{} ",
+            row.device.model,
+            row.name(),
+            tyres(row).trim_end()
+        );
         feed.insert(0, Line::from(title).bold());
     }
     let [header, axis, list, feed_area] = Layout::vertical([
@@ -109,11 +127,16 @@ fn values_width(width: u16) -> u16 {
 /// messages in 24 h", or why it does not hear.
 fn header_line(view: &DecodersView) -> Line<'static> {
     let dim = |text: String| Span::raw(text).dark_gray();
+    // Why a decoder stopped names it.
     let decoder = match &view.link {
-        Link::Listening { decoder, .. } => decoder.name(),
-        _ => Decoder::Rtl433.name(),
+        Link::Listening { decoder, .. } => Some(decoder.name()),
+        Link::Stopped(_) => None,
+        _ => Some(Decoder::Rtl433.name()),
     };
-    let mut spans = vec![Span::raw(format!(" {decoder}")).bold(), dim(" · ".into())];
+    let mut spans = match decoder {
+        Some(decoder) => vec![Span::raw(format!(" {decoder}")).bold(), dim(" · ".into())],
+        None => vec![Span::raw(" ")],
+    };
     match &view.link {
         Link::Off => spans.push(Span::raw("off").yellow()),
         Link::Starting => spans.push(Span::raw("starting…").yellow()),
@@ -131,7 +154,7 @@ fn header_line(view: &DecodersView) -> Line<'static> {
             )));
         }
         Link::Listening {
-            decoder: Decoder::Adsb,
+            decoder: Decoder::Adsb | Decoder::Ais,
             center_hz,
             rate,
         } => {
@@ -161,7 +184,7 @@ fn header_line(view: &DecodersView) -> Line<'static> {
 fn empty_text(link: &Link) -> String {
     let moves = "d on the spectrum (at the cursor) or the channel strip (the selected channel) \
                  moves its window.";
-    let adsb = "Tuned to 1090 MHz, ADS-B hears aircraft.";
+    let adsb = "Tuned to 1090 MHz, ADS-B hears aircraft; to 162 MHz, AIS-catcher hears ships.";
     match link {
         Link::Off => format!("rtl_433 is off: started with --no-rtl433. {adsb}"),
         Link::Starting => "Starting rtl_433…".into(),
@@ -180,7 +203,13 @@ fn empty_text(link: &Link) -> String {
         } => "No aircraft heard yet. ADS-B wants an antenna for 1090 MHz and a sky the walls \
               do not hide."
             .into(),
-        Link::Stopped(why) => format!("rtl_433 does not hear: {why}. {adsb}"),
+        Link::Listening {
+            decoder: Decoder::Ais,
+            ..
+        } => "No ship heard yet. AIS-catcher hears 161.975 and 162.025 MHz: a ship under way \
+              calls every few seconds, at anchor every 3 minutes; the sea must be in reach."
+            .into(),
+        Link::Stopped(why) => format!("{why}. {adsb}"),
     }
 }
 
@@ -201,14 +230,15 @@ fn draw_row(
     }
     let width = usize::from(LABEL) - 1;
     let model: String = row.device.model.chars().take(MODEL).collect();
-    let label = format!("{model:<MODEL$} {}", id_of(&row.device));
+    let label = format!("{model:<MODEL$} {}", row.name());
     let label: String = label.chars().take(width).collect();
     frame.render_widget(Span::styled(format!("{label:<width$}"), style), area);
     let values = values_width(area.width);
     let ago = format_ago(Duration::from_secs(
         view.now().saturating_sub(row.last_heard),
     ));
-    let said: String = summary(&row.said)
+    let said: String = format!("{}{}", tyres(row).trim_start(), summary(&row.said))
+        .trim_start()
         .chars()
         .take(usize::from(values))
         .collect();
@@ -237,7 +267,20 @@ fn draw_row(
 
 /// " 14:31:05  433.951 MHz  -48.3 dB  Generic-Remote 23100  cmd 97 …":
 /// the device's name only when the feed is of all of them.
-fn feed_line(view: &DecodersView, at: u64, message: &Message, named: bool) -> Line<'static> {
+/// " ×4  " for a car of four tyres heard, nothing for another device.
+fn tyres(row: &DeviceRow) -> String {
+    match row.sensors.len() {
+        0 | 1 => String::new(),
+        count => format!(" ×{count}  "),
+    }
+}
+
+fn feed_line(
+    view: &DecodersView,
+    at: u64,
+    message: &Message,
+    name: Option<String>,
+) -> Line<'static> {
     let freq = message.freq_hz.map_or(String::new(), format_hz);
     let rssi = message
         .rssi_db
@@ -249,9 +292,8 @@ fn feed_line(view: &DecodersView, at: u64, message: &Message, named: bool) -> Li
         ))
         .dark_gray(),
     ];
-    if named {
-        let name = format!("{} {}  ", message.device.model, id_of(&message.device));
-        spans.push(Span::raw(name).bold());
+    if let Some(name) = name {
+        spans.push(Span::raw(format!("{name}  ")).bold());
     }
     let said: Vec<String> = message
         .fields

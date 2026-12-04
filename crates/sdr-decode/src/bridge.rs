@@ -9,18 +9,20 @@
 //! window's frequency once, when it starts.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStdin};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sdr_core::{Iq, SourceInfo};
 use sdr_dsp::Downconverter;
 
 use crate::Message;
 use crate::adsb::{self, Adsb};
+use crate::ais;
 use crate::repeats::Repeats;
 use crate::rtl433;
 use crate::timeline::Timeline;
@@ -31,6 +33,7 @@ use crate::window;
 pub enum Decoder {
     Rtl433,
     Adsb,
+    Ais,
 }
 
 impl Decoder {
@@ -38,6 +41,15 @@ impl Decoder {
         match self {
             Decoder::Rtl433 => "rtl_433",
             Decoder::Adsb => "ADS-B",
+            Decoder::Ais => "AIS",
+        }
+    }
+
+    /// The program that decodes, as its errors are told.
+    pub fn program(self) -> &'static str {
+        match self {
+            Decoder::Ais => ais::PROGRAM,
+            _ => self.name(),
         }
     }
 }
@@ -87,40 +99,40 @@ pub struct Feed {
     /// And those of pieces there was no room for.
     kept: Vec<Vec<Iq>>,
     dropped: u64,
-    /// Whether `rtl_433` hears a window: when it does not, only a band
-    /// ADS-B hears is handed over.
-    window: Arc<AtomicBool>,
-    /// The last piece was of a band ADS-B hears: leaving it is told with
-    /// an empty piece, so the screen learns that nothing hears now.
-    was_adsb: bool,
+    /// Whether `rtl_433` and AIS-catcher hear their windows: a band of
+    /// a decoder that does not is not handed over.
+    heard: Arc<[AtomicBool; 2]>,
+    /// The decoder of the last piece's band: coming to a band nobody
+    /// hears is told with an empty piece, so the screen learns why.
+    last: Option<Decoder>,
 }
 
 /// The bridge's end.
 pub struct Inlet {
     pieces: Receiver<Piece>,
     spare: Sender<Vec<Iq>>,
-    window: Arc<AtomicBool>,
+    heard: Arc<[AtomicBool; 2]>,
 }
 
 /// A feed and its inlet, room for `depth` pieces between them.
 pub fn channel(depth: usize) -> (Feed, Inlet) {
     let (pieces_tx, pieces) = sync_channel(depth);
     let (spare, spare_rx) = std::sync::mpsc::channel();
-    let window = Arc::new(AtomicBool::new(true));
+    let heard = Arc::new([AtomicBool::new(true), AtomicBool::new(true)]);
     let feed = Feed {
         pieces: pieces_tx,
         spare: spare_rx,
         kept: Vec::new(),
         dropped: 0,
-        window: Arc::clone(&window),
-        was_adsb: false,
+        heard: Arc::clone(&heard),
+        last: None,
     };
     (
         feed,
         Inlet {
             pieces,
             spare,
-            window,
+            heard,
         },
     )
 }
@@ -178,12 +190,16 @@ impl Feed {
         info: &SourceInfo,
         window_hz: f64,
     ) -> Option<Piece> {
-        let adsb = adsb::hears(info.center_hz, info.sample_rate);
-        let wanted = adsb || self.window.load(Ordering::Relaxed);
-        if !wanted && !self.was_adsb {
+        let decoder = decoder_of(info.center_hz, info.sample_rate);
+        let wanted = match decoder {
+            Decoder::Adsb => true,
+            Decoder::Rtl433 => self.heard[0].load(Ordering::Relaxed),
+            Decoder::Ais => self.heard[1].load(Ordering::Relaxed),
+        };
+        let arrived = self.last.replace(decoder) != Some(decoder);
+        if !wanted && !arrived {
             return None;
         }
-        self.was_adsb = adsb;
         let samples = if wanted { samples } else { &[] };
         let mut buffer = self
             .kept
@@ -203,9 +219,23 @@ impl Feed {
     }
 }
 
-/// What `rtl_433` is started for: the band and the window in it.
+/// Which decoder a band is for: ADS-B while it is centred on 1090 MHz,
+/// AIS on 162 MHz, otherwise `rtl_433`'s window.
+pub fn decoder_of(center_hz: f64, rate: u32) -> Decoder {
+    if adsb::hears(center_hz, rate) {
+        Decoder::Adsb
+    } else if ais::hears(center_hz, rate) {
+        Decoder::Ais
+    } else {
+        Decoder::Rtl433
+    }
+}
+
+/// What a decoder's process is started for: the decoder, the band and
+/// the window in it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Setup {
+    decoder: Decoder,
     center_hz: f64,
     rate: u32,
     window_hz: f64,
@@ -213,40 +243,75 @@ struct Setup {
 
 impl Setup {
     fn of(piece: &Piece) -> Self {
+        let decoder = decoder_of(piece.center_hz, piece.rate);
         Setup {
+            decoder,
             center_hz: piece.center_hz,
             rate: piece.rate,
-            window_hz: piece.window_hz,
+            window_hz: match decoder {
+                Decoder::Ais => ais::CENTER_HZ,
+                _ => piece.window_hz,
+            },
+        }
+    }
+
+    /// Its window narrowed for its decoder: 250 kHz for `rtl_433`,
+    /// exactly AIS-catcher's rate for it.
+    fn downconverter(&self) -> Downconverter {
+        let offset = self.window_hz - self.center_hz;
+        match self.decoder {
+            Decoder::Ais => Downconverter::exactly(self.rate, offset, ais::decimation(self.rate)),
+            _ => Downconverter::to_rate(self.rate, offset, window::WIDTH_HZ),
         }
     }
 }
 
-/// What starts a decoder for a window's middle and a rate, its input,
-/// output and errors piped: `spawn_rtl433`, or a test's own.
-pub type Spawn = Box<dyn FnMut(f64, f64) -> io::Result<Child> + Send>;
+/// What a decoder's process is started with: the decoder, the middle of
+/// the window it hears, its rate, and its arguments.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Launch {
+    pub decoder: Decoder,
+    pub center_hz: f64,
+    pub rate: f64,
+    pub args: Vec<String>,
+}
 
-/// Starts `rtl_433` for the window around `center_hz` at `rate`: its
-/// input, output and errors piped.
-pub fn spawn_rtl433(center_hz: f64, rate: f64) -> io::Result<Child> {
-    use std::process::{Command, Stdio};
-    Command::new(rtl433::PROGRAM)
-        .args(rtl433::args(center_hz, rate))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+/// What starts a decoder's process, its errors piped, and `rtl_433`'s
+/// input and output — none for a decoder not to be run:
+/// `spawn_decoders`, or a test's own.
+pub type Spawn = Box<dyn FnMut(&Launch) -> Option<io::Result<Child>> + Send>;
+
+/// Starts `rtl_433` (unless not `rtl433`) and AIS-catcher.
+pub fn spawn_decoders(rtl433: bool) -> Spawn {
+    Box::new(move |launch| {
+        use std::process::{Command, Stdio};
+        let (program, piped) = match launch.decoder {
+            Decoder::Rtl433 if rtl433 => (rtl433::PROGRAM, true),
+            // Its samples and messages go through sockets.
+            Decoder::Ais => (ais::PROGRAM, false),
+            Decoder::Rtl433 | Decoder::Adsb => return None,
+        };
+        let pipe = || if piped { Stdio::piped() } else { Stdio::null() };
+        let child = Command::new(program)
+            .args(&launch.args)
+            .stdin(pipe())
+            .stdout(pipe())
+            .stderr(Stdio::piped())
+            .spawn();
+        Some(child)
+    })
 }
 
 /// Hands the pieces the inlet brings to their decoder, telling `tell`
 /// what it decoded, until the feed is dropped; then waits for the
-/// decoders to finish. ADS-B while the band is centred on 1090 MHz;
-/// otherwise the window, narrowed, to a decoder that `spawn` starts — for
-/// a window's middle and a rate, its input, output and errors piped —
-/// when there is one: without, or when `rtl_433` is not installed, the
-/// feed hands only what ADS-B hears.
-pub fn run<S, T>(inlet: Inlet, mut spawn: Option<S>, tell: T)
+/// decoders to finish. ADS-B while the band is centred on 1090 MHz; a
+/// window of it, narrowed, to a process `spawn` starts otherwise —
+/// AIS-catcher's on 162 MHz, `rtl_433`'s elsewhere. A decoder not run or
+/// not installed is said once each time the band comes to it, and the
+/// feed hands nothing for it from then on.
+pub fn run<S, T>(inlet: Inlet, mut spawn: S, tell: T)
 where
-    S: FnMut(f64, f64) -> io::Result<Child>,
+    S: FnMut(&Launch) -> Option<io::Result<Child>>,
     T: Fn(DecoderUpdate) + Clone + Send + 'static,
 {
     let mut session: Option<Session> = None;
@@ -257,13 +322,10 @@ where
     let (mut dropped, mut told_lost_s) = (0u64, 0u64);
     let mut adsb: Option<(Adsb, u32)> = None;
     let (mut adsb_repeats, mut decoded) = (Repeats::default(), Vec::new());
-    // Why the window is not heard, told once each time the band comes
-    // back to it; none while it is.
-    let mut quiet = spawn.is_none().then_some(DecoderUpdate::Off);
-    let mut told_quiet = false;
-    if quiet.is_some() {
-        inlet.window.store(false, Ordering::Relaxed);
-    }
+    // Why each process is not run, `rtl_433`'s and AIS-catcher's, said
+    // once each time the band comes to it.
+    let mut quiet: [Option<DecoderUpdate>; 2] = [None, None];
+    let (mut current, mut told_quiet) = (None, false);
     for piece in inlet.pieces.iter() {
         dropped += piece.dropped;
         let lost_s = dropped / u64::from(piece.rate.max(1));
@@ -271,9 +333,13 @@ where
             told_lost_s = lost_s;
             tell(DecoderUpdate::Behind { lost_s });
         }
-        if adsb::hears(piece.center_hz, piece.rate) {
-            ending.extend(session.take().map(Session::end));
+        let setup = Setup::of(&piece);
+        if current != Some(setup.decoder) {
+            current = Some(setup.decoder);
             told_quiet = false;
+        }
+        if setup.decoder == Decoder::Adsb {
+            ending.extend(session.take().map(Session::end));
             if adsb.as_ref().is_none_or(|(_, rate)| *rate != piece.rate) {
                 tell(DecoderUpdate::Listening {
                     decoder: Decoder::Adsb,
@@ -294,20 +360,18 @@ where
             continue;
         }
         adsb = None;
-        let setup = Setup::of(&piece);
         if session
             .as_ref()
             .is_some_and(|session| session.setup != setup)
         {
             ending.extend(session.take().map(Session::end));
         }
-        if let (None, Some(spawn), None) = (&session, &mut spawn, &quiet)
-            && failed != Some(setup)
-        {
-            match Session::start(setup, spawn, tell.clone()) {
+        let slot = usize::from(setup.decoder == Decoder::Ais);
+        if session.is_none() && quiet[slot].is_none() && failed != Some(setup) {
+            match Session::start(setup, &mut spawn, tell.clone()) {
                 Ok(started) => {
                     tell(DecoderUpdate::Listening {
-                        decoder: Decoder::Rtl433,
+                        decoder: setup.decoder,
                         center_hz: setup.window_hz,
                         rate: started.ddc.output_rate(),
                     });
@@ -318,15 +382,21 @@ where
                     tell(DecoderUpdate::Stopped(why));
                     failed = Some(setup);
                 }
-                // Not for another window either: the feed hands only what
-                // ADS-B hears from now on.
-                Err(NotStarted::Missing) => {
-                    quiet = Some(DecoderUpdate::Stopped(MISSING.into()));
-                    inlet.window.store(false, Ordering::Relaxed);
+                // Not for another window either: the feed hands nothing
+                // for it from now on.
+                Err(not) => {
+                    quiet[slot] = Some(match not {
+                        NotStarted::Missing if setup.decoder == Decoder::Ais => {
+                            DecoderUpdate::Stopped(ais::MISSING.into())
+                        }
+                        NotStarted::Missing => DecoderUpdate::Stopped(MISSING.into()),
+                        _ => DecoderUpdate::Off,
+                    });
+                    inlet.heard[slot].store(false, Ordering::Relaxed);
                 }
             }
         }
-        if let (Some(why), false) = (&quiet, told_quiet) {
+        if let (Some(why), false) = (&quiet[slot], told_quiet) {
             tell(why.clone());
             told_quiet = true;
         }
@@ -350,58 +420,132 @@ pub const MISSING: &str = "rtl_433 is not installed: sudo apt install rtl-433";
 
 /// Why a decoder did not start.
 enum NotStarted {
+    /// It is not to be run.
+    Off,
     Missing,
     Failed(String),
 }
+
+/// How long AIS-catcher is given to connect for its samples.
+const CONNECT_WITHIN: Duration = Duration::from_secs(5);
 
 /// A decoder running for one setup.
 struct Session {
     setup: Setup,
     ddc: Downconverter,
-    input: ChildStdin,
+    input: Input,
     timeline: Arc<Mutex<Timeline>>,
+    /// The stream's number of the sample after the last one written.
+    written_to: Arc<AtomicU64>,
     /// The decoder's samples written so far: the position of the next.
     written: u64,
     /// The stream's number the next piece has when nothing was left out.
     next: Option<u64>,
+    /// Set when the app ends it: then its end is no failure.
+    ended: Arc<AtomicBool>,
     reader: JoinHandle<()>,
+}
+
+/// Where a decoder's samples go: `rtl_433`'s standard input, or the
+/// connection AIS-catcher made to the app's rtl_tcp server.
+enum Input {
+    Pipe(ChildStdin),
+    Tcp(TcpStream),
+}
+
+/// Where its messages come from: `rtl_433`'s lines, AIS-catcher's
+/// datagrams.
+enum Output {
+    Lines(ChildStdout),
+    Datagrams(UdpSocket),
 }
 
 impl Session {
     fn start<S, T>(setup: Setup, spawn: &mut S, tell: T) -> Result<Self, NotStarted>
     where
-        S: FnMut(f64, f64) -> io::Result<Child>,
+        S: FnMut(&Launch) -> Option<io::Result<Child>>,
         T: Fn(DecoderUpdate) + Send + 'static,
     {
-        let offset = setup.window_hz - setup.center_hz;
-        let ddc = Downconverter::to_rate(setup.rate, offset, window::WIDTH_HZ);
+        let ddc = setup.downconverter();
         let rate = ddc.output_rate();
-        let mut child = spawn(setup.window_hz, rate).map_err(|err| match err.kind() {
+        let name = setup.decoder.program();
+        let failed =
+            |what: &str, err: io::Error| NotStarted::Failed(format!("{name}: {what}: {err}"));
+        let sockets = match setup.decoder {
+            Decoder::Ais => {
+                let local = (Ipv4Addr::LOCALHOST, 0);
+                let samples = TcpListener::bind(local).map_err(|err| failed("no port", err))?;
+                let messages = UdpSocket::bind(local).map_err(|err| failed("no port", err))?;
+                Some((samples, messages))
+            }
+            _ => None,
+        };
+        let args = match &sockets {
+            Some((samples, messages)) => {
+                let port = |addr: io::Result<SocketAddr>| addr.map_or(0, |addr| addr.port());
+                ais::args(port(samples.local_addr()), port(messages.local_addr()))
+            }
+            None => rtl433::args(setup.window_hz, rate),
+        };
+        let launch = Launch {
+            decoder: setup.decoder,
+            center_hz: setup.window_hz,
+            rate,
+            args,
+        };
+        let started = spawn(&launch).ok_or(NotStarted::Off)?;
+        let mut child = started.map_err(|err| match err.kind() {
             io::ErrorKind::NotFound => NotStarted::Missing,
-            _ => NotStarted::Failed(format!("rtl_433 did not start: {err}")),
+            _ => NotStarted::Failed(format!("{name} did not start: {err}")),
         })?;
-        let (Some(input), Some(output), Some(errors)) =
-            (child.stdin.take(), child.stdout.take(), child.stderr.take())
-        else {
+        let stop = |mut child: Child, why: String| {
             let _ = child.kill();
             let _ = child.wait();
-            let why = "rtl_433 was started without its pipes".into();
-            return Err(NotStarted::Failed(why));
+            let last = child.stderr.take().and_then(last_line);
+            let last = last.map_or(String::new(), |line| format!(": {line}"));
+            NotStarted::Failed(format!("{name} {why}{last}"))
+        };
+        let (input, output) = match sockets {
+            Some((samples, messages)) => match connected(&samples, &mut child) {
+                Ok(mut stream) => match stream.write_all(&ais::HEADER) {
+                    Ok(()) => (Input::Tcp(stream), Output::Datagrams(messages)),
+                    Err(err) => {
+                        return Err(stop(child, format!("did not take its samples ({err})")));
+                    }
+                },
+                Err(why) => return Err(stop(child, why)),
+            },
+            None => match (child.stdin.take(), child.stdout.take()) {
+                (Some(input), Some(output)) => (Input::Pipe(input), Output::Lines(output)),
+                _ => return Err(stop(child, "was started without its pipes".into())),
+            },
+        };
+        let Some(errors) = child.stderr.take() else {
+            return Err(stop(child, "was started without its pipes".into()));
         };
         let timeline = Arc::new(Mutex::new(Timeline::new(ddc.decimation())));
+        let written_to = Arc::new(AtomicU64::new(0));
+        let ended = Arc::new(AtomicBool::new(false));
         let place = Place {
             timeline: Arc::clone(&timeline),
+            written_to: Arc::clone(&written_to),
             rate,
             stream_rate: f64::from(setup.rate),
         };
-        let reader = std::thread::spawn(move || read(child, output, errors, place, tell));
+        let decoder = setup.decoder;
+        let told_to_end = Arc::clone(&ended);
+        let reader = std::thread::spawn(move || {
+            read(child, (output, errors), told_to_end, decoder, place, tell);
+        });
         Ok(Session {
             setup,
             ddc,
             input,
             timeline,
+            written_to,
             written: 0,
             next: None,
+            ended,
             reader,
         })
     }
@@ -421,23 +565,71 @@ impl Session {
                 bytes.extend_from_slice(&value.to_le_bytes());
             }
         }
-        self.input.write_all(bytes)?;
+        match &mut self.input {
+            Input::Pipe(input) => input.write_all(bytes)?,
+            Input::Tcp(stream) => stream.write_all(bytes)?,
+        }
         self.written += out.len() as u64;
-        self.next = Some(piece.first + piece.samples.len() as u64);
+        let next = piece.first + piece.samples.len() as u64;
+        self.next = Some(next);
+        self.written_to.store(next, Ordering::Relaxed);
         Ok(())
     }
 
-    /// Closes its input: it decodes what it has and ends, and its reader
-    /// with it.
+    /// Closes its input: `rtl_433` decodes what it has and ends, and its
+    /// reader with it; AIS-catcher, which would wait for its samples
+    /// again, its reader ends.
     fn end(self) -> JoinHandle<()> {
-        drop(self.input);
+        self.ended.store(true, Ordering::Relaxed);
+        match self.input {
+            Input::Pipe(input) => drop(input),
+            Input::Tcp(stream) => {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+        }
         self.reader
     }
+}
+
+/// AIS-catcher's connection for its samples, once it makes it: within
+/// `CONNECT_WITHIN`, and while it runs; or why not.
+fn connected(listener: &TcpListener, child: &mut Child) -> Result<TcpStream, String> {
+    listener
+        .set_nonblocking(true)
+        .map_err(|err| err.to_string())?;
+    let since = Instant::now();
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream
+                    .set_nonblocking(false)
+                    .map_err(|err| err.to_string())?;
+                return Ok(stream);
+            }
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+            Err(err) => return Err(format!("could not be served its samples ({err})")),
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            return Err(format!("ended ({status})"));
+        }
+        if since.elapsed() > CONNECT_WITHIN {
+            return Err("did not connect for its samples".into());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The last line of a decoder's errors that says something.
+fn last_line(errors: impl Read) -> Option<String> {
+    let lines = BufReader::new(errors).lines().map_while(Result::ok);
+    let last = lines.filter(|line| !line.trim().is_empty()).last();
+    last.map(|line| line.trim().to_string())
 }
 
 /// How a decoder's positions become the stream's time.
 struct Place {
     timeline: Arc<Mutex<Timeline>>,
+    written_to: Arc<AtomicU64>,
     /// Of the decoder's samples, and of the stream's.
     rate: f64,
     stream_rate: f64,
@@ -450,49 +642,103 @@ impl Place {
         let sample = timeline.stream_at(position)?;
         Some(Duration::from_secs_f64(sample as f64 / self.stream_rate))
     }
+
+    /// The stream's time written to: for a message without a place.
+    fn now(&self) -> Duration {
+        let sample = self.written_to.load(Ordering::Relaxed);
+        Duration::from_secs_f64(sample as f64 / self.stream_rate)
+    }
 }
 
-/// A decoder's reader: its lines into messages, a transmission's copies
-/// let go, to its end; then, if it failed, why — the last line of its
-/// errors.
+/// A decoder's reader: its lines or datagrams into messages, a
+/// transmission's copies let go, to its end; then, if it failed, why —
+/// the last line of its errors. AIS-catcher, which does not end by
+/// itself, is ended once the app has `ended` the session and nothing
+/// more came for `QUIET`.
 fn read<T>(
     mut child: Child,
-    output: impl Read,
-    errors: impl Read + Send + 'static,
+    (output, errors): (Output, ChildStderr),
+    ended: Arc<AtomicBool>,
+    decoder: Decoder,
     place: Place,
     tell: T,
 ) where
     T: Fn(DecoderUpdate),
 {
-    let last_error = std::thread::spawn(move || {
-        let lines = BufReader::new(errors).lines().map_while(Result::ok);
-        lines.filter(|line| !line.trim().is_empty()).last()
-    });
+    let last_error = std::thread::spawn(move || last_line(errors));
     let mut repeats = Repeats::default();
-    for line in BufReader::new(output).lines().map_while(Result::ok) {
-        let Some((position_s, mut message)) = rtl433::parse(&line) else {
-            continue;
+    let mut said = |line: &str| {
+        let parsed = match decoder {
+            Decoder::Ais => ais::parse(line).map(|message| (None, message)),
+            _ => rtl433::parse(line),
         };
-        if let Some(start) = position_s.and_then(|position_s| place.start(position_s)) {
-            message.start = start;
-        }
+        let Some((position_s, mut message)) = parsed else {
+            return;
+        };
+        message.start = position_s
+            .and_then(|position_s| place.start(position_s))
+            .unwrap_or_else(|| place.now());
         if !repeats.is_copy(&message) {
             tell(DecoderUpdate::Message(message));
         }
-    }
-    let status = child.wait();
+    };
+    let status = match output {
+        Output::Lines(output) => {
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                said(&line);
+            }
+            Some(child.wait())
+        }
+        Output::Datagrams(socket) => {
+            let mut buffer = vec![0; 65_536];
+            let _ = socket.set_read_timeout(Some(QUIET));
+            // Whether a wait of `QUIET` began after the session ended.
+            let mut ending = false;
+            let status = loop {
+                if let Ok(len) = socket.recv(&mut buffer) {
+                    String::from_utf8_lossy(&buffer[..len])
+                        .lines()
+                        .for_each(&mut said);
+                    continue;
+                }
+                if ending {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                ending = ended.load(Ordering::Relaxed);
+                if let Some(status) = child.try_wait().transpose() {
+                    break Some(status);
+                }
+            };
+            if socket.set_nonblocking(true).is_ok() {
+                while let Ok(len) = socket.recv(&mut buffer) {
+                    String::from_utf8_lossy(&buffer[..len])
+                        .lines()
+                        .for_each(&mut said);
+                }
+            }
+            status
+        }
+    };
     let last_error = last_error.join().ok().flatten();
+    let name = decoder.program();
     match status {
-        Ok(status) if status.success() => {}
-        Ok(status) => {
-            let why = last_error.map_or(String::new(), |line| format!(": {}", line.trim()));
+        None => {}
+        Some(Ok(status)) if status.success() => {}
+        Some(Ok(status)) => {
+            let why = last_error.map_or(String::new(), |line| format!(": {line}"));
             tell(DecoderUpdate::Stopped(format!(
-                "rtl_433 ended ({status}){why}"
+                "{name} ended ({status}){why}"
             )));
         }
-        Err(err) => tell(DecoderUpdate::Stopped(format!("rtl_433: {err}"))),
+        Some(Err(err)) => tell(DecoderUpdate::Stopped(format!("{name}: {err}"))),
     }
 }
+
+/// How long AIS-catcher's reader waits for a datagram before it looks
+/// whether its process ended or is to be.
+const QUIET: Duration = Duration::from_millis(100);
 
 #[cfg(test)]
 mod tests {
@@ -521,16 +767,17 @@ mod tests {
     fn fake(
         script: &str,
         started: Sender<(f64, f64)>,
-    ) -> impl FnMut(f64, f64) -> io::Result<Child> {
+    ) -> impl FnMut(&Launch) -> Option<io::Result<Child>> {
         let script = script.to_string();
-        move |center_hz, rate| {
-            let _ = started.send((center_hz, rate));
-            Command::new("sh")
+        move |launch| {
+            let _ = started.send((launch.center_hz, launch.rate));
+            let child = Command::new("sh")
                 .args(["-c", &script])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
-                .spawn()
+                .spawn();
+            Some(child)
         }
     }
 
@@ -544,7 +791,7 @@ mod tests {
         drop(feed);
         let (told, updates) = mpsc::channel();
         let (started, windows) = mpsc::channel();
-        run(inlet, Some(fake(script, started)), move |update| {
+        run(inlet, fake(script, started), move |update| {
             let _ = told.send(update);
         });
         (updates.try_iter().collect(), windows.try_iter().collect())
@@ -650,9 +897,9 @@ mod tests {
 
     /// The bridge in a thread of its own, `rtl_433` started by `spawn`
     /// if any: the feed, where it tells, and the thread.
-    fn running<S>(spawn: Option<S>) -> (Feed, Receiver<DecoderUpdate>, JoinHandle<()>)
+    fn running<S>(spawn: S) -> (Feed, Receiver<DecoderUpdate>, JoinHandle<()>)
     where
-        S: FnMut(f64, f64) -> io::Result<Child> + Send + 'static,
+        S: FnMut(&Launch) -> Option<io::Result<Child>> + Send + 'static,
     {
         let (feed, inlet) = channel(64);
         let (told, updates) = mpsc::channel();
@@ -674,15 +921,146 @@ mod tests {
     }
 
     #[test]
+    fn the_band_chooses_the_decoder() {
+        assert_eq!(decoder_of(1090e6, RATE), Decoder::Adsb);
+        assert_eq!(decoder_of(162e6, RATE), Decoder::Ais);
+        assert_eq!(decoder_of(161.5e6, RATE), Decoder::Ais);
+        assert_eq!(decoder_of(433.92e6, RATE), Decoder::Rtl433);
+        // AIS-catcher takes a multiple of its 96 kS/s.
+        assert_eq!(decoder_of(162e6, 2_048_000), Decoder::Rtl433);
+    }
+
+    /// AIS-catcher of its own: a thread that takes its samples from the
+    /// port its arguments name, and once it has `expected` bytes of them
+    /// sends their count as a ship's MMSI to the port for its messages;
+    /// its process, which waits to be ended, is `sh`'s.
+    fn fake_ais(
+        expected: usize,
+        started: Sender<Launch>,
+    ) -> impl FnMut(&Launch) -> Option<io::Result<Child>> {
+        move |launch| {
+            let _ = started.send(launch.clone());
+            let port = |flag: &str| {
+                let at = launch.args.iter().position(|arg| arg == flag).unwrap();
+                launch.args[at + 2].parse::<u16>().unwrap()
+            };
+            let (samples, messages) = (port("-t"), port("-u"));
+            std::thread::spawn(move || {
+                let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, samples)).unwrap();
+                let mut header = [0; 12];
+                stream.read_exact(&mut header).unwrap();
+                assert_eq!(header, ais::HEADER);
+                let mut taken = vec![0; expected];
+                stream.read_exact(&mut taken).unwrap();
+                let line = format!(
+                    r#"{{"class":"AIS","channel":"B","mmsi":{},"speed":12.5}}"#,
+                    taken.len()
+                );
+                let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                socket
+                    .send_to(line.as_bytes(), (Ipv4Addr::LOCALHOST, messages))
+                    .unwrap();
+            });
+            let child = Command::new("sh")
+                .args(["-c", "sleep 60"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn();
+            Some(child)
+        }
+    }
+
+    #[test]
+    fn on_162_mhz_ais_catcher_hears_the_band_narrowed_to_its_rate() {
+        let (started, launches) = mpsc::channel();
+        // 0.1 s at 96 kS/s, four bytes a sample.
+        let spawn = fake_ais(38_400, started);
+        let (mut feed, inlet) = channel(4);
+        // The window asked for is `rtl_433`'s: AIS-catcher's is 162 MHz.
+        assert!(feed.hand(&samples(240_000), 0, &band(162e6), 433.92e6));
+        drop(feed);
+        let (told, updates) = mpsc::channel();
+        run(inlet, spawn, move |update| {
+            let _ = told.send(update);
+        });
+        let launches: Vec<Launch> = launches.try_iter().collect();
+        assert_eq!(launches.len(), 1);
+        assert_eq!(launches[0].decoder, Decoder::Ais);
+        assert_eq!((launches[0].center_hz, launches[0].rate), (162e6, 96_000.0));
+        let updates: Vec<DecoderUpdate> = updates.try_iter().collect();
+        assert_eq!(
+            updates[0],
+            DecoderUpdate::Listening {
+                decoder: Decoder::Ais,
+                center_hz: 162e6,
+                rate: 96_000.0
+            }
+        );
+        let messages = messages(&updates);
+        assert_eq!(messages.len(), 1, "{updates:?}");
+        assert_eq!(messages[0].device.id.as_deref(), Some("38400"));
+        assert_eq!(messages[0].freq_hz, Some(162.025e6));
+        // Placed at the end of what it was given, not where it began.
+        assert_eq!(messages[0].start, Duration::from_millis(100));
+        assert!(!messages[0].placed);
+        // Ended by the app, it is no failure.
+        assert_eq!(updates.len(), 2, "{updates:?}");
+    }
+
+    #[test]
+    fn ais_catcher_that_never_connects_is_told_and_ended() {
+        let quits = |_: &Launch| {
+            let child = Command::new("sh")
+                .args(["-c", "echo 'RTLTCP: cannot open connection' >&2; exit 1"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn();
+            Some(child)
+        };
+        let (mut feed, updates, thread) = running(quits);
+        assert!(feed.hand(&samples(100), 0, &band(162e6), 433.92e6));
+        let why = "AIS-catcher ended (exit status: 1): RTLTCP: cannot open connection";
+        assert_eq!(next(&updates), DecoderUpdate::Stopped(why.into()));
+        drop(feed);
+        thread.join().unwrap();
+    }
+
+    #[test]
+    fn without_ais_catcher_162_mhz_says_how_to_install_it_and_the_window_goes_on() {
+        let missing = |launch: &Launch| match launch.decoder {
+            Decoder::Ais => Some(Err(io::Error::from(io::ErrorKind::NotFound))),
+            _ => None,
+        };
+        let (mut feed, updates, thread) = running(missing);
+        assert!(feed.hand(&samples(100), 0, &band(162e6), 433.92e6));
+        assert_eq!(next(&updates), DecoderUpdate::Stopped(ais::MISSING.into()));
+        // Nothing more is handed for it.
+        assert!(
+            feed.piece(&samples(100), 100, &band(162e6), 433.92e6)
+                .is_none()
+        );
+        // Elsewhere `rtl_433`, not run here, is off; back on 162 MHz it
+        // is said again.
+        assert!(feed.hand(&samples(100), 200, &band(433.92e6), 433.92e6));
+        assert_eq!(next(&updates), DecoderUpdate::Off);
+        assert!(feed.hand(&samples(100), 300, &band(162e6), 433.92e6));
+        assert_eq!(next(&updates), DecoderUpdate::Stopped(ais::MISSING.into()));
+        drop(feed);
+        thread.join().unwrap();
+    }
+
+    #[test]
     fn a_decoder_not_installed_is_named_with_how_to_install_it_and_not_tried_again() {
         use std::sync::atomic::AtomicUsize;
         let tries = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&tries);
-        let missing = move |_: f64, _: f64| {
+        let missing = move |_: &Launch| {
             counted.fetch_add(1, Ordering::Relaxed);
-            Err(io::Error::from(io::ErrorKind::NotFound))
+            Some(Err(io::Error::from(io::ErrorKind::NotFound)))
         };
-        let (mut feed, updates, thread) = running(Some(missing));
+        let (mut feed, updates, thread) = running(missing);
         let info = band(433.92e6);
         assert!(feed.hand(&samples(100), 0, &info, 433.92e6));
         let why = "rtl_433 is not installed: sudo apt install rtl-433";
@@ -710,7 +1088,7 @@ mod tests {
     fn the_band_of_1090_mhz_goes_to_ads_b_and_another_to_rtl_433_s_window() {
         use crate::adsb::demod::tests::{FRAMES, RATE, sent};
         let (started, windows) = mpsc::channel();
-        let (mut feed, updates, thread) = running(Some(fake("cat > /dev/null", started)));
+        let (mut feed, updates, thread) = running(fake("cat > /dev/null", started));
         let rtl433 = |update: &DecoderUpdate| {
             matches!(
                 update,
@@ -747,7 +1125,7 @@ mod tests {
 
     #[test]
     fn without_rtl_433_the_window_is_off_and_ads_b_is_heard() {
-        let (mut feed, updates, thread) = running(None::<Spawn>);
+        let (mut feed, updates, thread) = running(|_: &Launch| None);
         let info = band(433.92e6);
         // The first piece of the window tells it is off; the rest are not
         // handed over at all.
@@ -821,7 +1199,7 @@ mod tests {
         }
         drop(feed);
         let (told, updates) = mpsc::channel();
-        run(inlet, Some(spawn_rtl433), move |update| {
+        run(inlet, spawn_decoders(true), move |update| {
             let _ = told.send(update);
         });
         let updates: Vec<DecoderUpdate> = updates.try_iter().collect();
@@ -859,6 +1237,47 @@ mod tests {
         assert_eq!(firsts, [(0, 0), (10, 0), (20, 0), (30, 0), (40, 0)]);
     }
 
+    /// Ships heard at 162 MHz, through the bridge to the AIS-catcher
+    /// installed (`testdata/ais162.cu8`).
+    #[test]
+    #[ignore = "needs AIS-catcher installed"]
+    fn live_ais_catcher_reads_ships_heard_on_the_air() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/ais162.cu8");
+        let bytes = std::fs::read(path).unwrap();
+        let mut samples = vec![Iq::new(0.0, 0.0); bytes.len() / 2];
+        sdr_core::file::SampleFormat::Cu8.decode(&bytes, &mut samples);
+        // AIS-catcher decodes whole blocks of 1.4 s: silence after it
+        // fills one.
+        samples.resize(samples.len() + 36 * 100_000, Iq::new(0.0, 0.0));
+        let info = band(162e6);
+        let (mut feed, inlet) = channel(samples.len() / (16 * 1024) + 1);
+        for (at, piece) in samples.chunks(16 * 1024).enumerate() {
+            let first = (at * 16 * 1024) as u64;
+            assert!(feed.hand(piece, first, &info, 433.92e6));
+        }
+        drop(feed);
+        let (told, updates) = mpsc::channel();
+        run(inlet, spawn_decoders(false), move |update| {
+            let _ = told.send(update);
+        });
+        let updates: Vec<DecoderUpdate> = updates.try_iter().collect();
+        let messages = messages(&updates);
+        let ids: Vec<&str> = messages
+            .iter()
+            .map(|message| message.device.id.as_deref().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            ["240544000", "428009088", "312678000", "428043000"],
+            "{updates:?}"
+        );
+        let ilan = messages[3];
+        assert_eq!(ilan.device.model, "AIS");
+        let name = ilan.fields.iter().find(|(name, _)| name == "shipname");
+        assert_eq!(name.map(|(_, name)| name.as_str()), Some("ILAN I"));
+        assert!(messages.iter().all(|message| !message.placed));
+    }
+
     /// A tyre's sensor heard on the air at the user's place, through the
     /// bridge to the `rtl_433` installed (`testdata/tpms433.cu8`).
     #[test]
@@ -876,7 +1295,7 @@ mod tests {
         }
         drop(feed);
         let (told, updates) = mpsc::channel();
-        run(inlet, Some(spawn_rtl433), move |update| {
+        run(inlet, spawn_decoders(true), move |update| {
             let _ = told.send(update);
         });
         let updates: Vec<DecoderUpdate> = updates.try_iter().collect();
@@ -917,7 +1336,7 @@ mod tests {
         drop(feed);
         let (started_tx, _) = mpsc::channel();
         let started = std::time::Instant::now();
-        run(inlet, Some(fake("cat > /dev/null", started_tx)), |_| {});
+        run(inlet, fake("cat > /dev/null", started_tx), |_| {});
         let per_sample = started.elapsed().as_secs_f64() / first as f64;
         println!(
             "bridge: {:.1} ns/sample = {:.1}% of a core at 2.4 MS/s",
@@ -950,13 +1369,9 @@ mod tests {
         drop((feed, sender));
         let (told, updates) = mpsc::channel();
         let (started, _) = mpsc::channel();
-        run(
-            inlet,
-            Some(fake("cat > /dev/null", started)),
-            move |update| {
-                let _ = told.send(update);
-            },
-        );
+        run(inlet, fake("cat > /dev/null", started), move |update| {
+            let _ = told.send(update);
+        });
         let behind: Vec<DecoderUpdate> = updates
             .try_iter()
             .filter(|update| matches!(update, DecoderUpdate::Behind { .. }))
