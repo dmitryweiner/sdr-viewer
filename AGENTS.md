@@ -246,7 +246,10 @@ touching USB.
   of 6 transmissions there, all tyres' pressure sensors (Toyota, Citroen,
   Renault, Hyundai-VDO) at 433.90–433.93 MHz; `rtl_433` on the whole
   2.4 MHz of it read none — the LPD hopper. `testdata/tpms433.cu8` is
-  cut from it.
+  cut from it. Centred on 433.92 the tyres are part of the receiver's
+  spike's event; received at `--center 434.2M` for 150 s (PR #50's
+  build, 2026-12-04) 13 messages of 11 tyres came, 9 on events of their
+  own (`--snapshot --screen 8` names each one's event).
 - `~/sdr-viewer-check/capture-433.cu8` — 10 s at 433.92 MHz, 2.4 MS/s,
   gain 30 dB, antenna on: LPD433 activity over a −71 dBFS floor. The
   detector finds 915 events in it (824 before PR #24, which stopped an
