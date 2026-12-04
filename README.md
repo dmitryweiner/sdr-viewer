@@ -431,8 +431,8 @@ of each point of a 50 kHz raster, 6 dB over the band's median, the
 strongest within 100 kHz: an FM station's power is its carrier's,
 whatever it plays), and each is heard in turn — narrowed to 171 kS/s,
 redsea's own rate, FM-demodulated and handed to a redsea of its own —
-until its name and RadioText are read: 2.5 s for a station with no RDS,
-3 s for one that sends its name alone, 10 s at most; then the band is
+until its name and RadioText are read: 4 s for a station with no RDS,
+3 s for one that sends its name alone, 12 s at most; then the band is
 looked at again. A row a transmitter, by its frequency (its PI is its
 id): its name, programme type and RadioText. A visit is one message,
 kept when it says something new or a minute after the station's last.

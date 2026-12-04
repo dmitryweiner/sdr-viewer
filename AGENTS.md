@@ -472,8 +472,8 @@ a crate is added in the phase that needs it):
   50 kHz raster, the receiver's spike left out, 6 dB over the band's
   median, the strongest within 100 kHz; `Tour`: the band's spectrum
   (64 FFTs of 2048), then each station for its visit, then again, a
-  band without stations again after 5 s; `Heard` and its `done`: 10 s
-  at most, 2.5 s with nothing read, 3 s with the name and no text
+  band without stations again after 5 s; `Heard` and its `done`: 12 s
+  at most, 4 s with nothing read, 3 s with the name and no text
   begun, at once with both; `Visit`: redsea's lines, a `Message` of
   `MODEL` "RDS", the frequency its channel (`channel`, "101.3"), the PI
   its id, `ps`, `prog_type`, `radiotext` — whole, or as far as they

@@ -42,8 +42,10 @@ pub const DEVIATION_HZ: f32 = 100_000.0;
 /// Stations are looked for on this raster, each the mean power within
 /// `HALF_WIDTH_HZ` of a point — an FM carrier's power, whatever its
 /// programme: in a pause a station shrinks to its carrier — that stands
-/// `ABOVE_DB` over the band's median, the strongest within `APART_HZ`.
-/// On the air a station 7.6 dB over the median was read whole.
+/// `ABOVE_DB` over the band's median, the strongest within `APART_HZ`;
+/// then its middle is where its power is, within `HALF_WIDTH_HZ`, on
+/// the raster: a carrier alone is in two points' windows. On the air a
+/// station 7.6 dB over the median was read whole.
 const RASTER_HZ: f64 = 50e3;
 const HALF_WIDTH_HZ: f64 = 50e3;
 const APART_HZ: f64 = 100e3;
@@ -68,9 +70,10 @@ const AGAIN_S: f64 = 5.0;
 /// nothing read; after `NO_TEXT_S` with the name read and no RadioText
 /// begun; and as soon as both are read. On the air (2026-12-04) the
 /// name came within 1.8 s of redsea's first group, the RadioText within
-/// 7.5 s, the first group 0.4 s after the first sample.
-const LONGEST_S: f64 = 10.0;
-const SILENT_S: f64 = 2.5;
+/// 7.5 s, once 9.5; a weak station's first group within 2.5 s five
+/// times of six, within 4 s always.
+const LONGEST_S: f64 = 12.0;
+const SILENT_S: f64 = 4.0;
 const NO_TEXT_S: f64 = 3.0;
 
 /// A station's visits that say nothing new are told this long apart.
@@ -114,16 +117,26 @@ pub fn stations(frame: &SpectrumFrame) -> Vec<f64> {
     sorted.sort_by(f32::total_cmp);
     let floor = sorted[bins / 2];
     let half = (HALF_WIDTH_HZ / bin_hz).round() as usize;
+    let linear = |bin: usize| 10f64.powf(f64::from(frame.power_db[bin]) / 10.0);
+    let window = |at: usize| {
+        let near = at.saturating_sub(half)..(at + half + 1).min(bins);
+        near.filter(|bin| bin.abs_diff(middle) > SPIKE_BINS)
+    };
     let power = |at: usize| {
-        let window = at.saturating_sub(half)..(at + half + 1).min(bins);
-        let kept = window.filter(|bin| bin.abs_diff(middle) > SPIKE_BINS);
-        let (sum, count) = kept.fold((0.0, 0), |(sum, count), bin| {
-            (
-                sum + 10f64.powf(f64::from(frame.power_db[bin]) / 10.0),
-                count + 1,
-            )
-        });
+        let (sum, count) =
+            window(at).fold((0.0, 0), |(sum, count), bin| (sum + linear(bin), count + 1));
         (10.0 * (sum / f64::from(count.max(1))).log10()) as f32 - floor
+    };
+    let bin_of = |hz: f64| {
+        let offset = ((hz - frame.center_hz) / bin_hz).round() as i64;
+        (middle as i64 + offset) as usize
+    };
+    let centred = |hz: f64| {
+        let (moment, sum) = window(bin_of(hz)).fold((0.0, 0.0), |(moment, sum), bin| {
+            (moment + bin as f64 * linear(bin), sum + linear(bin))
+        });
+        let at_hz = frame.center_hz + (moment / sum - middle as f64) * bin_hz;
+        (at_hz / RASTER_HZ).round() * RASTER_HZ
     };
     let reach = HEARD * f64::from(frame.sample_rate) - 2.0 * HALF_WIDTH_HZ;
     let first = ((frame.center_hz - reach) / RASTER_HZ).ceil() as i64;
@@ -131,8 +144,7 @@ pub fn stations(frame: &SpectrumFrame) -> Vec<f64> {
     let levels: Vec<(f64, f32)> = (first..=last)
         .map(|point| {
             let hz = point as f64 * RASTER_HZ;
-            let offset = ((hz - frame.center_hz) / bin_hz).round() as i64;
-            (hz, power((middle as i64 + offset) as usize))
+            (hz, power(bin_of(hz)))
         })
         .collect();
     let strongest = |&(hz, level): &(f64, f32)| {
@@ -141,12 +153,14 @@ pub fn stations(frame: &SpectrumFrame) -> Vec<f64> {
             !near || other_level < level || (other_level == level && other > hz)
         })
     };
-    levels
+    let mut found: Vec<f64> = levels
         .iter()
         .filter(|&&(_, level)| level >= ABOVE_DB)
         .filter(|station| strongest(station))
-        .map(|&(hz, _)| hz)
-        .collect()
+        .map(|&(hz, _)| centred(hz))
+        .collect();
+    found.dedup();
+    found
 }
 
 /// What a visit has read so far.
@@ -422,6 +436,33 @@ mod tests {
         assert_eq!(mhz, [100.3, 100.5, 100.7, 101.0, 101.3, 101.5, 101.8]);
     }
 
+    #[test]
+    fn a_quiet_station_is_where_its_carrier_is() {
+        use sdr_core::generator::Tone;
+        // Classical music in a pause: the carrier alone, a little off
+        // the raster, 100 kHz under the band's middle.
+        for (carrier_hz, expected) in [(98.5e6, 98.5e6), (98.51e6, 98.5e6), (98.488e6, 98.5e6)] {
+            let mut generator = Generator::new(GeneratorConfig {
+                center_hz: 98.6e6,
+                tones: vec![Tone {
+                    freq_hz: carrier_hz,
+                    level_dbfs: -20.0,
+                    gate: None,
+                }],
+                codes: vec![],
+                fm: vec![],
+                ..GeneratorConfig::demo()
+            });
+            let mut samples = vec![Iq::new(0.0, 0.0); FFT_SIZE * BLOCKS];
+            generator.read(&mut samples).unwrap();
+            assert_eq!(
+                found(&samples, &generator.info()),
+                [expected],
+                "{carrier_hz}"
+            );
+        }
+    }
+
     /// Pieces of a band at 100 MHz with the generator's two stations,
     /// handed to a tour while its visits read `heard`: the station each
     /// piece was for.
@@ -460,16 +501,16 @@ mod tests {
 
     #[test]
     fn a_tour_looks_then_hears_each_station_until_its_visit_is_over() {
-        // Nothing read: each station for 2.5 s, then the band again.
-        let silent = toured(600, |_, _| Heard::default());
+        // Nothing read: each station for 4 s, then the band again.
+        let silent = toured(900, |_, _| Heard::default());
         assert_eq!(
             visits(&silent),
             [
                 (0.0, None),
                 (0.06, Some(99.6e6)),
-                (2.56, Some(100.4e6)),
-                (5.06, None),
-                (5.12, Some(99.6e6)),
+                (4.06, Some(100.4e6)),
+                (8.06, None),
+                (8.12, Some(99.6e6)),
             ]
         );
         // The name and the text read at once: the next straight after.
@@ -497,17 +538,17 @@ mod tests {
     }
 
     #[test]
-    fn a_visit_ends_at_the_latest_after_ten_seconds() {
+    fn a_visit_ends_at_the_latest_after_twelve_seconds() {
         let reading = Heard {
             groups: 50,
             name: true,
             text_begun: true,
             text: false,
         };
-        assert!(!reading.done(9.99));
-        assert!(reading.done(10.0));
-        assert!(!Heard::default().done(2.4));
-        assert!(Heard::default().done(2.5));
+        assert!(!reading.done(11.99));
+        assert!(reading.done(12.0));
+        assert!(!Heard::default().done(3.9));
+        assert!(Heard::default().done(4.0));
     }
 
     #[test]
