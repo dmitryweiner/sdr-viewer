@@ -82,6 +82,7 @@ mod tests {
     fn message(id: &str, cmd: &str, start_ms: u64) -> Message {
         Message {
             start: Duration::from_millis(start_ms),
+            placed: true,
             device: Device {
                 model: "Generic-Remote".into(),
                 channel: None,

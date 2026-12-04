@@ -400,7 +400,7 @@ pub fn summary(fields: &[(String, String)]) -> String {
         if name == "humidity" {
             return Some(format!("{value}%"));
         }
-        if name == "flight" {
+        if name == "flight" || name == "shipname" {
             return Some(value.clone());
         }
         if PLACE.contains(&name.as_str()) {
@@ -418,12 +418,14 @@ pub fn summary(fields: &[(String, String)]) -> String {
     parts.collect::<Vec<_>>().join("  ")
 }
 
-/// An aircraft's fields that lead a summary, in this order.
-const FIRST: [&str; 6] = [
+/// An aircraft's and a ship's fields that lead a summary, in this order.
+const FIRST: [&str; 8] = [
     "flight",
+    "shipname",
     "altitude_ft",
     "speed_kt",
     "track_deg",
+    "course_deg",
     "airspeed_kt",
     "heading_deg",
 ];
@@ -469,6 +471,7 @@ pub(crate) mod tests {
     pub(crate) fn message(model: &str, id: &str, start_s: f64, fields: &[(&str, &str)]) -> Message {
         Message {
             start: Duration::from_secs_f64(start_s),
+            placed: true,
             device: Device {
                 model: model.into(),
                 channel: None,
@@ -767,6 +770,27 @@ pub(crate) mod tests {
             .map(|(_, message)| message.device.id.as_deref().unwrap())
             .collect();
         assert_eq!(ids, ["413468e2", "413468be"]);
+    }
+
+    #[test]
+    fn a_ship_is_summed_up_by_its_name_speed_and_course() {
+        let said: Vec<(String, String)> = [
+            ("callsign", "4XJA"),
+            ("status", "Under way using engine"),
+            ("speed_kt", "12.5"),
+            ("course_deg", "68.2"),
+            ("heading_deg", "70"),
+            ("latitude", "32.82791"),
+            ("longitude", "34.99827"),
+            ("shipname", "ILAN I"),
+        ]
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect();
+        assert_eq!(
+            summary(&said),
+            "ILAN I  12.5 kt  68.2°  70°  callsign 4XJA  status Under way using engine  32.82791°  34.99827°"
+        );
     }
 
     #[test]

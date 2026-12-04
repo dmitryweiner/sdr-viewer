@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sdr_core::units::format_hz;
 use sdr_core::{Iq, Source, SourceInfo, SpectrumFrame};
 use sdr_decode::bridge::{self, DecoderUpdate, Feed, Spawn};
-use sdr_decode::window;
+use sdr_decode::{Message, window};
 use sdr_detect::{Alert, Channel, Event, Rule};
 use sdr_tui::alerts::AlertsView;
 use sdr_tui::channels::ChannelsView;
@@ -37,7 +37,7 @@ pub fn run(
     screen: Screen,
     (channels, rules): (Vec<Channel>, Vec<Rule>),
     sweep: Option<(f64, f64)>,
-    rtl433: Option<Spawn>,
+    spawn: Spawn,
 ) -> Result<String, String> {
     let info = source.info();
     let mut app = App::new(info.clone());
@@ -55,10 +55,9 @@ pub fn run(
     rules.into_iter().for_each(|rule| pipeline.add_rule(rule));
     // The decoders' screen: rtl_433 decodes what is read, waited for.
     let started = SystemTime::now();
-    // ADS-B whenever the decoders' screen is asked for, rtl_433 too
-    // unless it is not to be run.
-    let mut decoding = (screen == Screen::Decoders).then(|| Decoding::start(rtl433));
-    let off = matches!(&decoding, Some(decoding) if decoding.off);
+    // ADS-B whenever the decoders' screen is asked for, rtl_433 and
+    // AIS-catcher as `spawn` starts them.
+    let mut decoding = (screen == Screen::Decoders).then(|| Decoding::start(spawn));
     let mut events = Vec::new();
     let mut alerts = Vec::new();
     let wanted = (secs * f64::from(info.sample_rate)) as u64;
@@ -106,12 +105,7 @@ pub fn run(
     app.status.lost = source.lost_samples();
     let decoded = decoding.map(Decoding::finish);
     if let Some(updates) = &decoded {
-        let link = if off {
-            decoders::Link::Off
-        } else {
-            decoders::Link::Starting
-        };
-        app.decoders = DecodersView::new(link);
+        app.decoders = DecodersView::new(decoders::Link::Starting);
         app.decoders
             .set_utc_offset(chrono::Local::now().offset().local_minus_utc());
         app.decoders.set_stream_start(started);
@@ -176,27 +170,19 @@ struct Decoding {
     feed: Feed,
     thread: JoinHandle<()>,
     told: Receiver<DecoderUpdate>,
-    /// Without `rtl_433`.
-    off: bool,
 }
 
 impl Decoding {
-    /// The bridge, with `rtl_433` when `spawn` starts it, or ADS-B alone.
-    fn start(spawn: Option<Spawn>) -> Self {
+    /// The bridge, with the decoders `spawn` starts, and ADS-B.
+    fn start(spawn: Spawn) -> Self {
         let (feed, inlet) = bridge::channel(DECODER_DEPTH);
         let (tell, told) = mpsc::channel();
-        let off = spawn.is_none();
         let thread = std::thread::spawn(move || {
             bridge::run(inlet, spawn, move |update| {
                 let _ = tell.send(update);
             });
         });
-        Decoding {
-            feed,
-            thread,
-            told,
-            off,
-        }
+        Decoding { feed, thread, told }
     }
 
     fn hand(&mut self, samples: &[Iq], first: u64, info: &SourceInfo) {
@@ -214,6 +200,14 @@ impl Decoding {
 
 /// What `rtl_433` decoded, in the stream's time, or why it did not.
 /// And the detector's event each was of, as the log marks it.
+fn no_event(message: &Message) -> &'static str {
+    if message.placed {
+        "no event"
+    } else {
+        "not placed"
+    }
+}
+
 fn write_messages(text: &mut String, updates: &[DecoderUpdate], events: &[&Event]) {
     let messages: Vec<&sdr_decode::Message> = updates
         .iter()
@@ -243,7 +237,9 @@ fn write_messages(text: &mut String, updates: &[DecoderUpdate], events: &[&Event
             let of_it = |event: &&&Event| decoded_in(event, event.start, message.start, hz);
             events.iter().find(of_it)
         });
-        let of = of.map_or("no event".to_string(), |event| {
+        // A message not placed in the samples is of when it came.
+        let of = of.filter(|_| message.placed);
+        let of = of.map_or(no_event(message).to_string(), |event| {
             format!(
                 "event {:.3} s, {}",
                 event.start.as_secs_f64(),
@@ -476,7 +472,7 @@ mod tests {
             screen,
             (Vec::new(), Vec::new()),
             None,
-            None,
+            no_decoders(),
         )
         .unwrap();
         assert!(
@@ -498,7 +494,7 @@ mod tests {
             Screen::Spectrum,
             (Vec::new(), Vec::new()),
             None,
-            None,
+            no_decoders(),
         )
         .unwrap();
         assert_eq!(text.lines().take(30).count(), 30);
@@ -548,7 +544,7 @@ mod tests {
             Screen::Spectrum,
             (Vec::new(), vec![burst]),
             None,
-            None,
+            no_decoders(),
         )
         .unwrap();
         // The status line tells it, and the list after the events: the
@@ -575,7 +571,7 @@ mod tests {
             Screen::Spectrum,
             (Vec::new(), Vec::new()),
             None,
-            None,
+            no_decoders(),
         )
         .unwrap();
         assert!(!text.contains("Alerts"), "{text}");
@@ -591,7 +587,7 @@ mod tests {
             Screen::Density,
             (Vec::new(), Vec::new()),
             None,
-            None,
+            no_decoders(),
         )
         .unwrap();
         let screen: Vec<&str> = text.lines().take(30).collect();
@@ -629,7 +625,7 @@ mod tests {
             Screen::Channels,
             (mine, vec![alert]),
             None,
-            None,
+            no_decoders(),
         )
         .unwrap();
         let screen: Vec<&str> = text.lines().take(30).collect();
@@ -659,7 +655,7 @@ mod tests {
             Screen::Periodicity,
             (Vec::new(), Vec::new()),
             None,
-            None,
+            no_decoders(),
         )
         .unwrap();
         let screen: Vec<&str> = text.lines().take(30).collect();
@@ -681,7 +677,7 @@ mod tests {
             Screen::Channels,
             (Vec::new(), Vec::new()),
             None,
-            None,
+            no_decoders(),
         )
         .unwrap();
         // The remote pressed every 7 s, the burst every 2.04.
@@ -690,20 +686,53 @@ mod tests {
         assert!(!text.lines().nth(2).unwrap().contains(" s "), "{text}");
     }
 
+    /// No `rtl_433`, no AIS-catcher: ADS-B alone.
+    fn no_decoders() -> Spawn {
+        Box::new(|_| None)
+    }
+
     /// A decoder of its own: reads what it is given and tells one
     /// message, half a second into it.
-    fn fake_rtl433() -> Option<Spawn> {
-        use std::process::{Command, Stdio};
+    fn fake_rtl433() -> Spawn {
         let line = r#"{\"time\" : \"@0.5s\", \"model\" : \"Generic-Remote\", \"id\" : 23100, \"cmd\" : 97, \"freq\" : 433.951, \"rssi\" : -48.3}"#;
+        fake_decoder(line)
+    }
+
+    /// The same telling `line`, quoted for `sh`.
+    fn fake_decoder(line: &str) -> Spawn {
+        use std::process::{Command, Stdio};
         let script = format!("cat > /dev/null; echo \"{line}\"");
-        Some(Box::new(move |_, _| {
-            Command::new("sh")
+        Box::new(move |_| {
+            let child = Command::new("sh")
                 .args(["-c", &script])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
-                .spawn()
-        }))
+                .spawn();
+            Some(child)
+        })
+    }
+
+    #[test]
+    fn a_message_without_its_place_in_the_samples_is_of_no_event() {
+        // The remote's press at 3.5 s, told without its time: placed when
+        // it came, at the end of the 4 s.
+        let line = r#"{\"model\" : \"Generic-Remote\", \"id\" : 23100, \"cmd\" : 97, \"freq\" : 433.951, \"rssi\" : -48.3}"#;
+        let generator = Generator::new(GeneratorConfig::demo());
+        let text = run(
+            generator,
+            (100, 30),
+            4.0,
+            Screen::Decoders,
+            (Vec::new(), Vec::new()),
+            None,
+            fake_decoder(line),
+        )
+        .unwrap();
+        assert!(
+            text.contains("[not placed]  Generic-Remote 23100"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -744,7 +773,7 @@ mod tests {
             screen,
             (Vec::new(), Vec::new()),
             None,
-            None,
+            Box::new(|_| None),
         )
         .unwrap();
         assert!(text.contains("rtl_433 is off"), "{text}");
@@ -761,7 +790,7 @@ mod tests {
             Screen::Spectrum,
             (Vec::new(), Vec::new()),
             None,
-            None,
+            no_decoders(),
         )
         .unwrap();
         let from = text.find("Events:").expect(&text);

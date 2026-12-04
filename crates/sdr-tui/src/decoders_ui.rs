@@ -127,11 +127,16 @@ fn values_width(width: u16) -> u16 {
 /// messages in 24 h", or why it does not hear.
 fn header_line(view: &DecodersView) -> Line<'static> {
     let dim = |text: String| Span::raw(text).dark_gray();
+    // Why a decoder stopped names it.
     let decoder = match &view.link {
-        Link::Listening { decoder, .. } => decoder.name(),
-        _ => Decoder::Rtl433.name(),
+        Link::Listening { decoder, .. } => Some(decoder.name()),
+        Link::Stopped(_) => None,
+        _ => Some(Decoder::Rtl433.name()),
     };
-    let mut spans = vec![Span::raw(format!(" {decoder}")).bold(), dim(" · ".into())];
+    let mut spans = match decoder {
+        Some(decoder) => vec![Span::raw(format!(" {decoder}")).bold(), dim(" · ".into())],
+        None => vec![Span::raw(" ")],
+    };
     match &view.link {
         Link::Off => spans.push(Span::raw("off").yellow()),
         Link::Starting => spans.push(Span::raw("starting…").yellow()),
@@ -149,7 +154,7 @@ fn header_line(view: &DecodersView) -> Line<'static> {
             )));
         }
         Link::Listening {
-            decoder: Decoder::Adsb,
+            decoder: Decoder::Adsb | Decoder::Ais,
             center_hz,
             rate,
         } => {
@@ -179,7 +184,7 @@ fn header_line(view: &DecodersView) -> Line<'static> {
 fn empty_text(link: &Link) -> String {
     let moves = "d on the spectrum (at the cursor) or the channel strip (the selected channel) \
                  moves its window.";
-    let adsb = "Tuned to 1090 MHz, ADS-B hears aircraft.";
+    let adsb = "Tuned to 1090 MHz, ADS-B hears aircraft; to 162 MHz, AIS-catcher hears ships.";
     match link {
         Link::Off => format!("rtl_433 is off: started with --no-rtl433. {adsb}"),
         Link::Starting => "Starting rtl_433…".into(),
@@ -198,7 +203,13 @@ fn empty_text(link: &Link) -> String {
         } => "No aircraft heard yet. ADS-B wants an antenna for 1090 MHz and a sky the walls \
               do not hide."
             .into(),
-        Link::Stopped(why) => format!("rtl_433 does not hear: {why}. {adsb}"),
+        Link::Listening {
+            decoder: Decoder::Ais,
+            ..
+        } => "No ship heard yet. AIS-catcher hears 161.975 and 162.025 MHz: a ship under way \
+              calls every few seconds, at anchor every 3 minutes; the sea must be in reach."
+            .into(),
+        Link::Stopped(why) => format!("{why}. {adsb}"),
     }
 }
 

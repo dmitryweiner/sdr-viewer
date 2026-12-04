@@ -1503,6 +1503,27 @@ mod tests {
     }
 
     #[test]
+    fn on_162_mhz_the_decoders_say_ais_catcher_hears() {
+        use crate::decoders::{DecodersView, Link};
+        let mut app = app();
+        app.screen = Screen::Decoders;
+        app.decoders = DecodersView::new(Link::Listening {
+            decoder: sdr_decode::bridge::Decoder::Ais,
+            center_hz: 162e6,
+            rate: 96e3,
+        });
+        let text = render_text(&app, 100, 24);
+        assert!(
+            text.contains(" AIS · 162.000 MHz · 96.000 kS/s · 0 devices"),
+            "{text}"
+        );
+        assert!(
+            text.contains("No ship heard yet. AIS-catcher hears 161.975 and 162.025 MHz"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn the_decoders_say_where_rtl_433_hears_or_why_not() {
         use crate::decoders::{DecodersView, Link};
         let mut app = app();
@@ -1522,15 +1543,16 @@ mod tests {
         app.decoders.link = Link::Stopped(why.into());
         app.decoders.behind_s = 3;
         let text = render_text(&app, 160, 24);
-        assert!(
-            text.contains(&format!(" rtl_433 · {why} · 0 devices")),
-            "{text}"
-        );
+        assert!(text.contains(&format!("\n {why} · 0 devices")), "{text}");
         assert!(text.contains("behind: 3 s of samples left out"), "{text}");
         assert!(
-            text.contains(&format!("rtl_433 does not hear: {why}.")),
+            text.contains(&format!(" {why}. Tuned to 1090 MHz")),
             "{text}"
         );
+        // AIS-catcher's why is its own.
+        app.decoders.link = Link::Stopped(sdr_decode::ais::MISSING.into());
+        let text = render_text(&app, 160, 24);
+        assert!(text.contains("\n AIS-catcher is not installed"), "{text}");
         app.decoders.link = Link::Off;
         let text = render_text(&app, 100, 24);
         assert!(
