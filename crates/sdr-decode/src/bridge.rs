@@ -10,6 +10,7 @@
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::path::PathBuf;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError, sync_channel};
@@ -23,6 +24,7 @@ use sdr_dsp::Downconverter;
 use crate::Message;
 use crate::adsb::{self, Adsb};
 use crate::ais;
+use crate::aprs::{self, Fm};
 use crate::repeats::Repeats;
 use crate::rtl433;
 use crate::timeline::Timeline;
@@ -34,6 +36,7 @@ pub enum Decoder {
     Rtl433,
     Adsb,
     Ais,
+    Aprs,
 }
 
 impl Decoder {
@@ -42,6 +45,7 @@ impl Decoder {
             Decoder::Rtl433 => "rtl_433",
             Decoder::Adsb => "ADS-B",
             Decoder::Ais => "AIS",
+            Decoder::Aprs => "APRS",
         }
     }
 
@@ -49,6 +53,7 @@ impl Decoder {
     pub fn program(self) -> &'static str {
         match self {
             Decoder::Ais => ais::PROGRAM,
+            Decoder::Aprs => aprs::PROGRAM,
             _ => self.name(),
         }
     }
@@ -101,7 +106,7 @@ pub struct Feed {
     dropped: u64,
     /// Whether `rtl_433` and AIS-catcher hear their windows: a band of
     /// a decoder that does not is not handed over.
-    heard: Arc<[AtomicBool; 2]>,
+    heard: Arc<[AtomicBool; 3]>,
     /// The decoder of the last piece's band: coming to a band nobody
     /// hears is told with an empty piece, so the screen learns why.
     last: Option<Decoder>,
@@ -111,14 +116,14 @@ pub struct Feed {
 pub struct Inlet {
     pieces: Receiver<Piece>,
     spare: Sender<Vec<Iq>>,
-    heard: Arc<[AtomicBool; 2]>,
+    heard: Arc<[AtomicBool; 3]>,
 }
 
 /// A feed and its inlet, room for `depth` pieces between them.
 pub fn channel(depth: usize) -> (Feed, Inlet) {
     let (pieces_tx, pieces) = sync_channel(depth);
     let (spare, spare_rx) = std::sync::mpsc::channel();
-    let heard = Arc::new([AtomicBool::new(true), AtomicBool::new(true)]);
+    let heard = Arc::new([const { AtomicBool::new(true) }; 3]);
     let feed = Feed {
         pieces: pieces_tx,
         spare: spare_rx,
@@ -195,6 +200,7 @@ impl Feed {
             Decoder::Adsb => true,
             Decoder::Rtl433 => self.heard[0].load(Ordering::Relaxed),
             Decoder::Ais => self.heard[1].load(Ordering::Relaxed),
+            Decoder::Aprs => self.heard[2].load(Ordering::Relaxed),
         };
         let arrived = self.last.replace(decoder) != Some(decoder);
         if !wanted && !arrived {
@@ -220,12 +226,14 @@ impl Feed {
 }
 
 /// Which decoder a band is for: ADS-B while it is centred on 1090 MHz,
-/// AIS on 162 MHz, otherwise `rtl_433`'s window.
+/// AIS on 162 MHz, APRS on 144.800 MHz, otherwise `rtl_433`'s window.
 pub fn decoder_of(center_hz: f64, rate: u32) -> Decoder {
     if adsb::hears(center_hz, rate) {
         Decoder::Adsb
     } else if ais::hears(center_hz, rate) {
         Decoder::Ais
+    } else if aprs::hears(center_hz, rate) {
+        Decoder::Aprs
     } else {
         Decoder::Rtl433
     }
@@ -250,6 +258,7 @@ impl Setup {
             rate: piece.rate,
             window_hz: match decoder {
                 Decoder::Ais => ais::CENTER_HZ,
+                Decoder::Aprs => aprs::FREQ_HZ,
                 _ => piece.window_hz,
             },
         }
@@ -261,19 +270,22 @@ impl Setup {
         let offset = self.window_hz - self.center_hz;
         match self.decoder {
             Decoder::Ais => Downconverter::exactly(self.rate, offset, ais::decimation(self.rate)),
+            Decoder::Aprs => Downconverter::exactly(self.rate, offset, aprs::decimation(self.rate)),
             _ => Downconverter::to_rate(self.rate, offset, window::WIDTH_HZ),
         }
     }
 }
 
 /// What a decoder's process is started with: the decoder, the middle of
-/// the window it hears, its rate, and its arguments.
+/// the window it hears, its rate, its arguments, and the directory it
+/// is started in, if one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Launch {
     pub decoder: Decoder,
     pub center_hz: f64,
     pub rate: f64,
     pub args: Vec<String>,
+    pub dir: Option<PathBuf>,
 }
 
 /// What starts a decoder's process, its errors piped, and `rtl_433`'s
@@ -289,10 +301,15 @@ pub fn spawn_decoders(rtl433: bool) -> Spawn {
             Decoder::Rtl433 if rtl433 => (rtl433::PROGRAM, true),
             // Its samples and messages go through sockets.
             Decoder::Ais => (ais::PROGRAM, false),
+            Decoder::Aprs => (aprs::PROGRAM, true),
             Decoder::Rtl433 | Decoder::Adsb => return None,
         };
         let pipe = || if piped { Stdio::piped() } else { Stdio::null() };
-        let child = Command::new(program)
+        let mut command = Command::new(program);
+        if let Some(dir) = &launch.dir {
+            command.current_dir(dir);
+        }
+        let child = command
             .args(&launch.args)
             .stdin(pipe())
             .stdout(pipe())
@@ -322,9 +339,9 @@ where
     let (mut dropped, mut told_lost_s) = (0u64, 0u64);
     let mut adsb: Option<(Adsb, u32)> = None;
     let (mut adsb_repeats, mut decoded) = (Repeats::default(), Vec::new());
-    // Why each process is not run, `rtl_433`'s and AIS-catcher's, said
-    // once each time the band comes to it.
-    let mut quiet: [Option<DecoderUpdate>; 2] = [None, None];
+    // Why each process is not run, `rtl_433`'s, AIS-catcher's and
+    // direwolf's, said once each time the band comes to it.
+    let mut quiet: [Option<DecoderUpdate>; 3] = [None, None, None];
     let (mut current, mut told_quiet) = (None, false);
     for piece in inlet.pieces.iter() {
         dropped += piece.dropped;
@@ -366,7 +383,11 @@ where
         {
             ending.extend(session.take().map(Session::end));
         }
-        let slot = usize::from(setup.decoder == Decoder::Ais);
+        let slot = match setup.decoder {
+            Decoder::Ais => 1,
+            Decoder::Aprs => 2,
+            _ => 0,
+        };
         if session.is_none() && quiet[slot].is_none() && failed != Some(setup) {
             match Session::start(setup, &mut spawn, tell.clone()) {
                 Ok(started) => {
@@ -388,6 +409,9 @@ where
                     quiet[slot] = Some(match not {
                         NotStarted::Missing if setup.decoder == Decoder::Ais => {
                             DecoderUpdate::Stopped(ais::MISSING.into())
+                        }
+                        NotStarted::Missing if setup.decoder == Decoder::Aprs => {
+                            DecoderUpdate::Stopped(aprs::MISSING.into())
                         }
                         NotStarted::Missing => DecoderUpdate::Stopped(MISSING.into()),
                         _ => DecoderUpdate::Off,
@@ -426,6 +450,10 @@ enum NotStarted {
     Failed(String),
 }
 
+/// The direwolf configurations written by this process: each session's
+/// file is its own.
+static CONFIGS: AtomicU64 = AtomicU64::new(0);
+
 /// How long AIS-catcher is given to connect for its samples.
 const CONNECT_WITHIN: Duration = Duration::from_secs(5);
 
@@ -433,6 +461,8 @@ const CONNECT_WITHIN: Duration = Duration::from_secs(5);
 struct Session {
     setup: Setup,
     ddc: Downconverter,
+    /// For direwolf, which takes sound: the channel demodulated.
+    fm: Option<Fm>,
     input: Input,
     timeline: Arc<Mutex<Timeline>>,
     /// The stream's number of the sample after the last one written.
@@ -480,10 +510,24 @@ impl Session {
             }
             _ => None,
         };
+        let (mut dir, mut config) = (None, None);
         let args = match &sockets {
             Some((samples, messages)) => {
                 let port = |addr: io::Result<SocketAddr>| addr.map_or(0, |addr| addr.port());
                 ais::args(port(samples.local_addr()), port(messages.local_addr()))
+            }
+            None if setup.decoder == Decoder::Aprs => {
+                // direwolf takes its configuration from a file only, and
+                // keeps 99 characters of its name: it is started where
+                // the file is.
+                let temp = std::env::temp_dir();
+                let count = CONFIGS.fetch_add(1, Ordering::Relaxed);
+                let name = format!("sdr-viewer-direwolf-{}-{count}.conf", std::process::id());
+                std::fs::write(temp.join(&name), aprs::CONFIG)
+                    .map_err(|err| failed("its configuration not written", err))?;
+                config = Some(temp.join(&name));
+                dir = Some(temp);
+                aprs::args(&name)
             }
             None => rtl433::args(setup.window_hz, rate),
         };
@@ -492,6 +536,7 @@ impl Session {
             center_hz: setup.window_hz,
             rate,
             args,
+            dir,
         };
         let started = spawn(&launch).ok_or(NotStarted::Off)?;
         let mut child = started.map_err(|err| match err.kind() {
@@ -536,10 +581,15 @@ impl Session {
         let told_to_end = Arc::clone(&ended);
         let reader = std::thread::spawn(move || {
             read(child, (output, errors), told_to_end, decoder, place, tell);
+            // Read as it started; its own, since none is shared.
+            if let Some(config) = config {
+                let _ = std::fs::remove_file(config);
+            }
         });
         Ok(Session {
             setup,
             ddc,
+            fm: (decoder == Decoder::Aprs).then(Fm::default),
             input,
             timeline,
             written_to,
@@ -550,7 +600,8 @@ impl Session {
         })
     }
 
-    /// Narrows a piece and writes it as 16-bit samples.
+    /// Narrows a piece and writes it as 16-bit samples — or, for
+    /// direwolf, as the sound of its FM.
     fn write(&mut self, piece: &Piece, out: &mut Vec<Iq>, bytes: &mut Vec<u8>) -> io::Result<()> {
         if self.next != Some(piece.first) {
             let mut timeline = self.timeline.lock().unwrap_or_else(|err| err.into_inner());
@@ -559,10 +610,15 @@ impl Session {
         out.clear();
         self.ddc.push(&piece.samples, out);
         bytes.clear();
-        for sample in out.iter() {
-            for part in [sample.re, sample.im] {
-                let value = (part * 32767.0).round().clamp(-32768.0, 32767.0) as i16;
-                bytes.extend_from_slice(&value.to_le_bytes());
+        match &mut self.fm {
+            Some(fm) => fm.push(out, bytes),
+            None => {
+                for sample in out.iter() {
+                    for part in [sample.re, sample.im] {
+                        let value = (part * 32767.0).round().clamp(-32768.0, 32767.0) as i16;
+                        bytes.extend_from_slice(&value.to_le_bytes());
+                    }
+                }
             }
         }
         match &mut self.input {
@@ -667,9 +723,11 @@ fn read<T>(
 {
     let last_error = std::thread::spawn(move || last_line(errors));
     let mut repeats = Repeats::default();
+    let mut packets = aprs::Lines::default();
     let mut said = |line: &str| {
         let parsed = match decoder {
             Decoder::Ais => ais::parse(line).map(|message| (None, message)),
+            Decoder::Aprs => packets.read(line).map(|message| (None, message)),
             _ => rtl433::parse(line),
         };
         let Some((position_s, mut message)) = parsed else {
@@ -925,6 +983,8 @@ mod tests {
         assert_eq!(decoder_of(1090e6, RATE), Decoder::Adsb);
         assert_eq!(decoder_of(162e6, RATE), Decoder::Ais);
         assert_eq!(decoder_of(161.5e6, RATE), Decoder::Ais);
+        assert_eq!(decoder_of(144.8e6, RATE), Decoder::Aprs);
+        assert_eq!(decoder_of(145.5e6, RATE), Decoder::Aprs);
         assert_eq!(decoder_of(433.92e6, RATE), Decoder::Rtl433);
         // AIS-catcher takes a multiple of its 96 kS/s.
         assert_eq!(decoder_of(162e6, 2_048_000), Decoder::Rtl433);
@@ -1006,6 +1066,61 @@ mod tests {
         assert!(!messages[0].placed);
         // Ended by the app, it is no failure.
         assert_eq!(updates.len(), 2, "{updates:?}");
+    }
+
+    #[test]
+    fn on_144_8_mhz_direwolf_hears_the_channel_as_sound() {
+        let (started, launches) = mpsc::channel();
+        // It tells, as the packet's comment, the bytes it was given.
+        let script = r#"n=$(wc -c | tr -d ' ')
+echo "[0.3] N0CALL-9>APDW17,WIDE1-1:!3249.00N/03459.00E>demo<0x0a>"
+echo "0,1796392400,2026-12-04T13:53:20Z,N0CALL-9,N0CALL-9,50(14/14),0,!,N0CALL-9,/>,32.816667,34.983333,,,,,,,,,,$n""#;
+        let spawn = move |launch: &Launch| {
+            let config = launch.dir.as_ref().unwrap().join(&launch.args[1]);
+            let written = std::fs::read_to_string(&config).ok();
+            let _ = started.send((launch.clone(), config, written));
+            let child = Command::new("sh")
+                .args(["-c", script])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn();
+            Some(child)
+        };
+        let (mut feed, inlet) = channel(4);
+        assert!(feed.hand(&samples(240_000), 0, &band(144.8e6), 433.92e6));
+        drop(feed);
+        let (told, updates) = mpsc::channel();
+        run(inlet, spawn, move |update| {
+            let _ = told.send(update);
+        });
+        let launches: Vec<_> = launches.try_iter().collect();
+        assert_eq!(launches.len(), 1);
+        let (launch, config, written) = &launches[0];
+        assert_eq!(launch.decoder, Decoder::Aprs);
+        assert_eq!((launch.center_hz, launch.rate), (144.8e6, 24_000.0));
+        // Its configuration is written where it is started, named by its
+        // arguments, and removed when it has ended.
+        assert_eq!(written.as_deref(), Some(aprs::CONFIG));
+        assert!(!config.exists());
+        let updates: Vec<DecoderUpdate> = updates.try_iter().collect();
+        assert_eq!(
+            updates[0],
+            DecoderUpdate::Listening {
+                decoder: Decoder::Aprs,
+                center_hz: 144.8e6,
+                rate: 24_000.0
+            }
+        );
+        let messages = messages(&updates);
+        assert_eq!(messages.len(), 1, "{updates:?}");
+        let station = messages[0];
+        assert_eq!(station.device.id.as_deref(), Some("N0CALL-9"));
+        // 0.1 s of sound at 24 kS/s, two bytes a sample.
+        let comment = station.fields.iter().find(|(name, _)| name == "comment");
+        assert_eq!(comment.map(|(_, said)| said.as_str()), Some("4800"));
+        assert_eq!(station.start, Duration::from_millis(100));
+        assert!(!station.placed);
     }
 
     #[test]
@@ -1215,6 +1330,44 @@ mod tests {
         assert!((start - 3.5).abs() < 0.002, "{start}");
         let freq_hz = message.freq_hz.unwrap();
         assert!((freq_hz - 433.95e6).abs() < 5e3, "{freq_hz}");
+    }
+
+    /// The demo's APRS station through the bridge to the direwolf
+    /// installed.
+    #[test]
+    #[ignore = "needs direwolf installed"]
+    fn live_direwolf_reads_the_demo_s_aprs_beacon() {
+        use sdr_core::Source;
+        use sdr_core::generator::{Generator, GeneratorConfig};
+
+        let mut generator = Generator::new(GeneratorConfig::demo());
+        generator.tune(144.8e6).unwrap();
+        let info = generator.info();
+        let (mut feed, inlet) = channel(1_000);
+        let mut buf = vec![Iq::new(0.0, 0.0); 16 * 1024];
+        let mut first = 0;
+        // From 2.5 s for 0.79 s, its sound's length.
+        while first < 4 * u64::from(info.sample_rate) {
+            let n = generator.read(&mut buf).unwrap();
+            assert!(feed.hand(&buf[..n], first, &info, 433.92e6));
+            first += n as u64;
+        }
+        drop(feed);
+        let (told, updates) = mpsc::channel();
+        run(inlet, spawn_decoders(false), move |update| {
+            let _ = told.send(update);
+        });
+        let updates: Vec<DecoderUpdate> = updates.try_iter().collect();
+        let messages = messages(&updates);
+        assert_eq!(messages.len(), 1, "{updates:?}");
+        let station = messages[0];
+        assert_eq!(station.device.model, "APRS");
+        assert_eq!(station.device.id.as_deref(), Some("N0CALL-9"));
+        let comment = station.fields.iter().find(|(name, _)| name == "comment");
+        assert_eq!(
+            comment.map(|(_, said)| said.as_str()),
+            Some("sdr-viewer demo")
+        );
     }
 
     #[test]

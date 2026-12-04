@@ -390,7 +390,8 @@ pub fn summary(fields: &[(String, String)]) -> String {
             + usize::from(PLACE.contains(&name.as_str())) * (FIRST.len() + 1)
     });
     let parts = fields.into_iter().filter_map(|(name, value)| {
-        if name == "mic" {
+        // In the feed alone: how it came, and what sent it.
+        if ["mic", "path", "system"].contains(&name.as_str()) {
             return None;
         }
         if name == "battery_ok" {
@@ -400,7 +401,7 @@ pub fn summary(fields: &[(String, String)]) -> String {
         if name == "humidity" {
             return Some(format!("{value}%"));
         }
-        if name == "flight" || name == "shipname" {
+        if ["flight", "shipname", "comment"].contains(&name.as_str()) {
             return Some(value.clone());
         }
         if PLACE.contains(&name.as_str()) {
@@ -418,23 +419,26 @@ pub fn summary(fields: &[(String, String)]) -> String {
     parts.collect::<Vec<_>>().join("  ")
 }
 
-/// An aircraft's and a ship's fields that lead a summary, in this order.
-const FIRST: [&str; 8] = [
+/// An aircraft's, a ship's and an APRS station's fields that lead a
+/// summary, in this order.
+const FIRST: [&str; 10] = [
     "flight",
     "shipname",
     "altitude_ft",
     "speed_kt",
+    "speed_km_h",
     "track_deg",
     "course_deg",
     "airspeed_kt",
     "heading_deg",
+    "altitude_m",
 ];
 
 /// And where it is, which ends one.
 const PLACE: [&str; 2] = ["latitude", "longitude"];
 
 /// `rtl_433`'s units, as the ends of its fields' names, and ADS-B's.
-const UNITS: [(&str, &str); 23] = [
+const UNITS: [(&str, &str); 24] = [
     ("_fpm", " ft/min"),
     ("_ft", " ft"),
     ("_kt", " kt"),
@@ -449,6 +453,7 @@ const UNITS: [(&str, &str); 23] = [
     ("_m_s", " m/s"),
     ("_mph", " mph"),
     ("_mm", " mm"),
+    ("_m", " m"),
     ("_in", " in"),
     ("_deg", "°"),
     ("_mV", " mV"),
@@ -770,6 +775,27 @@ pub(crate) mod tests {
             .map(|(_, message)| message.device.id.as_deref().unwrap())
             .collect();
         assert_eq!(ids, ["413468e2", "413468be"]);
+    }
+
+    #[test]
+    fn an_aprs_station_is_summed_up_by_its_motion_and_its_comment() {
+        let said: Vec<(String, String)> = [
+            ("speed_km_h", "66.7"),
+            ("course_deg", "88"),
+            ("altitude_m", "37"),
+            ("comment", "test car"),
+            ("system", "Generic"),
+            ("path", "WIDE1-1,WIDE2-1"),
+            ("latitude", "32.81667"),
+            ("longitude", "34.98333"),
+        ]
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect();
+        assert_eq!(
+            summary(&said),
+            "66.7 km/h  88°  37 m  test car  32.81667°  34.98333°"
+        );
     }
 
     #[test]
