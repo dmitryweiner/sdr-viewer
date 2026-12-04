@@ -4,6 +4,7 @@
 
 pub mod alerts;
 pub mod channels;
+pub mod decoded;
 pub mod mesh;
 pub mod novelty;
 pub mod sigmf;
@@ -21,8 +22,14 @@ const SCHEMA_VERSION: i64 = LAYOUTS.len() as i64;
 
 /// What each layout adds to the one before: the first the events, the
 /// second the mesh, the third when the mesh was erased, the fourth what
-/// the novelty detector learns from.
-const LAYOUTS: [&str; 4] = [EVENTS, mesh::TABLES, mesh::ERASED, novelty::TABLES];
+/// the novelty detector learns from, the fifth what the decoders read.
+const LAYOUTS: [&str; 5] = [
+    EVENTS,
+    mesh::TABLES,
+    mesh::ERASED,
+    novelty::TABLES,
+    decoded::TABLES,
+];
 
 const EVENTS: &str = "
 CREATE TABLE sessions (
@@ -186,10 +193,10 @@ impl Store {
         Ok(u64::try_from(count).unwrap_or(0))
     }
 
-    /// Deletes the events that began before `before` and the bands
-    /// listened to that ended before it, and the sessions left without
-    /// either; returns how many events went. The file does not shrink:
-    /// SQLite fills the freed pages with what comes next.
+    /// Deletes the events and the decoders' messages that began before
+    /// `before` and the bands listened to that ended before it, and the
+    /// sessions left without any; returns how many events went. The file
+    /// does not shrink: SQLite fills the freed pages with what comes next.
     pub fn prune(&mut self, before: SystemTime) -> Result<u64, StoreError> {
         let transaction = self.connection.transaction()?;
         let removed = transaction.execute(
@@ -205,9 +212,14 @@ impl Store {
             [novelty::bucket_of(before)],
         )?;
         transaction.execute(
+            "DELETE FROM decoded WHERE start_unix_ms < ?1",
+            [unix_ms(before)],
+        )?;
+        transaction.execute(
             "DELETE FROM sessions WHERE started_unix_ms < ?1
              AND NOT EXISTS (SELECT 1 FROM events WHERE session_id = sessions.id)
-             AND NOT EXISTS (SELECT 1 FROM listened WHERE session_id = sessions.id)",
+             AND NOT EXISTS (SELECT 1 FROM listened WHERE session_id = sessions.id)
+             AND NOT EXISTS (SELECT 1 FROM decoded WHERE session_id = sessions.id)",
             [unix_ms(before)],
         )?;
         transaction.commit()?;
@@ -216,13 +228,19 @@ impl Store {
 
     /// Deletes every event and every band listened to — what is usual
     /// goes with what was heard — and every session but `current`, which
-    /// goes on; returns how many events went. The file does not shrink.
+    /// goes on, and those the decoders' messages are of: erasing the log
+    /// leaves them. Returns how many events went. The file does not
+    /// shrink.
     pub fn erase(&mut self, current: SessionId) -> Result<u64, StoreError> {
         let transaction = self.connection.transaction()?;
         let removed = transaction.execute("DELETE FROM events", [])?;
         transaction.execute("DELETE FROM listened", [])?;
         transaction.execute("DELETE FROM heard", [])?;
-        transaction.execute("DELETE FROM sessions WHERE id != ?1", [current.0])?;
+        transaction.execute(
+            "DELETE FROM sessions WHERE id != ?1
+             AND NOT EXISTS (SELECT 1 FROM decoded WHERE session_id = sessions.id)",
+            [current.0],
+        )?;
         transaction.commit()?;
         Ok(removed as u64)
     }
@@ -470,7 +488,7 @@ mod tests {
         let err = Store::open(&db.0).err().expect("must be refused");
         assert_eq!(
             err.to_string(),
-            "made by a newer sdr-viewer (layout 7, this build knows 4)"
+            "made by a newer sdr-viewer (layout 7, this build knows 5)"
         );
         let connection = Connection::open(&db.0).unwrap();
         let version: i64 = connection
@@ -516,7 +534,7 @@ mod tests {
             .unwrap()
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 4);
+        assert_eq!(version, SCHEMA_VERSION);
         let mut store = Store::open(&db.0).unwrap();
         store.erase_mesh(2_000).unwrap();
         assert_eq!(store.mesh_since(0, 10).unwrap().erased, Some(2_000));

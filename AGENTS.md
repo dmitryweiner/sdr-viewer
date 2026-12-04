@@ -325,7 +325,11 @@ a crate is added in the phase that needs it):
   so `usual` reads a week in a moment), `listened` (`begin_band`,
   `band_until`); `mesh`: the mesh's tables (`mesh_listened`,
   `mesh_packets` with the decrypted `Data`, `mesh_sent`, `mesh_erased`)
-  and `MeshHistory`, what they hold of a time; `sigmf`: a recording as a `.sigmf-data` + `.sigmf-meta`
+  and `MeshHistory`, what they hold of a time; `decoded`: layout 5 — the
+  decoders' messages (`add_decoded`, `decoded_since`: a `StoredMessage`,
+  its fields read again from the kept JSON by `sdr_decode::rtl433::parse`;
+  pruned after 7 days; a session they are of is never deleted, not by
+  erasing the log either); `sigmf`: a recording as a `.sigmf-data` + `.sigmf-meta`
   pair (the JSON is written by hand); `channels`: the channels file
   (TOML read with the `toml` crate, additions written by hand to the end
   of the text as it is; `tables` and `without`, a text's tables and the
@@ -371,7 +375,8 @@ a crate is added in the phase that needs it):
   counts, the clock's marks, the scale — the pulse's and the decoders'),
   `axis_ui`, `decoders` (`DecodersView`: the devices, each one's ticks
   of the last day and last message, the feed in time order, the link,
-  `behind_s`, the selection; `summary`, `id_of`), `decoders_ui`,
+  `behind_s`, the selection; `load_history`, earlier runs' messages with
+  their wall-clock times; `summary`, `id_of`), `decoders_ui`,
   `alerts` (`AlertsView`: the rules, those whose band holds a
   channel's or an event's centre (`covering`; which of them `!` and `R`
   act on — the narrow ones first — is `App::rules_at`), what `!` and `R`
@@ -441,7 +446,9 @@ a crate is added in the phase that needs it):
   measured after 5 ms for five 10 ms frames into a `Hop`; the next
   centre to tune to), `snapshot` (`--snapshot`; screen 7 sweeps;
   screen 8 hands every sample to the bridge and waits for it), `decode`
-  (the bridge's thread, its updates as `Update::Decoder`), `main` (`Reception`: the
+  (the bridge's thread, its updates as `Update::Decoder` and, with a
+  database, its messages as `Kept::Decoded` to the events' writer),
+  `main` (`Reception`: the
   threads of a source; the terminal loop, redraws only when something
   changed, and once a second on the pulse; the mesh's updates handed on
   to its writer, and at the end the time the app quit).
@@ -571,7 +578,8 @@ a crate is added in the phase that needs it):
   (`heard`, `listened`, the reader's `Novelty`): with the events gone,
   what was listened to would make everything new.
 - `X` twice is the only thing that destroys what is kept (channels of
-  the file, events of the database, the mesh's packets); it always asks
+  the file, events of the database, the mesh's packets; nothing erases
+  the decoders' messages but their 7 days); it always asks
   once, and the answer counts only on the screen that asked
   (`App::armed`). The pulse's goes to the mesh's writer in order with
   the client's updates (`MeshKept::EraseAll`), and its moment is kept
@@ -588,6 +596,9 @@ a crate is added in the phase that needs it):
   another window or band starts a new one. A message's start is placed
   by its position in the samples the decoder was given (`Timeline`),
   never by when its line came; a transmission's copies are one message.
+  With a database the bridge's thread hands each message to the events'
+  writer (`Kept::Decoded`, in the session, by stream time) before the
+  interface; `X` twice on the log does not erase them.
 - The app transmits nothing on the mesh: it asks `meshtasticd` for its
   configuration and sends heartbeats, nothing else. Nothing of the
   protobuf messages leaves `sdr-mesh`: the interface gets plain types,

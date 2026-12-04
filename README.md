@@ -333,7 +333,10 @@ messages in the last day and what its last one said, short (`23.4°C
 61% batt ok`). A transmitter's copies of one transmission — a remote
 sends its code five times a press — are one message. Under the rows the
 latest messages with their frequency, level and every field, of the
-selected device alone while one is. Only this run is kept, for now.
+selected device alone while one is. With the event database (see "The
+event database") every message is kept for 7 days and the screen starts
+with the last day of them; erasing the log (`X` `X` on screen 5) leaves
+them.
 
 | Key | What |
 |---|---|
@@ -491,7 +494,8 @@ when the app quits are ended there and written. What is older than 7 days
 is deleted when the app starts. A file this build has brought up to date
 (the mesh's tables were added to it, and when it was erased) is refused
 by older builds: they say so, and run with `--no-db`. The novelty
-detector's layout (4) is such a change too.
+detector's layout (4) is such a change too, and so is the decoders'
+(5).
 
 With a database the log shows the local date and time of day instead of
 the time in the stream, and starts with what earlier runs found in the
@@ -514,6 +518,19 @@ found before the novelty detector). `listened` has the bands the app
 listened to and when, Unix milliseconds (`until_unix_ms` moves on while it
 listens); `heard` the judged events as the detector keeps them: the
 10-minute bucket each began in and the 5 kHz cells of its band.
+
+`decoded` has what the decoders read: the session, the wall-clock start
+(the session's start plus the time in the stream) and the stream's time,
+the device (`model`, `channel`, `device_id`), where and how strong
+(`freq_hz`, `rssi_db`, `snr_db`), and `rtl_433`'s line as it wrote it
+(`json`, every field):
+
+```sh
+sqlite3 ~/.local/share/sdr-viewer/events.db "
+  SELECT datetime(start_unix_ms / 1000, 'unixepoch', 'localtime'), model,
+         device_id, json_extract(json, '$.pressure_PSI') AS psi
+  FROM decoded ORDER BY start_unix_ms DESC LIMIT 20"
+```
 
 The mesh's tables, times in Unix seconds: `mesh_listened` — when the app
 was connected to which node (`until_s` moves on while it is);

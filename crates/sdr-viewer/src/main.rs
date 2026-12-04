@@ -355,8 +355,19 @@ impl Reception {
         let started = SystemTime::now();
         let kept =
             db.map(|path| keep::keep_events(&path, &source.info(), started, updates_tx.clone()));
+        // The decoders' screen: earlier runs' messages, kept with the events.
+        app.decoders = if args.no_rtl433 {
+            DecodersView::default()
+        } else {
+            DecodersView::new(decoders::Link::Starting)
+        };
+        app.decoders.set_utc_offset(utc_offset_s);
+        app.decoders.set_stream_start(started);
         let (store_tx, writer, judge) = match kept.transpose()? {
             Some(kept) => {
+                let decoded = kept.decoded.into_iter();
+                app.decoders
+                    .load_history(decoded.map(|stored| (stored.start, stored.message)));
                 // With a database the log speaks in the time of day, and
                 // starts with what earlier runs found.
                 app.log.set_clock(WallClock {
@@ -394,12 +405,10 @@ impl Reception {
         let (decode, decoder) = if args.no_rtl433 {
             (None, None)
         } else {
-            app.decoders = DecodersView::new(decoders::Link::Starting);
-            let (feed, decoder) = decode::start(DECODER_DEPTH, updates_tx.clone());
+            let store = store_tx.clone();
+            let (feed, decoder) = decode::start(DECODER_DEPTH, updates_tx.clone(), store);
             (Some(feed), Some(decoder))
         };
-        app.decoders.set_utc_offset(utc_offset_s);
-        app.decoders.set_stream_start(started);
         let sinks = Sinks {
             events: store_tx,
             ring: IqRing::for_seconds(args.iq_buffer, source.info().sample_rate),
