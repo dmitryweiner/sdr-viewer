@@ -7,9 +7,11 @@ use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sdr_core::SourceInfo;
+use sdr_decode::Message;
 use sdr_detect::Event as Detected;
 use sdr_detect::Novelty;
 use sdr_mesh::update::{MeshUpdate, Packet};
+use sdr_store::decoded::StoredMessage;
 use sdr_store::mesh::{ListenId, MeshHistory};
 use sdr_store::{Store, StoredEvent};
 
@@ -20,17 +22,20 @@ use crate::writer;
 /// starts (the plan's section 12), and so are the mesh's packets.
 pub const KEEP_EVENTS: Duration = Duration::from_secs(7 * 24 * 3600);
 
-/// The most packets of the last day the pulse is given at the start.
+/// The most packets of the last day the pulse is given at the start,
+/// and the most messages the decoders' screen is.
 const MAX_HISTORY: usize = 100_000;
 
-/// The event database at work: where the reader sends events, the thread
-/// that writes them, and what earlier runs left: for the log, and what is
-/// usual, for the novelty detector.
+/// The event database at work: where the reader sends events (and the
+/// decoders' bridge its messages), the thread that writes them, and what
+/// earlier runs left: for the log, what is usual, for the novelty
+/// detector, and the last day's messages, for the decoders' screen.
 pub struct Kept {
     pub events: Sender<Vec<Told>>,
     pub writer: JoinHandle<()>,
     pub history: Vec<StoredEvent>,
     pub usual: Novelty,
+    pub decoded: Vec<StoredMessage>,
 }
 
 /// Opens the event database at `path`, notes a session for `source`
@@ -51,6 +56,10 @@ pub fn keep_events(
         .recent(oldest, sdr_tui::log::MAX_EVENTS)
         .map_err(|err| wrap(&err))?;
     let usual = store.usual(oldest).map_err(|err| wrap(&err))?;
+    let day_ago = started - Duration::from_secs(sdr_tui::decoders::HISTORY_S);
+    let decoded = store
+        .decoded_since(day_ago, MAX_HISTORY)
+        .map_err(|err| wrap(&err))?;
     let session = store
         .begin_session(started, source)
         .map_err(|err| wrap(&err))?;
@@ -68,9 +77,12 @@ pub fn keep_events(
         let write = |told: &[Told]| {
             let failed = |err: sdr_store::StoreError| err.to_string();
             let mut events: Vec<Detected> = Vec::new();
+            let mut decoded: Vec<Message> = Vec::new();
             for told in told {
                 match told {
                     Told::Event(event) => events.push(event.clone()),
+                    // Erasing the log leaves them.
+                    Told::Decoded(message) => decoded.push(message.clone()),
                     Told::EraseAll => {
                         events.clear();
                         store.erase(session).map_err(failed)?;
@@ -87,6 +99,7 @@ pub fn keep_events(
                     }
                 }
             }
+            store.add_decoded(session, &decoded).map_err(failed)?;
             store.add_events(session, &events).map_err(failed)
         };
         if let Err(message) = writer::run(rx, write) {
@@ -98,6 +111,7 @@ pub fn keep_events(
         writer,
         history,
         usual,
+        decoded,
     })
 }
 
@@ -326,6 +340,40 @@ mod tests {
             .map(|stored| stored.event.above_floor_db)
             .collect();
         assert_eq!(all, [13.0, 12.0]);
+        assert!(notices.try_recv().is_err());
+    }
+
+    /// A tyre's sensor `start_ms` into the stream.
+    fn tyre(start_ms: u64) -> Message {
+        let json =
+            r#"{"time" : "@0.03s", "model" : "Toyota", "id" : "d78481b0", "pressure_PSI" : 32.5}"#;
+        let (_, mut message) = sdr_decode::rtl433::parse(json).unwrap();
+        message.start = Duration::from_millis(start_ms);
+        message
+    }
+
+    #[test]
+    fn the_decoders_messages_are_kept_and_the_next_run_reads_its_last_day() {
+        let dir = TempDir::new("decoded");
+        let path = dir.0.join("events.db");
+        let (updates, notices) = sync_channel(8);
+        // Two days ago, and an hour ago with the log erased after it.
+        for (ago, erase) in [(2 * DAY, false), (DAY / 24, true)] {
+            let kept = keep_events(&path, &source(), noon() - ago, updates.clone()).unwrap();
+            let mut told = vec![Told::Decoded(tyre(1_000))];
+            if erase {
+                told.push(Told::EraseAll);
+            }
+            kept.events.send(told).unwrap();
+            drop(kept.events);
+            kept.writer.join().unwrap();
+        }
+        let kept = keep_events(&path, &source(), noon(), updates.clone()).unwrap();
+        let starts: Vec<SystemTime> = kept.decoded.iter().map(|stored| stored.start).collect();
+        assert_eq!(starts, [noon() - DAY / 24 + Duration::from_secs(1)]);
+        assert_eq!(kept.decoded[0].message, tyre(1_000));
+        drop(kept.events);
+        kept.writer.join().unwrap();
         assert!(notices.try_recv().is_err());
     }
 

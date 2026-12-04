@@ -80,6 +80,9 @@ pub enum Kept {
     Band(Listening),
     /// It listened to it until then, Unix milliseconds.
     Until(u64),
+    /// A decoder read a message: from the decoders' bridge, not the
+    /// reader.
+    Decoded(sdr_decode::Message),
 }
 
 /// Work on an event's samples that is not the reader's to do.

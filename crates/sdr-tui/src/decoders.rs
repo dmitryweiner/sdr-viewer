@@ -3,7 +3,8 @@
 //! its last message; the feed of the latest messages; where the bridge
 //! hears, or why it does not; the selection and the time scale. A
 //! message's time is the stream's start by the wall clock plus its time
-//! in the stream. No drawing here.
+//! in the stream; earlier runs' messages come with theirs. No drawing
+//! here.
 
 use std::collections::VecDeque;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -100,8 +101,21 @@ impl DecodersView {
         }
     }
 
+    /// Takes in messages of earlier runs, each with when it began.
+    pub fn load_history(&mut self, history: impl IntoIterator<Item = (SystemTime, Message)>) {
+        for (start, message) in history {
+            let at = start.duration_since(UNIX_EPOCH).unwrap_or_default();
+            self.add(at.as_secs(), message);
+        }
+    }
+
     fn on_message(&mut self, message: Message) {
         let at = (self.stream_start_s + message.start.as_secs_f64()) as u64;
+        self.add(at, message);
+    }
+
+    /// `message`, which began at `at`, Unix seconds.
+    fn add(&mut self, at: u64, message: Message) {
         let row = match self
             .devices
             .iter_mut()
@@ -118,8 +132,12 @@ impl DecodersView {
                 self.devices.last_mut().expect("just pushed")
             }
         };
-        row.times.push_back(at);
-        while row.times.len() > MAX_TICKS || row.times.front().is_some_and(|&t| t + HISTORY_S < at)
+        // In the order they began, whatever order they came in.
+        let place = row.times.partition_point(|&time| time <= at);
+        row.times.insert(place, at);
+        let newest = row.times.back().copied().unwrap_or(at);
+        while row.times.len() > MAX_TICKS
+            || row.times.front().is_some_and(|&t| t + HISTORY_S < newest)
         {
             row.times.pop_front();
         }
@@ -408,6 +426,43 @@ pub(crate) mod tests {
         assert_eq!(times(&view), [70]);
         view.release();
         assert_eq!(times(&view), [130, 70, 20, 10]);
+    }
+
+    #[test]
+    fn earlier_runs_messages_are_where_they_began_beside_this_run_s() {
+        let mut view = view(200);
+        let earlier = |seconds: u64| UNIX_EPOCH + Duration::from_secs(NOON - seconds);
+        // Kept newest first, as the database hands them.
+        view.load_history([
+            (
+                earlier(30),
+                message("Toyota", "d78481b0", 0.0, &[("pressure_PSI", "32.5")]),
+            ),
+            (
+                earlier(3_000),
+                message("Toyota", "d78481b0", 0.0, &[("pressure_PSI", "32")]),
+            ),
+            (earlier(90_000), message("Citroen", "8f1f31f6", 0.0, &[])),
+        ]);
+        told(
+            &mut view,
+            message("Toyota", "d78481b0", 10.0, &[("pressure_PSI", "33")]),
+        );
+        let rows = view.rows();
+        let models: Vec<&str> = rows.iter().map(|row| row.device.model.as_str()).collect();
+        assert_eq!(models, ["Toyota", "Citroen"]);
+        // This run's is the last; the day before is not counted.
+        assert_eq!(rows[0].last.fields[0].1, "33");
+        assert_eq!(view.messages(rows[0]), 3);
+        assert_eq!(view.messages(rows[1]), 0);
+        assert_eq!(view.heard(), 3);
+        // 13:40, 14:29:30, 14:30:10; a minute a column, now 14:33.
+        let row = rows[0].clone();
+        let cells = view.cells(&row, 60);
+        assert_eq!((cells[6], cells[55], cells[56]), (1, 1, 1));
+        assert_eq!(cells.iter().sum::<u32>(), 3);
+        let times: Vec<u64> = view.feed(5).iter().map(|(at, _)| *at).collect();
+        assert_eq!(times, [NOON + 10, NOON - 30, NOON - 3_000, NOON - 90_000]);
     }
 
     #[test]

@@ -1902,6 +1902,7 @@ dependencies = [
  "chrono",
  "rusqlite",
  "sdr-core",
+ "sdr-decode",
  "sdr-detect",
  "sdr-mesh",
  "toml",
