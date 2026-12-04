@@ -24,10 +24,12 @@ Phases of the plan (its section 14 has the detail):
 | 7 Decoders | started (2026-12-03): the user's decisions are in the plan's section 12 ("The decoders") — the `rtl_433` bridge on a 250 kHz window, screen 8 as devices with their ticks and a feed, the messages in `events.db` for 7 days, the log's mark; then ADS-B. The first pull request, the bridge with screen 8 in memory and `d`, is merged (PR #47). The user heard nothing decoded on the air (2026-12-04); on the same 150 s the bridge read tyres' sensors where `rtl_433` on the whole band read nothing (the recording `air-433-150s.cu8`; PR #48, merged). The messages in `events.db` (layout 5): PR #49; the log's mark: PR #50, branched from #49's |
 | 8 | not started |
 
-Next: the user tries #49 and #50 on the device (screen 8's history after
-a restart, the log's marks); then ADS-B, the first own decoder — its
-look is not decided: ask the user first, as the plan's section 12
-("The decoders") has it. `rtl_433` is
+Next: ADS-B (branch `adsb`) built as the user decided (the plan's
+section 12, "ADS-B (phase 7)"); on the air at the user's place nothing
+was heard at 1090 MHz with the antenna there (2026-12-04, gain 40 and
+49.6 dB, two minutes): it is checked on the generator's aircraft until
+an antenna for 1090 MHz. Then the next own decoder (AIS, APRS, POCSAG,
+RDS — section 7.1): ask the user first. `rtl_433` is
 installed on the device (25.02) and on the Mac (25.12).
 Open questions are in the plan's section 13. SDR and LoRa stay apart
 (asked again on 2026-11-20: never together).
@@ -285,7 +287,7 @@ A Cargo workspace under `crates/` (the plan's section 4 lists all eight;
 a crate is added in the phase that needs it):
 
 - `sdr-core` — `Source` trait (`read`, `tune`, `set_gain`,
-  `lost_samples`) and `Iq` samples; `clip` (samples at full scale); `generator` (seeded tones, gated bursts, noise; `Code`s: carriers keyed pulse by pulse with 20 µs edges, `Code::ev1527` a remote — the demo presses one at 433.95 MHz every 7 s from 3.5 s; a tone beyond its band is not heard, as a receiver's filters keep it out), `file` (raw IQ
+  `lost_samples`) and `Iq` samples; `clip` (samples at full scale); `generator` (seeded tones, gated bursts, noise; `Code`s: carriers keyed pulse by pulse with 20 µs edges, `Code::ev1527` a remote — the demo presses one at 433.95 MHz every 7 s from 3.5 s; `Code::mode_s` Mode S frames, keyed hard — the demo's aircraft at 1090 MHz, 738DE0 `DEMO1`, four frames a second; a code's pulses come round its period; a tone beyond its band is not heard, as a receiver's filters keep it out), `file` (raw IQ
   formats, looping), `pace` (real-time playback, `Clock` trait), `rate`
   (`RateMeter`), `units` (parse/format Hz), `bands` (`band_at`: the name of the band a
   frequency is in, from a table compiled in), `frame` (`SpectrumFrame`: dBFS
@@ -367,12 +369,21 @@ a crate is added in the phase that needs it):
   `window` (`WIDTH_HZ`, `holds`, `center`: 433.92 MHz, a window chosen,
   or the band's middle), `timeline` (`Timeline`: the decoder's positions
   against the stream's samples, through gaps), `repeats` (`Repeats`: a
-  transmission's copies within 1 s are one message), `bridge` (`Feed`:
-  the reader's end, `hand` without waiting, counting what is left out,
-  `hand_waiting` for snapshots; `run`: narrows each `Piece` to its
-  window, writes `rtl_433`'s input, a thread per `rtl_433` reads its
-  lines; `DecoderUpdate`; a new window or band starts it afresh; `Spawn`,
-  `spawn_rtl433`; `MISSING` ends the bridge).
+  transmission's copies within 1 s are one message), `adsb` (`hears`:
+  the band centred on 1090 MHz; `frame`: `crc24`, `Frame` — DF 17, 18
+  whole; `me`: `report`, a frame's `Report` — callsign, altitude,
+  velocity, half a position; `cpr`: `position` of an even and an odd
+  half; `demod`: `Demodulator`, the search on powers, the first pulse
+  first, the noise a median of every 16th sample's power, a frame read
+  in magnitudes at fractions of a sample; `Adsb`: frames to `Message`s
+  of `MODEL` "ADS-B", their JSON rtl_433's kind), `bridge` (`Feed`: the
+  reader's end, `hand` without waiting, counting what is left out,
+  `hand_waiting` for snapshots, nothing handed that no decoder hears;
+  `run`: ADS-B in the thread itself for the band of 1090 MHz, else
+  narrows each `Piece` to its window, writes `rtl_433`'s input, a thread
+  per `rtl_433` reads its lines; `Decoder`, `DecoderUpdate` — `Off`
+  without `rtl_433`; a new window or band starts it afresh; `Spawn`,
+  `spawn_rtl433`, optional; `MISSING` leaves ADS-B going).
 - `sdr-tui` — `app` (state, keys and the `Command`s they ask of the
   source; no drawing), `ui` (frame of the interface, `render_text`),
   `axis` (`TimeAxis`: the wall clock's columns on round times, their
@@ -601,7 +612,9 @@ a crate is added in the phase that needs it):
   copy of each read with `try_send` and leaves out what it has no room
   for (counted, and told as `Behind`); the narrowing is the bridge's
   thread's, the decoding `rtl_433`'s process. Nothing is handed while
-  the panorama sweeps. `rtl_433` is told its window once, as it starts;
+  the panorama sweeps. The band chooses the decoder: centred on 1090
+  MHz, ADS-B in the bridge's thread, and `rtl_433` is ended; elsewhere
+  `rtl_433`'s window. `rtl_433` is told its window once, as it starts;
   another window or band starts a new one. A message's start is placed
   by its position in the samples the decoder was given (`Timeline`),
   never by when its line came; a transmission's copies are one message.
@@ -683,6 +696,7 @@ Measured on the dev Mac (Apple Silicon), release build:
 | The novelty detector on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, PR #41's build and PR #42's side by side, twice, each with a fresh `--db`) | nothing measurable: spectrum (`--keys 1`) 39 and 38% before, 38 and 38% with it; log (`--keys 5`) 27 and 27% before, 27 and 28% with it. Judging some 60 events a second against a day's history (the demo above) is in the same noise |
 | The strip's novelty on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, `smoke.py --keys 2`, PR #43's build and PR #44's side by side, twice, each on a copy of one database made "yesterday": some 25–65 channels with something new) | nothing measurable: 26 and 25% of a core before, 26 and 26% with the marks and the yellow columns |
 | The decoders' bridge on the CM4 (`bench-on-device.sh`, at full clock) | the bridge (narrowing, 16-bit pairs, the pipe) **39 ns a sample = 9.4%** of a core at 2.4 MS/s with the window off the band's middle; the downconverter alone 35.4 ns for it, **27.9 with the window in the middle** (nothing turned: the usual `--center 433.92M`), 57.8 for a 200 kHz band (86 before the filters' eight lanes), 17.9 for a narrow one (23.5). Tried and not taken, as they gained nothing there: the samples' parts apart with fused multiply-adds in vectors, four phasors, one pass for both parts. `rtl_433` itself on the window some 3% of a core. Live on the CM4, 160×45, 15 s, PR #46's build and PR #47's side by side, twice: `capture-433.cu8` looped, screen 8 (`--keys 8`) **41–42%** of a core against 24% with `--no-rtl433` and 24% before; the spectrum (`--keys 1`) 55% against 37 and 37–38%. The generator: screen 8 52% against 34 (30 before: its remote costs some 4), the spectrum 64 against 46 (43). By thread, live: the reader 22–23 → 25% (the copy it hands over), the bridge's 14%, `rtl_433` 3% — a light load runs at the governor's lower clock. `rtl_433` over `capture-433.cu8` at the whole 2.4 MS/s: 0.98 s of a core for its 10 s. On the Mac the bridge is 7 ns a sample |
+| The ADS-B decoder on the CM4 (`bench-on-device.sh sdr-decode bench_adsb`, the demo at 1090 MHz, full clock) | **7.3 ns a sample = 1.7%** of a core at 2.4 MS/s: 45 at first, 23.6 with the first pulse looked at alone, 7.3 with powers instead of magnitudes in the search. On the Mac 1.4 ns |
 | Static aarch64 binary from CI | 6.4 MB with the `rtl_433` bridge; 6.0 MB with the novelty detector; 5.9 MB with the mesh's database; 5.7 MB with the mesh client; 5.3 MB with periodicity; 5.1 MB before (4.8 before the `toml` crate, 2.4 before SQLite) |
 
 Before phasors and the noise table the generator took 70% of a CM4 core:

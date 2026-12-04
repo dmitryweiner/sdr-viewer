@@ -357,6 +357,26 @@ from 3.5 s on, which `rtl_433` reads as a `Generic-Remote`:
 sdr-viewer --snapshot 160x45 --screen 8 --secs 12   # its two presses
 ```
 
+**ADS-B.** Tuned to 1090 MHz (`f 1090M`, `--center 1090M`; the band's
+centre within a tenth of the rate of it, at 2 MS/s or more), the
+decoders' screen hears aircraft instead: the app's own decoder of Mode
+S extended squitters reads the whole band, and `rtl_433` is silent
+there. A row an aircraft, by its address (`738de0`), says what its
+frames told, each as last told: the callsign, the barometric altitude,
+the speed and track over the ground (or the airspeed and heading), the
+climb, and the position, from an even and an odd frame within 10 s. No
+distance yet: the app's own position comes with GPS. The messages are
+kept like `rtl_433`'s. ADS-B is decoded with `--no-rtl433` too. The
+generator has an aircraft at 1090 MHz, `DEMO1`, four frames a second:
+
+```sh
+sdr-viewer --center 1090M --snapshot 160x45 --screen 8 --secs 5
+```
+
+On the user's uConsole, with the antenna it has, two minutes at 1090
+MHz (gain 40 and 49.6 dB) brought no frame at all: an aircraft wants an
+antenna for 1090 MHz and a sky the walls do not hide.
+
 ### Saving an event's samples
 
 The app holds the last 30 s of samples in memory (`--iq-buffer SECS`;
@@ -572,7 +592,8 @@ the events. `--screen 6` with `--mesh` prints the Meshtastic pulse after
 `meshtasticd` does not answer. `--screen 7` prints the panorama after
 `--secs` of sweeping (`--sweep`, or the band around `--center`), and how
 many pieces it took. `--screen 8` waits for `rtl_433` to decode the
-`--secs` and lists its messages in the stream's time.
+`--secs` and lists its messages in the stream's time — ADS-B's at
+`--center 1090M`.
 
 On the uConsole: take the static `aarch64` binary from the CI artifact
 `sdr-viewer-aarch64`. The first run on a device is the
