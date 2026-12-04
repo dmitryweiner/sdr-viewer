@@ -157,6 +157,11 @@ request gets no run: open a draft one to get a binary.
   waits for port 4403; `off` stops it and cuts the power.
 - `scripts/hs-probe.sh` — the first 480M probe with `rtl_sdr`/`rtl_test`;
   kept as a cross-check against librtlsdr.
+- `scripts/find-pagers.py FILE --center FREQ [--above 15] [--only FREQ]
+  [--text]` — pagers in a `cu8` recording: every channel that comes up
+  narrowed, FM-demodulated and handed to multimon-ng (POCSAG, FLEX);
+  prints per channel what decoded and the addresses, the texts only
+  with `--text`. Python 3 with numpy, so on the device too.
 - `scripts/novelty-yesterday.py DB [--days 1] [--listened-min 40]` —
   moves what a check's database holds back by whole days and makes every
   band listened to 40 minutes long, so the next run within an hour of
