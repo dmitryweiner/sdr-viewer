@@ -7,6 +7,7 @@ pub mod frame;
 pub mod generator;
 pub mod pace;
 pub mod rate;
+pub mod rds;
 pub mod ring;
 mod rng;
 pub mod source;

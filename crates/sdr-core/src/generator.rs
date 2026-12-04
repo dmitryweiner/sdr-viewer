@@ -1,8 +1,11 @@
 //! A synthetic source: tones, bursts and keyed codes over Gaussian noise,
 //! fully repeatable.
 
+use std::sync::LazyLock;
+
 use num_complex::Complex64;
 
+use crate::rds;
 use crate::rng::SplitMix64;
 use crate::source::{Iq, Source, SourceError, SourceInfo};
 
@@ -75,7 +78,54 @@ impl Fm {
             deviation_hz: 3_000.0,
         }
     }
+
+    /// A broadcast station sending RDS, all the time: ±75 kHz, its MPX
+    /// one cycle of its groups, looped.
+    pub fn rds(freq_hz: f64, level_dbfs: f32, mpx: Vec<f32>) -> Self {
+        Fm {
+            freq_hz,
+            level_dbfs,
+            first_s: 0.0,
+            period_s: mpx.len() as f64 / f64::from(MPX_RATE),
+            sound: mpx,
+            sound_rate: MPX_RATE,
+            deviation_hz: 75_000.0,
+        }
+    }
 }
+
+/// The rate of a station's MPX: a tenth of 2.4 MS/s.
+pub const MPX_RATE: u32 = 240_000;
+
+/// The demo's two broadcast stations, tuned to 100 MHz: one with a
+/// RadioText, one with its name alone, as many stations send.
+pub const DEMO_STATIONS: [(f64, rds::Station); 2] = [
+    (
+        99.6e6,
+        rds::Station {
+            pi: 0x4DE0,
+            pty: 10,
+            name: "SDR DEMO",
+            radiotext: Some("sdr-viewer demo station"),
+        },
+    ),
+    (
+        100.4e6,
+        rds::Station {
+            pi: 0x4DE1,
+            pty: 3,
+            name: "SDR NEWS",
+            radiotext: None,
+        },
+    ),
+];
+
+/// Their MPX, worked out once: a cycle is 400 000 samples each.
+static DEMO_MPX: LazyLock<Vec<Vec<f32>>> = LazyLock::new(|| {
+    (DEMO_STATIONS.iter())
+        .map(|(_, station)| rds::mpx(station, MPX_RATE))
+        .collect()
+});
 
 /// A remote's pulses rise and fall over this long, as a transmitter's
 /// do: keyed hard, they would splash over a hundred kilohertz around it.
@@ -195,7 +245,8 @@ impl GeneratorConfig {
     /// a burst repeating every 2.04 s (the plan's periodicity example), a
     /// remote pressed every 7 s within the window `rtl_433` hears; tuned
     /// to 1090 MHz, an aircraft; tuned to 144.8 MHz, an APRS station
-    /// beaconing every 10 s.
+    /// beaconing every 10 s; tuned to 100 MHz, two broadcast stations
+    /// sending RDS.
     pub fn demo() -> Self {
         GeneratorConfig {
             sample_rate: 2_400_000,
@@ -220,7 +271,15 @@ impl GeneratorConfig {
                 Code::ev1527(433_950_000.0, -45.0, DEMO_REMOTE, 3.5, 7.0),
                 Code::mode_s(1090e6, -30.0, &DEMO_AIRCRAFT, 0.6, 1.0),
             ],
-            fm: vec![Fm::aprs_demo(144.8e6, -40.0, 2.5, 10.0)],
+            fm: [Fm::aprs_demo(144.8e6, -40.0, 2.5, 10.0)]
+                .into_iter()
+                .chain(
+                    DEMO_STATIONS
+                        .iter()
+                        .zip(DEMO_MPX.iter())
+                        .map(|((freq_hz, _), mpx)| Fm::rds(*freq_hz, -30.0, mpx.clone())),
+                )
+                .collect(),
             seed: 1,
         }
     }
@@ -585,6 +644,33 @@ mod tests {
         let peak = beacon.sound.iter().fold(0f32, |peak, s| peak.max(s.abs()));
         assert!((0.99..=1.0).contains(&peak), "{peak}");
         assert!(GeneratorConfig::demo().fm.contains(&beacon));
+    }
+
+    #[test]
+    fn the_demo_s_broadcast_stations_are_at_99_6_and_100_4_mhz() {
+        let demo = GeneratorConfig::demo();
+        let stations: Vec<&Fm> = demo
+            .fm
+            .iter()
+            .filter(|fm| fm.deviation_hz == 75e3)
+            .collect();
+        let freqs: Vec<f64> = stations.iter().map(|fm| fm.freq_hz).collect();
+        assert_eq!(freqs, [99.6e6, 100.4e6]);
+        // A cycle of 19 groups, looped from the start.
+        assert!((stations[0].period_s - 19.0 * 104.0 / rds::BIT_RATE).abs() < 1e-9);
+        assert_eq!(stations[0].first_s, 0.0);
+        // Tuned there: two carriers, ±75 kHz wide at most.
+        let mut generator = Generator::new(GeneratorConfig {
+            noise_dbfs: None,
+            tones: vec![],
+            codes: vec![],
+            ..demo
+        });
+        generator.tune(100e6).unwrap();
+        let samples = take(&mut generator, 240_000);
+        let power = power(&samples);
+        let expected = 2.0 * 10f64.powf(-3.0);
+        assert!((power - expected).abs() < 1e-4, "{power}");
     }
 
     fn tone(freq_hz: f64, level_dbfs: f32) -> Tone {
