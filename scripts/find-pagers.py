@@ -100,11 +100,20 @@ def sounds(raw, rate, center, freqs):
         y = np.concatenate(part)
         step_rad = np.angle(y[1:] * np.conj(y[:-1]))
         freq = step_rad * out_rate / (2 * np.pi)
-        # The channel's offset let go, over a second.
-        kernel = np.ones(int(out_rate)) / int(out_rate)
-        freq -= np.convolve(freq, kernel, mode="same")
+        # The channel's offset let go: the mean of the second around.
+        freq -= running_mean(freq, int(out_rate))
         sound = np.clip(freq / 6000.0 * 32767, -32768, 32767).astype("<i2")
         yield freqs[index], sound, out_rate
+
+
+def running_mean(x, width):
+    """The mean of the `width` values around each, by cumulative sums: a
+    convolution of a second's taps took minutes a channel on the CM4."""
+    sums = np.concatenate([[0.0], np.cumsum(x)])
+    at = np.arange(len(x))
+    low = np.clip(at - width // 2, 0, len(x))
+    high = np.clip(at + width - width // 2, 0, len(x))
+    return (sums[high] - sums[low]) / (high - low)
 
 
 def decode(sound):
