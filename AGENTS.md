@@ -21,18 +21,25 @@ Phases of the plan (its section 14 has the detail):
 | 4 Accumulators | done: the spectral density (screen 4) and the channel strip (screen 2) were tried by the user on the air on the device and approved (2026-11-14) — with what that trial asked for: the detector's stuck events fixed, the receiver's spike kept off the strip, `X` twice on the strip and on the log, the band's name in the spectrum's header. Periodicity (screen 3, and the period in the strip's rows), built as the user decided (the plan's section 12), was tried by them on the air and "works well" (2026-11-15); its tab was then moved right after the channels', which it reads (it was screen 4, the density 3) |
 | 5 Meshtastic | done (2026-11-20), every part tried and approved by the user on the device. `meshtasticd` runs on the device's LoRa radio and the node is set up (`docs/hardware.md`, section 6); the user's decisions for the app are in the plan's section 12. Built: the client (`sdr-mesh`) and the pulse (`--mesh`, screen 6), tried by the user on the device (2026-11-15); what that trial asked for is built (the plan's section 12: the reminder to start `meshtasticd`, the axis on top with the time of day, the pulse stepping at once, no dots where the app was not listening, `s` `a` `m`; PR #32, merged into #31's branch) and the user found it "working great" (2026-11-20). On `main` (PR #31). The node's own row as the user decided (2026-11-20): what the node hands the app alone is a dim mark, not heard; what it sends of its own a tick in its colour, its own count of it in the card (PR #34, seen working by the user on the device, ticks too; merged). The mesh's packets in the database, as the user decided: `events.db` layout 2, on by default with `--mesh`, the pulse starting with the last day of it (PR #35, the history seen by the user on the device; merged). Texts, telemetry and positions as the user decided: the card's battery, airtime, position and distance, the feed of texts under the list; with what the user asked after seeing it on the device: `X` twice erases every node (layout 3 keeps when), and the feed has the selected node's texts alone (PR #36, "works great"; merged) |
 | 6 Sweep and novelty | alerts and recording on an event done (2026-12-03), as the user decided (the plan's section 12), and checked by the user on the device ("functionality checked"): the rules of `alerts.toml`, the status line and the tone (PR #38); `!` on the strip and the log appends a rule (#39); recording the event's own band, narrowed, no wider than the rule's, with the limit and 4 at once (#40); `!` again removes a rule, `R` twice makes it record, `R` once stops it, the strip marks `!` and `!R` (#41) — all merged. The novelty detector as the user decided (2026-12-03): the log's marks (`✦`, "N new", `n`; layout 4 of `events.db`) — PR #42, merged, tried by the user on the device with `novelty-yesterday.py` ("works beautifully"; nothing new on the air yet: it needs a second day at the same hours); the strip's marks (`✦`, yellow columns, `n`) — PR #44, merged (2026-12-03); with #43 between them (a channel's alert rules found by its centre, after the user could not remove a rule made in the log). The panorama as the user decided (2026-12-03): the sweep and the screen — PR #45, merged, tried by the user on the device with the receiver ("works great"); the range keys (`f`, `[` `]`) — PR #46, merged ("works awesome"). **Phase 6 done** (2026-12-03) |
-| 7 Decoders | started (2026-12-03): the user's decisions are in the plan's section 12 ("The decoders") — the `rtl_433` bridge on a 250 kHz window, screen 8 as devices with their ticks and a feed, the messages in `events.db` for 7 days, the log's mark; then ADS-B. The first pull request, the bridge with screen 8 in memory and `d`, is merged (PR #47). The user heard nothing decoded on the air (2026-12-04); on the same 150 s the bridge read tyres' sensors where `rtl_433` on the whole band read nothing (the recording `air-433-150s.cu8`; PR #48, merged). The messages in `events.db` (layout 5): PR #49; the log's mark: PR #50, branched from #49's — merged; ADS-B: PR #51, merged. A car's tyres as one row and a transmission two decoders read as one message, as the user decided after a morning on the air (2026-12-04): PR #52. AIS through AIS-catcher, as the user decided: PR #53, with #52 — both merged; the user tried AIS live on the device: "ships decode excellently" (2026-12-04) |
+| 7 Decoders | started (2026-12-03): the user's decisions are in the plan's section 12 ("The decoders") — the `rtl_433` bridge on a 250 kHz window, screen 8 as devices with their ticks and a feed, the messages in `events.db` for 7 days, the log's mark; then ADS-B. The first pull request, the bridge with screen 8 in memory and `d`, is merged (PR #47). The user heard nothing decoded on the air (2026-12-04); on the same 150 s the bridge read tyres' sensors where `rtl_433` on the whole band read nothing (the recording `air-433-150s.cu8`; PR #48, merged). The messages in `events.db` (layout 5): PR #49; the log's mark: PR #50, branched from #49's — merged; ADS-B: PR #51, merged. A car's tyres as one row and a transmission two decoders read as one message, as the user decided after a morning on the air (2026-12-04): PR #52. AIS through AIS-catcher, as the user decided: PR #53, with #52 — both merged; the user tried AIS live on the device: "ships decode excellently" (2026-12-04). APRS through direwolf, as the user decided: PR #54; nothing on the air at 144.800 MHz in 32 minutes, checked on the generator's station |
 | 8 | not started |
 
-Next: the next decoder. AIS (PR #53, with #52's cars, merged) works
+Next: the user tries PR #54 (APRS) on the device: nothing was heard at
+144.800 MHz in 32 minutes there (2026-12-04), so the generator's
+`N0CALL-9` is its check until a station is in reach. Then the next
+decoder (POCSAG, RDS — section 7.1): ask the user first, a ready-made
+decoder first. AIS (PR #53, with #52's cars, merged) works
 live on the device, by the user's word (2026-12-04). ADS-B (PR #51) heard nothing
 at 1090 MHz with the antenna there (2026-12-04): it is checked on the
 generator's aircraft until an antenna for 1090 MHz. Then the next
 decoder (APRS, POCSAG, RDS — section 7.1): ask the user first, and offer
 a ready-made decoder before an own one. `rtl_433` is installed on the
 device (25.02) and on the Mac (25.12); AIS-catcher on the device (0.70,
-its `.deb`) and on the Mac only as a build in a session's scratchpad —
-`live_ais` needs it on the `PATH`.
+its `.deb`) and on the Mac (built from source in
+`~/.local/src/AIS-catcher`, the binary in `~/.local/bin`, linked from
+`/opt/homebrew/bin`); direwolf on the device (Debian's 1.7) and on the
+Mac (Homebrew's 1.8.1). The user allows installing whatever is needed,
+on the Mac and on the device (2026-12-04).
 Open questions are in the plan's section 13. SDR and LoRa stay apart
 (asked again on 2026-11-20: never together).
 
@@ -75,13 +82,15 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
 - With any source `rtl_433` (when installed) decodes a 250 kHz window of
   the band for screen 8; `--no-rtl433` runs none. At `--center 162M`
   AIS-catcher (when installed) decodes AIS instead, `--no-rtl433` or
-  not; at `--center 1090M` the app's own ADS-B. `--snapshot 160x45
+  not; at `--center 144.8M` direwolf APRS (the generator's `N0CALL-9`
+  every 10 s from 2.5 s); at `--center 1090M` the app's own ADS-B. `--snapshot 160x45
   --screen 8 --secs 12` waits for it and lists what it decoded (the
   generator's remote: at 3.5 and 10.5 s).
 - `cargo test -p sdr-decode -- --ignored --nocapture live_` — the demo
   through the bridge to the `rtl_433` installed (one message a press),
   and `testdata/tpms433.cu8`, a tyre's sensor from the air, and
-  `testdata/ais162.cu8` through AIS-catcher, four ships;
+  `testdata/ais162.cu8` through AIS-catcher, four ships, and the
+  generator's APRS station through direwolf;
   `cargo test --release -p sdr-decode -- --ignored --nocapture bench_` —
   the bridge's cost a sample (`cat` in place of `rtl_433`).
 - `cargo run --release -- --mesh[=HOST[:PORT]]` — the Meshtastic pulse
@@ -133,6 +142,13 @@ request gets no run: open a draft one to get a binary.
 - `scripts/sdr-viewer-rx.sh ARGS` — on the device: `high` for as long as
   `sdr-viewer --rtlsdr ARGS` runs, then back, however the app exits; a
   running `meshtasticd` is stopped meanwhile and started again after.
+- `scripts/rec-iq.sh FREQ GAIN SECS FILE` — on the device: the
+  receiver's samples with `rtl_sdr`, 2.4 MS/s `cu8`, the hub at 480M
+  meanwhile (the keyboard dead); refuses while `meshtasticd` runs.
+  Record beside a signal, not centred on it (the receiver's spike).
+- `scripts/listen-aprs.sh FREQ GAIN SECS OUT` — on the device: `rtl_fm`
+  into direwolf for SECS, the hub at 480M meanwhile; every packet's
+  monitored and log lines to OUT.
 - `scripts/lora.sh on|off|status` — on the device (root for on and off;
   without it the script refuses): LoRa power (GPIO 16), the SPI1 overlay
   if missing (fails if `spidev1.0` does not come), systemd's give-up of
@@ -170,7 +186,14 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-04 (afternoon) `sdr-viewer` there is PR #53's build,
+  Since 2026-12-04 (evening) `sdr-viewer` there is PR #54's build
+  (APRS: its `--center 144.8M --snapshot --screen 8 --secs 15` there
+  decoded the generator's `N0CALL-9` at 3.290 and 13.285 s with
+  direwolf 1.7, no configuration left in `/tmp`); PR #53's is
+  `sdr-viewer.before-aprs`. `air-144-120s.cu8` there is 120 s at
+  144.800 MHz, gain 40, centred on the channel (no packet), and
+  `aprs-30min.txt` what `listen-aprs.sh 144.8M 40 1800` brought: none.
+  Before, `sdr-viewer` there was PR #53's build,
   with #52's (AIS: its `--snapshot --screen 8 --secs 60` of
   `air-162-60s.cu8` there read 214 messages of 44 ships); PR #52's is
   `sdr-viewer.before-ais` (cars: on a copy of the user's `events.db`,
@@ -304,7 +327,7 @@ A Cargo workspace under `crates/` (the plan's section 4 lists all eight;
 a crate is added in the phase that needs it):
 
 - `sdr-core` — `Source` trait (`read`, `tune`, `set_gain`,
-  `lost_samples`) and `Iq` samples; `clip` (samples at full scale); `generator` (seeded tones, gated bursts, noise; `Code`s: carriers keyed pulse by pulse with 20 µs edges, `Code::ev1527` a remote — the demo presses one at 433.95 MHz every 7 s from 3.5 s; `Code::mode_s` Mode S frames, keyed hard — the demo's aircraft at 1090 MHz, 738DE0 `DEMO1`, four frames a second; a code's pulses come round its period; a tone beyond its band is not heard, as a receiver's filters keep it out), `file` (raw IQ
+  `lost_samples`) and `Iq` samples; `clip` (samples at full scale); `generator` (seeded tones, gated bursts, noise; `Code`s: carriers keyed pulse by pulse with 20 µs edges, `Code::ev1527` a remote — the demo presses one at 433.95 MHz every 7 s from 3.5 s; `Code::mode_s` Mode S frames, keyed hard — the demo's aircraft at 1090 MHz, 738DE0 `DEMO1`, four frames a second; a code's pulses come round its period; `Fm`: a carrier frequency-modulated by a sound, `Fm::aprs_demo` the demo's APRS station `N0CALL-9` at 144.8 MHz, every 10 s from 2.5 s — `aprs-demo.s16`, a packet's sound from direwolf's `gen_packets`; a tone beyond its band is not heard, as a receiver's filters keep it out), `file` (raw IQ
   formats, looping), `pace` (real-time playback, `Clock` trait), `rate`
   (`RateMeter`), `units` (parse/format Hz), `bands` (`band_at`: the name of the band a
   frequency is in, from a table compiled in), `frame` (`SpectrumFrame`: dBFS
@@ -405,7 +428,15 @@ a crate is added in the phase that needs it):
   datagrams; `Decoder` (`name`, `program`), `DecoderUpdate` — `Off`
   without `rtl_433`; a new window or band starts it afresh; `Launch`
   (decoder, window, rate, arguments) to a `Spawn`, `spawn_decoders`;
-  `MISSING` leaves ADS-B going), `ais` (`hears`: both channels in the
+  `MISSING` leaves ADS-B going; `Launch::dir`, where a decoder is
+  started), `aprs` (`hears`: 144.800 MHz in the band at a multiple of
+  24 kS/s; `Fm`: the receiver's offset let go, the phase's step as
+  16-bit sound, ±6 kHz full scale; `CONFIG` and `args`: sound from
+  stdin, none out, no ports, `LOGFILE /dev/stdout`, written by the
+  bridge as a file of the session's own in the temp directory and
+  removed after; `Lines`: the monitored line and the log's CSV line make
+  a `Message` of `MODEL` "APRS", by the station's or the object's name,
+  not placed), `ais` (`hears`: both channels in the
   band at a multiple of 96 kS/s; `args`: the rtl_tcp input, `LOSSLESS`,
   each message a datagram of JSON, `-X off`; `HEADER`, the rtl_tcp
   greeting; `parse`: a ship's fields, its JSON rtl_433's kind, of
@@ -639,10 +670,13 @@ a crate is added in the phase that needs it):
 - The decoders' bridge never holds reception up: the reader hands it a
   copy of each read with `try_send` and leaves out what it has no room
   for (counted, and told as `Behind`); the narrowing is the bridge's
-  thread's, the decoding `rtl_433`'s or AIS-catcher's process. Nothing
+  thread's (and the FM demodulation for direwolf), the decoding
+  `rtl_433`'s, AIS-catcher's or direwolf's process. Nothing
   is handed while the panorama sweeps. The band chooses the decoder:
   centred on 1090 MHz, ADS-B in the bridge's thread, and `rtl_433` is
-  ended; holding 162 MHz's two channels, AIS-catcher; elsewhere
+  ended; holding 162 MHz's two channels, AIS-catcher; holding 144.800
+  MHz, direwolf (AIS-catcher's and direwolf's messages, as they tell no
+  position in what they were given, are of when they came); elsewhere
   `rtl_433`'s window. `rtl_433` is told its window once, as it starts;
   another window or band starts a new one. A message's start is placed
   by its position in the samples the decoder was given (`Timeline`),
@@ -733,6 +767,7 @@ Measured on the dev Mac (Apple Silicon), release build:
 | The novelty detector on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, PR #41's build and PR #42's side by side, twice, each with a fresh `--db`) | nothing measurable: spectrum (`--keys 1`) 39 and 38% before, 38 and 38% with it; log (`--keys 5`) 27 and 27% before, 27 and 28% with it. Judging some 60 events a second against a day's history (the demo above) is in the same noise |
 | The strip's novelty on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, `smoke.py --keys 2`, PR #43's build and PR #44's side by side, twice, each on a copy of one database made "yesterday": some 25–65 channels with something new) | nothing measurable: 26 and 25% of a core before, 26 and 26% with the marks and the yellow columns |
 | The decoders' bridge on the CM4 (`bench-on-device.sh`, at full clock) | the bridge (narrowing, 16-bit pairs, the pipe) **39 ns a sample = 9.4%** of a core at 2.4 MS/s with the window off the band's middle; the downconverter alone 35.4 ns for it, **27.9 with the window in the middle** (nothing turned: the usual `--center 433.92M`), 57.8 for a 200 kHz band (86 before the filters' eight lanes), 17.9 for a narrow one (23.5). Tried and not taken, as they gained nothing there: the samples' parts apart with fused multiply-adds in vectors, four phasors, one pass for both parts. `rtl_433` itself on the window some 3% of a core. Live on the CM4, 160×45, 15 s, PR #46's build and PR #47's side by side, twice: `capture-433.cu8` looped, screen 8 (`--keys 8`) **41–42%** of a core against 24% with `--no-rtl433` and 24% before; the spectrum (`--keys 1`) 55% against 37 and 37–38%. The generator: screen 8 52% against 34 (30 before: its remote costs some 4), the spectrum 64 against 46 (43). By thread, live: the reader 22–23 → 25% (the copy it hands over), the bridge's 14%, `rtl_433` 3% — a light load runs at the governor's lower clock. `rtl_433` over `capture-433.cu8` at the whole 2.4 MS/s: 0.98 s of a core for its 10 s. On the Mac the bridge is 7 ns a sample |
+| APRS on the CM4 (generator at `--center 144.8M`, 160×45, 15 s, PR #53's build and PR #54's side by side, twice) | screen 8 (`--keys 8`) **42–43%** of a core with direwolf, against 48–50% for #53's, which ran `rtl_433`'s window at 144.8 MHz; the spectrum (`--keys 1`) 55% against 61–62%. direwolf 1.7 alone over 120 s of sound at 24 kS/s, unpaced: 3.0 s of a core, 2.5%. On the Mac the app played at 144.8 MHz, screen 8: 21% |
 | AIS on the CM4 (`air-162-60s.cu8` looped at `--center 162M`, 160×45, 15 s, PR #52's build and PR #53's side by side, twice) | screen 8 (`--keys 8`) **31%** of a core with AIS-catcher, against 41–43% for #52's, which ran `rtl_433`'s window at 162 MHz; the spectrum (`--keys 1`) 38–39% against 54–55%. AIS-catcher alone over the minute at 96 kS/s, unpaced: 1.8 s of a core for 60 s, 3%. The snapshot of the minute: 1.3 s on the Mac |
 | The ADS-B decoder on the CM4 (`bench-on-device.sh sdr-decode bench_adsb`, the demo at 1090 MHz, full clock) | **7.3 ns a sample = 1.7%** of a core at 2.4 MS/s: 45 at first, 23.6 with the first pulse looked at alone, 7.3 with powers instead of magnitudes in the search. On the Mac 1.4 ns. Live on the CM4 (generator, 160×45, 15 s, screen 8, twice): at `--center 1090M` **39%** of a core with ADS-B, against 50–51% for PR #50's build there, which ran `rtl_433`'s window at 1090 MHz and turned the phasors of carriers beyond the band; at 433.92 MHz 53–55% |
 | Static aarch64 binary from CI | 6.4 MB with the `rtl_433` bridge; 6.0 MB with the novelty detector; 5.9 MB with the mesh's database; 5.7 MB with the mesh client; 5.3 MB with periodicity; 5.1 MB before (4.8 before the `toml` crate, 2.4 before SQLite) |
@@ -821,4 +856,10 @@ measure on the device, the Mac's numbers do not scale.
   no `-X` connects to aiscatcher.org's hub (only a local SDR's messages
   would go there); `-X off` always. Read a new tool's log for
   connections it makes.
+- **direwolf keeps 99 characters of its configuration's name** and
+  reads the rest of a longer `-c` path as missing: macOS's temp
+  directory alone is 49. It is started in the directory of its file.
+- **A recording to look at a channel is not centred on it.** The first
+  two minutes at 144.800 MHz were recorded centred there, the channel
+  on the receiver's spike; `rtl_fm` tunes beside it by itself.
 - **zsh**: `"$H:path"` applies a modifier to `$H`; write `"${H}:path"`.

@@ -400,6 +400,22 @@ Kept like `rtl_433`'s. In Haifa a minute at 162 MHz (gain 40 dB) brought
 sdr-viewer air-162.cu8 --rate 2.4M --center 162M --snapshot 160x45 --screen 8 --secs 60
 ```
 
+**APRS.** With 144.800 MHz in the band (`f 144.8M`, `--center 144.8M`;
+at a multiple of 24 kS/s, as 2.4 MS/s is), the screen hears radio
+amateurs' packets through [direwolf](https://github.com/wb2osz/direwolf)
+(`sudo apt install direwolf`). The app narrows the channel to 24 kS/s,
+takes the receiver's own offset out, demodulates FM and hands direwolf
+the sound; direwolf's own network ports stay off. A row a station, by
+its callsign (an object or an item by its name): speed, course,
+altitude and comment, the position; in the feed also the path the
+packet came by and the station's software. A packet shows as soon as it
+ends. The generator has a station at 144.8 MHz, `N0CALL-9`, beaconing
+every 10 s from 2.5 s:
+
+```sh
+sdr-viewer --center 144.8M --snapshot 160x45 --screen 8 --secs 15
+```
+
 ### Saving an event's samples
 
 The app holds the last 30 s of samples in memory (`--iq-buffer SECS`;
