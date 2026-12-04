@@ -113,6 +113,13 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Deletes every message: `X` twice on the decoders' screen. The
+    /// events and the sessions stay. Returns how many went.
+    pub fn erase_decoded(&mut self) -> Result<u64, StoreError> {
+        let removed = self.connection.execute("DELETE FROM decoded", [])?;
+        Ok(removed as u64)
+    }
+
     /// How many messages there are in all.
     pub fn decoded_count(&self) -> Result<u64, StoreError> {
         let count: i64 = self
@@ -163,6 +170,23 @@ mod tests {
             .collect();
         assert_eq!(starts, [3_000, 2_000]);
         assert_eq!(store.decoded_since(UNIX_EPOCH, 1).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn erasing_deletes_every_message_and_none_of_the_events() {
+        let mut store = Store::in_memory().unwrap();
+        let earlier = store.begin_session(noon(), &source()).unwrap();
+        store.add_decoded(earlier, &[tyre(1_000)]).unwrap();
+        let session = store
+            .begin_session(noon() + Duration::from_secs(60), &source())
+            .unwrap();
+        store
+            .add_decoded(session, &[tyre(1_000), tyre(2_000)])
+            .unwrap();
+        store.add_events(session, &[event(500, 12.0)]).unwrap();
+        assert_eq!(store.erase_decoded().unwrap(), 3);
+        assert_eq!(store.decoded_count().unwrap(), 0);
+        assert_eq!(store.count().unwrap(), 1);
     }
 
     #[test]

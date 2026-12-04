@@ -16,8 +16,12 @@ Installed on the device since, with the user's permission: `rtl-sdr`
 2.7.26 from the Meshtastic repository (section 6); `rtl-433` 25.02
 (2026-12-03, for phase 7's bridge; it brought SoapySDR's modules, whose
 udev rules are for other receivers' USB ids, not the RTL-SDR's, and a
-modprobe file that blacklists `hackrf`). `sudo` works without
-a password there.
+modprobe file that blacklists `hackrf`); AIS-catcher 0.70 (2026-12-04,
+the project's `.deb` for Debian 13 arm64, for AIS: it added
+`/etc/udev/rules.d/rtl-sdr.rules` and `51-hydrasdr.rules`,
+`libairspyhf1` and `libpq5`); `direwolf` 1.7 (2026-12-04, Debian's,
+for APRS). Since 2026-12-04 the user allows installing whatever the
+work needs. `sudo` works without a password there.
 
 ## 1. System
 

@@ -621,14 +621,16 @@ impl Session {
                 }
             }
         }
+        // Before they are written: a message of them may come back before
+        // the write returns.
+        let next = piece.first + piece.samples.len() as u64;
+        self.written_to.store(next, Ordering::Release);
         match &mut self.input {
             Input::Pipe(input) => input.write_all(bytes)?,
             Input::Tcp(stream) => stream.write_all(bytes)?,
         }
         self.written += out.len() as u64;
-        let next = piece.first + piece.samples.len() as u64;
         self.next = Some(next);
-        self.written_to.store(next, Ordering::Relaxed);
         Ok(())
     }
 
@@ -701,7 +703,7 @@ impl Place {
 
     /// The stream's time written to: for a message without a place.
     fn now(&self) -> Duration {
-        let sample = self.written_to.load(Ordering::Relaxed);
+        let sample = self.written_to.load(Ordering::Acquire);
         Duration::from_secs_f64(sample as f64 / self.stream_rate)
     }
 }
@@ -779,18 +781,22 @@ fn read<T>(
             status
         }
     };
+    // Ended by the app: what it says is nobody's, and what it started may
+    // hold its errors open long after.
+    let Some(status) = status else {
+        return;
+    };
     let last_error = last_error.join().ok().flatten();
     let name = decoder.program();
     match status {
-        None => {}
-        Some(Ok(status)) if status.success() => {}
-        Some(Ok(status)) => {
+        Ok(status) if status.success() => {}
+        Ok(status) => {
             let why = last_error.map_or(String::new(), |line| format!(": {line}"));
             tell(DecoderUpdate::Stopped(format!(
                 "{name} ended ({status}){why}"
             )));
         }
-        Some(Err(err)) => tell(DecoderUpdate::Stopped(format!("{name}: {err}"))),
+        Err(err) => tell(DecoderUpdate::Stopped(format!("{name}: {err}"))),
     }
 }
 
@@ -993,7 +999,9 @@ mod tests {
     /// AIS-catcher of its own: a thread that takes its samples from the
     /// port its arguments name, and once it has `expected` bytes of them
     /// sends their count as a ship's MMSI to the port for its messages;
-    /// its process, which waits to be ended, is `sh`'s.
+    /// its process, which waits to be ended, is `sh`'s, with a `sleep` of
+    /// its own that keeps its errors open after `sh` is killed — as
+    /// Ubuntu's `sh` does even with `sleep` alone.
     fn fake_ais(
         expected: usize,
         started: Sender<Launch>,
@@ -1022,7 +1030,7 @@ mod tests {
                     .unwrap();
             });
             let child = Command::new("sh")
-                .args(["-c", "sleep 60"])
+                .args(["-c", "sleep 60; true"])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
@@ -1033,6 +1041,7 @@ mod tests {
 
     #[test]
     fn on_162_mhz_ais_catcher_hears_the_band_narrowed_to_its_rate() {
+        let began = std::time::Instant::now();
         let (started, launches) = mpsc::channel();
         // 0.1 s at 96 kS/s, four bytes a sample.
         let spawn = fake_ais(38_400, started);
@@ -1064,8 +1073,10 @@ mod tests {
         // Placed at the end of what it was given, not where it began.
         assert_eq!(messages[0].start, Duration::from_millis(100));
         assert!(!messages[0].placed);
-        // Ended by the app, it is no failure.
+        // Ended by the app, it is no failure, and nothing of it is waited
+        // for: not what it left running.
         assert_eq!(updates.len(), 2, "{updates:?}");
+        assert!(began.elapsed() < Duration::from_secs(20));
     }
 
     #[test]

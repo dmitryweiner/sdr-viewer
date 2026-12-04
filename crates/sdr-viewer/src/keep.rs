@@ -87,6 +87,11 @@ pub fn keep_events(
                         events.clear();
                         store.erase(session).map_err(failed)?;
                     }
+                    Told::EraseDecoded => {
+                        store.add_decoded(session, &decoded).map_err(failed)?;
+                        decoded.clear();
+                        store.erase_decoded().map_err(failed)?;
+                    }
                     Told::Band(listening) => {
                         let (from, low, high) =
                             (wall(listening.from_ms), listening.low_hz, listening.high_hz);
@@ -372,6 +377,39 @@ mod tests {
         let starts: Vec<SystemTime> = kept.decoded.iter().map(|stored| stored.start).collect();
         assert_eq!(starts, [noon() - DAY / 24 + Duration::from_secs(1)]);
         assert_eq!(kept.decoded[0].message, tyre(1_000));
+        drop(kept.events);
+        kept.writer.join().unwrap();
+        assert!(notices.try_recv().is_err());
+    }
+
+    #[test]
+    fn erasing_the_decoders_deletes_their_messages_before_it_and_no_event() {
+        let dir = TempDir::new("erase-decoded");
+        let path = dir.0.join("events.db");
+        let (updates, notices) = sync_channel(8);
+        let kept = keep_events(&path, &source(), noon() - DAY / 24, updates.clone()).unwrap();
+        let told = vec![Told::Decoded(tyre(1_000)), Told::Event(event(1_000, 12.0))];
+        kept.events.send(told).unwrap();
+        drop(kept.events);
+        kept.writer.join().unwrap();
+
+        let kept = keep_events(&path, &source(), noon(), updates.clone()).unwrap();
+        assert_eq!(kept.decoded.len(), 1);
+        let told = vec![
+            Told::Decoded(tyre(2_000)),
+            Told::EraseDecoded,
+            Told::Decoded(tyre(3_000)),
+        ];
+        kept.events.send(told).unwrap();
+        drop(kept.events);
+        kept.writer.join().unwrap();
+
+        let kept = keep_events(&path, &source(), noon() + DAY / 24, updates.clone()).unwrap();
+        let starts: Vec<u128> = (kept.decoded.iter())
+            .map(|stored| stored.message.start.as_millis())
+            .collect();
+        assert_eq!(starts, [3_000]);
+        assert_eq!(kept.history.len(), 1);
         drop(kept.events);
         kept.writer.join().unwrap();
         assert!(notices.try_recv().is_err());
