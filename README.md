@@ -180,7 +180,14 @@ the frequency under it was above the detector's threshold (`busy 4.1%`).
 `m` starts the picture afresh; `Space` holds it still.
 
 On the signal log (`5`) — one row per signal the detector found: when it
-began, how long it lasted, where, how wide, how strong:
+began, how long it lasted, where, how wide, how strong, and after that
+who sent it when a decoder read it (`Toyota d78481b0`: a message of
+screen 8 that began within 100 ms of when the event began, in its band
+or within 10 kHz of it; earlier runs' too, with the database). A signal
+on the band's very centre is lost in the receiver's own spike there, an
+event that lasts as long as the reception: to see the sensors of 433.92
+MHz as events of their own, receive off it (`--center 434.2M`; `rtl_433`
+still hears 433.92):
 
 | Key | What |
 |---|---|

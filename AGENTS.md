@@ -21,12 +21,13 @@ Phases of the plan (its section 14 has the detail):
 | 4 Accumulators | done: the spectral density (screen 4) and the channel strip (screen 2) were tried by the user on the air on the device and approved (2026-11-14) — with what that trial asked for: the detector's stuck events fixed, the receiver's spike kept off the strip, `X` twice on the strip and on the log, the band's name in the spectrum's header. Periodicity (screen 3, and the period in the strip's rows), built as the user decided (the plan's section 12), was tried by them on the air and "works well" (2026-11-15); its tab was then moved right after the channels', which it reads (it was screen 4, the density 3) |
 | 5 Meshtastic | done (2026-11-20), every part tried and approved by the user on the device. `meshtasticd` runs on the device's LoRa radio and the node is set up (`docs/hardware.md`, section 6); the user's decisions for the app are in the plan's section 12. Built: the client (`sdr-mesh`) and the pulse (`--mesh`, screen 6), tried by the user on the device (2026-11-15); what that trial asked for is built (the plan's section 12: the reminder to start `meshtasticd`, the axis on top with the time of day, the pulse stepping at once, no dots where the app was not listening, `s` `a` `m`; PR #32, merged into #31's branch) and the user found it "working great" (2026-11-20). On `main` (PR #31). The node's own row as the user decided (2026-11-20): what the node hands the app alone is a dim mark, not heard; what it sends of its own a tick in its colour, its own count of it in the card (PR #34, seen working by the user on the device, ticks too; merged). The mesh's packets in the database, as the user decided: `events.db` layout 2, on by default with `--mesh`, the pulse starting with the last day of it (PR #35, the history seen by the user on the device; merged). Texts, telemetry and positions as the user decided: the card's battery, airtime, position and distance, the feed of texts under the list; with what the user asked after seeing it on the device: `X` twice erases every node (layout 3 keeps when), and the feed has the selected node's texts alone (PR #36, "works great"; merged) |
 | 6 Sweep and novelty | alerts and recording on an event done (2026-12-03), as the user decided (the plan's section 12), and checked by the user on the device ("functionality checked"): the rules of `alerts.toml`, the status line and the tone (PR #38); `!` on the strip and the log appends a rule (#39); recording the event's own band, narrowed, no wider than the rule's, with the limit and 4 at once (#40); `!` again removes a rule, `R` twice makes it record, `R` once stops it, the strip marks `!` and `!R` (#41) — all merged. The novelty detector as the user decided (2026-12-03): the log's marks (`✦`, "N new", `n`; layout 4 of `events.db`) — PR #42, merged, tried by the user on the device with `novelty-yesterday.py` ("works beautifully"; nothing new on the air yet: it needs a second day at the same hours); the strip's marks (`✦`, yellow columns, `n`) — PR #44, merged (2026-12-03); with #43 between them (a channel's alert rules found by its centre, after the user could not remove a rule made in the log). The panorama as the user decided (2026-12-03): the sweep and the screen — PR #45, merged, tried by the user on the device with the receiver ("works great"); the range keys (`f`, `[` `]`) — PR #46, merged ("works awesome"). **Phase 6 done** (2026-12-03) |
-| 7 Decoders | started (2026-12-03): the user's decisions are in the plan's section 12 ("The decoders") — the `rtl_433` bridge on a 250 kHz window, screen 8 as devices with their ticks and a feed, the messages in `events.db` for 7 days, the log's mark; then ADS-B. The first pull request, the bridge with screen 8 in memory and `d`, is merged (PR #47). The user heard nothing decoded on the air (2026-12-04); on the same 150 s the bridge read tyres' sensors where `rtl_433` on the whole band read nothing (the next row's recording) |
+| 7 Decoders | started (2026-12-03): the user's decisions are in the plan's section 12 ("The decoders") — the `rtl_433` bridge on a 250 kHz window, screen 8 as devices with their ticks and a feed, the messages in `events.db` for 7 days, the log's mark; then ADS-B. The first pull request, the bridge with screen 8 in memory and `d`, is merged (PR #47). The user heard nothing decoded on the air (2026-12-04); on the same 150 s the bridge read tyres' sensors where `rtl_433` on the whole band read nothing (the recording `air-433-150s.cu8`; PR #48, merged). The messages in `events.db` (layout 5): PR #49; the log's mark: PR #50, branched from #49's |
 | 8 | not started |
 
-Next: the user tries the bridge on the device (screen 8 on the air at
-433.92 MHz); then the messages in `events.db`, then the log's mark, then
-ADS-B — as the plan's section 12 ("The decoders") has it. `rtl_433` is
+Next: the user tries #49 and #50 on the device (screen 8's history after
+a restart, the log's marks); then ADS-B, the first own decoder — its
+look is not decided: ask the user first, as the plan's section 12
+("The decoders") has it. `rtl_433` is
 installed on the device (25.02) and on the Mac (25.12).
 Open questions are in the plan's section 13. SDR and LoRa stay apart
 (asked again on 2026-11-20: never together).
@@ -245,7 +246,10 @@ touching USB.
   of 6 transmissions there, all tyres' pressure sensors (Toyota, Citroen,
   Renault, Hyundai-VDO) at 433.90–433.93 MHz; `rtl_433` on the whole
   2.4 MHz of it read none — the LPD hopper. `testdata/tpms433.cu8` is
-  cut from it.
+  cut from it. Centred on 433.92 the tyres are part of the receiver's
+  spike's event; received at `--center 434.2M` for 150 s (PR #50's
+  build, 2026-12-04) 13 messages of 11 tyres came, 9 on events of their
+  own (`--snapshot --screen 8` names each one's event).
 - `~/sdr-viewer-check/capture-433.cu8` — 10 s at 433.92 MHz, 2.4 MS/s,
   gain 30 dB, antenna on: LPD433 activity over a −71 dBFS floor. The
   detector finds 915 events in it (824 before PR #24, which stopped an
@@ -376,7 +380,12 @@ a crate is added in the phase that needs it):
   `axis_ui`, `decoders` (`DecodersView`: the devices, each one's ticks
   of the last day and last message, the feed in time order, the link,
   `behind_s`, the selection; `load_history`, earlier runs' messages with
-  their wall-clock times; `summary`, `id_of`), `decoders_ui`,
+  their wall-clock times; `summary`, `id_of`), `decoders_ui`, and in
+  `log` the decoders' messages as marks of its events (`on_decoded`,
+  `load_decoded`, `decoded_of`; `decoded_in`: begun within 100 ms of
+  when the event began — not anywhere in a longer one — and within 10
+  kHz of its band, on the wall clock with a database, the stream's
+  without),
   `alerts` (`AlertsView`: the rules, those whose band holds a
   channel's or an event's centre (`covering`; which of them `!` and `R`
   act on — the narrow ones first — is `App::rules_at`), what `!` and `R`
@@ -598,7 +607,9 @@ a crate is added in the phase that needs it):
   never by when its line came; a transmission's copies are one message.
   With a database the bridge's thread hands each message to the events'
   writer (`Kept::Decoded`, in the session, by stream time) before the
-  interface; `X` twice on the log does not erase them.
+  interface; `X` twice on the log does not erase them. The log marks an
+  event with a message by when and where both began (`decoded_in`); the
+  marks are worked out as the log is drawn, never kept.
 - The app transmits nothing on the mesh: it asks `meshtasticd` for its
   configuration and sends heartbeats, nothing else. Nothing of the
   protobuf messages leaves `sdr-mesh`: the interface gets plain types,

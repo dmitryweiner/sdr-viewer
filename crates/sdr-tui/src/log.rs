@@ -1,13 +1,48 @@
-//! The signal log's state: the detector's events, filtered and sorted.
+//! The signal log's state: the detector's events, filtered and sorted,
+//! and what the decoders read of them.
 
 use std::cmp::Reverse;
 use std::collections::VecDeque;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use sdr_decode::Message;
 use sdr_detect::{Event, Verdict};
+
+use crate::decoders::id_of;
 
 /// Ended events kept in memory; older ones leave the list.
 pub const MAX_EVENTS: usize = 10_000;
+
+/// A decoder's message is of an event when it began within this long of
+/// when the event began — the detector's frame is 10 ms, the decoder's
+/// package begins where it finds the first pulse — and within this far
+/// of its band. Not anywhere in a longer event: on the air the
+/// receiver's spike, on from the start, would have taken every tyre's
+/// sensor near the band's centre.
+pub const DECODED_SLACK: Duration = Duration::from_millis(100);
+pub const DECODED_SLACK_HZ: f64 = 10_000.0;
+
+/// The decoders' messages the log keeps to mark its events with.
+const MAX_DECODED: usize = 10_000;
+
+/// Whether a message that began at `when` at `hz` is of `event`, which
+/// began at `event_when` by the same clock.
+pub fn decoded_in(event: &Event, event_when: Duration, when: Duration, hz: f64) -> bool {
+    let band = event.low_hz - DECODED_SLACK_HZ..=event.high_hz + DECODED_SLACK_HZ;
+    let from = event_when.saturating_sub(DECODED_SLACK);
+    band.contains(&hz) && (from..=event_when + DECODED_SLACK).contains(&when)
+}
+
+/// A message as the log marks an event with it.
+#[derive(Debug, Clone, PartialEq)]
+struct Decoded {
+    /// When it began: since 1970 when the log has the wall clock, in the
+    /// stream when it has not.
+    when: Duration,
+    freq_hz: f64,
+    /// Who sent it: "Toyota d78481b0".
+    name: String,
+}
 
 /// The level filter as the log starts, and how far the keys move it.
 pub const DEFAULT_MIN_ABOVE_DB: f32 = 10.0;
@@ -92,6 +127,8 @@ pub struct LogView {
     held: Option<(Vec<(Logged, bool)>, usize)>,
     /// Events the filter passes that ended while the list was held.
     arrived: usize,
+    /// What the decoders read, in the order it began.
+    decoded: VecDeque<Decoded>,
 }
 
 impl Default for LogView {
@@ -105,6 +142,7 @@ impl Default for LogView {
             sort: Sort::Time,
             held: None,
             arrived: 0,
+            decoded: VecDeque::new(),
         }
     }
 }
@@ -136,6 +174,63 @@ impl LogView {
             self.ended.push_front(logged);
         }
         self.trim();
+    }
+
+    /// Takes in a message of this run's stream a decoder read.
+    pub fn on_decoded(&mut self, message: &Message) {
+        let when = match self.clock {
+            Some(clock) => since_1970(clock.stream_start + message.start),
+            None => message.start,
+        };
+        self.keep_decoded(when, message);
+    }
+
+    /// Takes in messages of earlier runs, each with when it began: only
+    /// with the wall clock, which their events are on.
+    pub fn load_decoded(&mut self, history: impl IntoIterator<Item = (SystemTime, Message)>) {
+        if self.clock.is_some() {
+            for (start, message) in history {
+                self.keep_decoded(since_1970(start), &message);
+            }
+        }
+    }
+
+    fn keep_decoded(&mut self, when: Duration, message: &Message) {
+        let Some(freq_hz) = message.freq_hz else {
+            return;
+        };
+        let name = format!("{} {}", message.device.model, id_of(&message.device));
+        let place = self.decoded.partition_point(|decoded| decoded.when <= when);
+        let name = name.trim_end().to_string();
+        self.decoded.insert(
+            place,
+            Decoded {
+                when,
+                freq_hz,
+                name,
+            },
+        );
+        if self.decoded.len() > MAX_DECODED {
+            self.decoded.pop_front();
+        }
+    }
+
+    /// Who a decoder heard in the event of `row`, if anyone.
+    pub fn decoded_of(&self, row: &Row) -> Option<&str> {
+        let event_when = match (self.clock, row.at) {
+            (Some(_), Some(at)) => since_1970(at),
+            (None, _) => row.event.start,
+            (Some(_), None) => return None,
+        };
+        let from = event_when.saturating_sub(DECODED_SLACK);
+        let first = self.decoded.partition_point(|decoded| decoded.when < from);
+        let until = event_when + DECODED_SLACK;
+        let mut near = self.decoded.range(first..);
+        near.find(|decoded| {
+            decoded.when <= until
+                && decoded_in(row.event, event_when, decoded.when, decoded.freq_hz)
+        })
+        .map(|decoded| decoded.name.as_str())
     }
 
     /// Takes in events that have ended.
@@ -349,6 +444,10 @@ impl LogView {
     }
 }
 
+fn since_1970(time: SystemTime) -> Duration {
+    time.duration_since(UNIX_EPOCH).unwrap_or_default()
+}
+
 pub fn is_new(event: &Event) -> bool {
     event.novelty == Some(Verdict::New)
 }
@@ -453,6 +552,87 @@ pub(crate) mod tests {
             above_floor_db: above,
             novelty: None,
         }
+    }
+
+    /// What a decoder read: a device `start_ms` into the stream at
+    /// `khz` above 433 MHz.
+    fn decoded(model: &str, start_ms: u64, khz: f64) -> sdr_decode::Message {
+        let line = format!(
+            r#"{{"model" : "{model}", "id" : "d78481b0", "freq" : {} }}"#,
+            433.0 + khz / 1e3
+        );
+        let (_, mut message) = sdr_decode::rtl433::parse(&line).unwrap();
+        message.start = Duration::from_millis(start_ms);
+        message
+    }
+
+    fn names(log: &LogView) -> Vec<Option<String>> {
+        let rows = log.rows();
+        rows.iter()
+            .map(|row| log.decoded_of(row).map(String::from))
+            .collect()
+    }
+
+    #[test]
+    fn an_event_is_marked_with_what_was_decoded_in_its_time_and_band() {
+        let mut log = LogView::default();
+        // The newest first: a burst at 433.300 MHz from 1.000 to 1.300 s,
+        // another at 433.100 MHz beside it, one later.
+        log.on_events([
+            event(1_000, 300, 300.0, 20.0),
+            event(1_020, 300, 100.0, 20.0),
+            event(5_000, 50, 300.0, 20.0),
+        ]);
+        log.on_decoded(&decoded("Toyota", 1_009, 300.0));
+        let toyota = Some("Toyota d78481b0".to_string());
+        assert_eq!(names(&log), [None, None, toyota.clone()]);
+        // Within 10 kHz of its band, and 100 ms of when it began.
+        log.on_decoded(&decoded("Remote", 5_080, 312.0));
+        assert_eq!(
+            names(&log),
+            [Some("Remote d78481b0".into()), None, toyota.clone()]
+        );
+        // Too far in frequency or in time: no mark.
+        log.on_decoded(&decoded("Far", 5_000, 320.0));
+        log.on_decoded(&decoded("Late", 1_421, 100.0));
+        assert_eq!(names(&log)[1], None);
+        // An event still on is marked too.
+        log.set_open(vec![event(9_000, 400, 200.0, 20.0)]);
+        log.on_decoded(&decoded("Sensor", 9_050, 200.0));
+        assert_eq!(names(&log)[0], Some("Sensor d78481b0".into()));
+    }
+
+    #[test]
+    fn a_message_that_began_long_after_its_event_did_is_not_of_it() {
+        // The receiver's spike on the band's centre, on from the start:
+        // a tyre's sensor over it, two minutes on, is not what it was.
+        let mut log = LogView::default();
+        log.set_open(vec![event(0, 150_000, 920.0, 30.0)]);
+        log.on_decoded(&decoded("Toyota", 22_436, 910.0));
+        assert_eq!(names(&log), [None]);
+    }
+
+    #[test]
+    fn with_the_wall_clock_earlier_runs_events_are_marked_by_their_messages() {
+        let mut log = LogView::default();
+        log.set_clock(WallClock {
+            stream_start: noon(),
+            utc_offset_s: 0,
+        });
+        let yesterday = noon() - Duration::from_secs(86_400);
+        log.load_history([(yesterday, event(0, 200, 300.0, 20.0))]);
+        log.load_decoded([(
+            yesterday + Duration::from_millis(30),
+            decoded("Toyota", 99_999, 300.0),
+        )]);
+        // This run's: by the stream's time on the wall clock.
+        log.on_events([event(2_000, 200, 300.0, 20.0)]);
+        log.on_decoded(&decoded("Citroen", 2_050, 300.0));
+        let expected = [
+            Some("Citroen d78481b0".into()),
+            Some("Toyota d78481b0".into()),
+        ];
+        assert_eq!(names(&log), expected);
     }
 
     #[test]

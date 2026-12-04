@@ -365,9 +365,9 @@ impl Reception {
         app.decoders.set_stream_start(started);
         let (store_tx, writer, judge) = match kept.transpose()? {
             Some(kept) => {
-                let decoded = kept.decoded.into_iter();
-                app.decoders
-                    .load_history(decoded.map(|stored| (stored.start, stored.message)));
+                let decoded: Vec<_> = (kept.decoded.into_iter())
+                    .map(|stored| (stored.start, stored.message))
+                    .collect();
                 // With a database the log speaks in the time of day, and
                 // starts with what earlier runs found.
                 app.log.set_clock(WallClock {
@@ -377,6 +377,10 @@ impl Reception {
                 let history = kept.history.into_iter();
                 app.log
                     .load_history(history.map(|stored| (stored.start, stored.event)));
+                // The decoders' messages, on their screen and as the marks
+                // of the log's events, after the clock they are on.
+                app.log.load_decoded(decoded.iter().cloned());
+                app.decoders.load_history(decoded);
                 // And what is new is told by what was usual.
                 let judge = Judge::new(kept.usual, started, &source.info());
                 (Some(kept.events), Some(kept.writer), Some(judge))
