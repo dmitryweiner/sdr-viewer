@@ -21,7 +21,6 @@ centre the power-weighted middle of the 12 kHz around that peak.
 import argparse
 import re
 import subprocess
-import sys
 
 import numpy as np
 
@@ -85,13 +84,15 @@ def sounds(raw, rate, center, freqs):
     out_rate = out_len * rate / BLOCK
     step = BLOCK // 2
     shifts = [int(round((freq - center) / rate * BLOCK)) for freq in freqs]
+    # Each channel's bins, its own middle first, as the inverse FFT
+    # wants them.
+    around = np.concatenate([np.arange(out_len // 2), np.arange(-out_len // 2, 0)])
+    bins = [(around + shift) % BLOCK for shift in shifts]
     parts = [[] for _ in freqs]
     for start in range(0, total - BLOCK, step):
         spectrum = np.fft.fft(samples(raw, start, BLOCK))
         for index, shift in enumerate(shifts):
-            moved = np.roll(spectrum, -shift)
-            kept = np.concatenate([moved[: out_len // 2], moved[-out_len // 2 :]])
-            y = np.fft.ifft(kept)
+            y = np.fft.ifft(spectrum[bins[index]])
             # The shift's phase at the block's start, so blocks join.
             y *= np.exp(-2j * np.pi * shift * start / BLOCK)
             parts[index].append(y[out_len // 4 : 3 * out_len // 4])
@@ -130,7 +131,7 @@ def main():
         found = [(args.only, 0.0)]
     else:
         found = channels(raw, args.rate, args.center, args.above)
-    print(f"{args.file}: {seconds:.0f} s, {len(found)} channels")
+    print(f"{args.file}: {seconds:.0f} s, {len(found)} channels", flush=True)
     levels = dict(found)
     for freq, sound, _ in sounds(raw, args.rate, args.center, [f for f, _ in found]):
         lines = [line for line in decode(sound) if re.match(r"(POCSAG|FLEX)", line)]
@@ -138,12 +139,12 @@ def main():
         addresses = sorted(set(re.findall(r"Address:\s*(\d+)", "\n".join(lines))))
         print(
             f"  {freq / 1e6:9.4f} MHz  +{levels[freq]:4.1f} dB  {len(lines):4} decoded"
-            + (f"  {' '.join(kinds)}  addresses {' '.join(addresses[:12])}" if lines else "")
+            + (f"  {' '.join(kinds)}  addresses {' '.join(addresses[:12])}" if lines else ""),
+            flush=True,
         )
         if args.text:
             for line in lines:
                 print("    " + line)
-    sys.stdout.flush()
 
 
 if __name__ == "__main__":
