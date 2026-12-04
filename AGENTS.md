@@ -26,12 +26,12 @@ Phases of the plan (its section 14 has the detail):
 
 Next: the user tries RDS (PR #57) on the device, `--center 101M
 --gain 1` (Haifa's stations overload the receiver above some 5 dB).
-The pager search (PR #56): five recordings of 90 s around the busiest
-transmitters of 138–175 and 400–470 MHz are in `~/sdr-viewer-check/`
-on the device (`vhf-*.cu8`, `uhf-*.cu8`), `find-pagers.py` run over
-them; with pagers found, ask the user how POCSAG is to be built (which
-channel, how it is chosen, whether its texts are kept); with none,
-say so. AIS (PR #53, with #52's cars, merged) works live on the
+The pager search (PR #56) found one pager: POCSAG 1200 at 166.350 MHz,
+one alphanumeric page in 90 s (`vhf-167.cu8` on the device). Ask the
+user how POCSAG is to be built before any code: how much traffic there
+is first (a longer listen at 166.35 MHz), how its channel is chosen
+(the band, a window, every channel that comes up), and whether its
+texts — people's messages — are shown and kept. AIS (PR #53, with #52's cars, merged) works live on the
 device, by the user's word (2026-12-04). ADS-B (PR #51) heard nothing
 at 1090 MHz with the antenna there, APRS (PR #54) nothing at 144.800
 MHz in 32 minutes (2026-12-04): they are checked on the generator's
