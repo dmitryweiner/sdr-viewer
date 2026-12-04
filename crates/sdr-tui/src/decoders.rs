@@ -9,7 +9,7 @@
 use std::collections::VecDeque;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use sdr_decode::bridge::DecoderUpdate;
+use sdr_decode::bridge::{Decoder, DecoderUpdate};
 use sdr_decode::{Device, Message};
 
 use crate::axis::TimeAxis;
@@ -27,14 +27,15 @@ pub const MAX_FEED: usize = 200;
 /// its reading every minute or so.
 const FIRST_SCALE: usize = 2;
 
-/// Whether the bridge hears, and where.
+/// Whether a decoder hears, which and where.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Link {
-    /// No bridge: `--no-rtl433`.
+    /// `rtl_433` is not run (`--no-rtl433`), and the band is not ADS-B's.
     Off,
     /// Started; it has not said where it hears yet.
     Starting,
     Listening {
+        decoder: Decoder,
         center_hz: f64,
         rate: f64,
     },
@@ -49,6 +50,9 @@ pub struct DeviceRow {
     times: VecDeque<u64>,
     pub last: Message,
     pub last_heard: u64,
+    /// What its messages said, each field as last told: an aircraft
+    /// tells its callsign, its altitude and its speed in frames apart.
+    pub said: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone)]
@@ -92,9 +96,18 @@ impl DecodersView {
 
     pub fn on_update(&mut self, update: DecoderUpdate) {
         match update {
-            DecoderUpdate::Listening { center_hz, rate } => {
-                self.link = Link::Listening { center_hz, rate };
+            DecoderUpdate::Listening {
+                decoder,
+                center_hz,
+                rate,
+            } => {
+                self.link = Link::Listening {
+                    decoder,
+                    center_hz,
+                    rate,
+                };
             }
+            DecoderUpdate::Off => self.link = Link::Off,
             DecoderUpdate::Behind { lost_s } => self.behind_s = lost_s,
             DecoderUpdate::Stopped(why) => self.link = Link::Stopped(why),
             DecoderUpdate::Message(message) => self.on_message(message),
@@ -128,6 +141,7 @@ impl DecodersView {
                     times: VecDeque::new(),
                     last: message.clone(),
                     last_heard: at,
+                    said: Vec::new(),
                 });
                 self.devices.last_mut().expect("just pushed")
             }
@@ -144,6 +158,12 @@ impl DecodersView {
         if at >= row.last_heard {
             row.last = message.clone();
             row.last_heard = at;
+            for (name, value) in &message.fields {
+                match row.said.iter_mut().find(|(told, _)| told == name) {
+                    Some((_, kept)) => kept.clone_from(value),
+                    None => row.said.push((name.clone(), value.clone())),
+                }
+            }
         }
         // In the order they began, whatever order they came in.
         let place = self.feed.partition_point(|(time, _)| *time <= at);
@@ -279,9 +299,18 @@ pub fn id_of(device: &Device) -> String {
 
 /// What a message said, short: a reading with its unit ("23.4°C",
 /// "61%", "230 kPa", "batt ok"), anything else as its name and value;
-/// the check of its integrity left out.
+/// the check of its integrity left out. An aircraft's callsign, altitude
+/// and speed first, its place last.
 pub fn summary(fields: &[(String, String)]) -> String {
-    let parts = fields.iter().filter_map(|(name, value)| {
+    let mut fields: Vec<&(String, String)> = fields.iter().collect();
+    fields.sort_by_key(|(name, _)| {
+        FIRST
+            .iter()
+            .position(|first| first == name)
+            .unwrap_or(FIRST.len())
+            + usize::from(PLACE.contains(&name.as_str())) * (FIRST.len() + 1)
+    });
+    let parts = fields.into_iter().filter_map(|(name, value)| {
         if name == "mic" {
             return None;
         }
@@ -291,6 +320,12 @@ pub fn summary(fields: &[(String, String)]) -> String {
         }
         if name == "humidity" {
             return Some(format!("{value}%"));
+        }
+        if name == "flight" {
+            return Some(value.clone());
+        }
+        if PLACE.contains(&name.as_str()) {
+            return Some(format!("{value}°"));
         }
         let unit = UNITS
             .iter()
@@ -304,8 +339,24 @@ pub fn summary(fields: &[(String, String)]) -> String {
     parts.collect::<Vec<_>>().join("  ")
 }
 
-/// `rtl_433`'s units, as the ends of its fields' names.
-const UNITS: [(&str, &str); 20] = [
+/// An aircraft's fields that lead a summary, in this order.
+const FIRST: [&str; 6] = [
+    "flight",
+    "altitude_ft",
+    "speed_kt",
+    "track_deg",
+    "airspeed_kt",
+    "heading_deg",
+];
+
+/// And where it is, which ends one.
+const PLACE: [&str; 2] = ["latitude", "longitude"];
+
+/// `rtl_433`'s units, as the ends of its fields' names, and ADS-B's.
+const UNITS: [(&str, &str); 23] = [
+    ("_fpm", " ft/min"),
+    ("_ft", " ft"),
+    ("_kt", " kt"),
     ("_C", "°C"),
     ("_F", "°F"),
     ("_kPa", " kPa"),
@@ -484,10 +535,12 @@ pub(crate) mod tests {
         let mut view = view(0);
         assert_eq!(view.link, Link::Starting);
         let listening = Link::Listening {
+            decoder: Decoder::Rtl433,
             center_hz: 433.92e6,
             rate: 300e3,
         };
         view.on_update(DecoderUpdate::Listening {
+            decoder: Decoder::Rtl433,
             center_hz: 433.92e6,
             rate: 300e3,
         });
@@ -496,6 +549,8 @@ pub(crate) mod tests {
         assert_eq!(view.behind_s, 2);
         view.on_update(DecoderUpdate::Stopped("gone".into()));
         assert_eq!(view.link, Link::Stopped("gone".into()));
+        view.on_update(DecoderUpdate::Off);
+        assert_eq!(view.link, Link::Off);
     }
 
     #[test]
@@ -521,6 +576,41 @@ pub(crate) mod tests {
         assert_eq!(summary(&tyre), "type TPMS  230 kPa  batt low");
         let remote = fields(&[("cmd", "97"), ("tristate", "ZZXX0110ZX0Z")]);
         assert_eq!(summary(&remote), "cmd 97  tristate ZZXX0110ZX0Z");
+    }
+
+    #[test]
+    fn an_aircraft_s_row_says_what_its_frames_told_apart() {
+        let mut view = view(200);
+        let frames = [
+            (10.0, vec![("flight", "ELY027")]),
+            (
+                10.5,
+                vec![
+                    ("altitude_ft", "35000"),
+                    ("latitude", "32.81234"),
+                    ("longitude", "35.01234"),
+                ],
+            ),
+            (
+                11.0,
+                vec![
+                    ("speed_kt", "452"),
+                    ("track_deg", "287"),
+                    ("vertical_rate_fpm", "0"),
+                ],
+            ),
+            (11.5, vec![("altitude_ft", "35025")]),
+        ];
+        for (start_s, fields) in &frames {
+            told(&mut view, message("ADS-B", "738065", *start_s, fields));
+        }
+        let row = view.rows()[0].clone();
+        assert_eq!(
+            summary(&row.said),
+            "ELY027  35025 ft  452 kt  287°  0 ft/min  32.81234°  35.01234°"
+        );
+        // The last message alone said only its altitude.
+        assert_eq!(summary(&row.last.fields), "35025 ft");
     }
 
     #[test]

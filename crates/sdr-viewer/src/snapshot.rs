@@ -55,10 +55,10 @@ pub fn run(
     rules.into_iter().for_each(|rule| pipeline.add_rule(rule));
     // The decoders' screen: rtl_433 decodes what is read, waited for.
     let started = SystemTime::now();
-    let mut decoding = match (screen, rtl433) {
-        (Screen::Decoders, Some(spawn)) => Some(Decoding::start(spawn)),
-        _ => None,
-    };
+    // ADS-B whenever the decoders' screen is asked for, rtl_433 too
+    // unless it is not to be run.
+    let mut decoding = (screen == Screen::Decoders).then(|| Decoding::start(rtl433));
+    let off = matches!(&decoding, Some(decoding) if decoding.off);
     let mut events = Vec::new();
     let mut alerts = Vec::new();
     let wanted = (secs * f64::from(info.sample_rate)) as u64;
@@ -106,7 +106,12 @@ pub fn run(
     app.status.lost = source.lost_samples();
     let decoded = decoding.map(Decoding::finish);
     if let Some(updates) = &decoded {
-        app.decoders = DecodersView::new(decoders::Link::Starting);
+        let link = if off {
+            decoders::Link::Off
+        } else {
+            decoders::Link::Starting
+        };
+        app.decoders = DecodersView::new(link);
         app.decoders
             .set_utc_offset(chrono::Local::now().offset().local_minus_utc());
         app.decoders.set_stream_start(started);
@@ -171,18 +176,27 @@ struct Decoding {
     feed: Feed,
     thread: JoinHandle<()>,
     told: Receiver<DecoderUpdate>,
+    /// Without `rtl_433`.
+    off: bool,
 }
 
 impl Decoding {
-    fn start(spawn: Spawn) -> Self {
+    /// The bridge, with `rtl_433` when `spawn` starts it, or ADS-B alone.
+    fn start(spawn: Option<Spawn>) -> Self {
         let (feed, inlet) = bridge::channel(DECODER_DEPTH);
         let (tell, told) = mpsc::channel();
+        let off = spawn.is_none();
         let thread = std::thread::spawn(move || {
             bridge::run(inlet, spawn, move |update| {
                 let _ = tell.send(update);
             });
         });
-        Decoding { feed, thread, told }
+        Decoding {
+            feed,
+            thread,
+            told,
+            off,
+        }
     }
 
     fn hand(&mut self, samples: &[Iq], first: u64, info: &SourceInfo) {
@@ -217,7 +231,7 @@ fn write_messages(text: &mut String, updates: &[DecoderUpdate], events: &[&Event
     }
     let _ = writeln!(
         text,
-        "rtl_433 decoded {} message{}.",
+        "Decoded {} message{}.",
         messages.len(),
         if messages.len() == 1 { "" } else { "s" }
     );
@@ -717,10 +731,10 @@ mod tests {
         let listed =
             "    0.500 s    433.951 MHz   -48.3 dB  [no event]  Generic-Remote 23100  cmd 97";
         assert!(
-            text.contains(&format!("rtl_433 decoded 1 message.\n{listed}\n")),
+            text.contains(&format!("Decoded 1 message.\n{listed}\n")),
             "{text}"
         );
-        // Not run: off, and nothing listed.
+        // Not run: off, and nothing decoded on 433.92 MHz.
         let generator = Generator::new(GeneratorConfig::demo());
         let screen = Screen::Decoders;
         let text = run(
@@ -734,7 +748,7 @@ mod tests {
         )
         .unwrap();
         assert!(text.contains("rtl_433 is off"), "{text}");
-        assert!(!text.contains("rtl_433 decoded"), "{text}");
+        assert!(text.contains("Decoded 0 messages."), "{text}");
     }
 
     #[test]

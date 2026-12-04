@@ -405,14 +405,12 @@ impl Reception {
                 });
             })
         };
-        // rtl_433 hears a window of the band, by a thread of its own.
-        let (decode, decoder) = if args.no_rtl433 {
-            (None, None)
-        } else {
-            let store = store_tx.clone();
-            let (feed, decoder) = decode::start(DECODER_DEPTH, updates_tx.clone(), store);
-            (Some(feed), Some(decoder))
-        };
+        // The decoders by a thread of their own: rtl_433 hears a window of
+        // the band, ADS-B the band of 1090 MHz.
+        let store = store_tx.clone();
+        let rtl433 = !args.no_rtl433;
+        let (feed, decoder) = decode::start(DECODER_DEPTH, rtl433, updates_tx.clone(), store);
+        let (decode, decoder) = (Some(feed), Some(decoder));
         let sinks = Sinks {
             events: store_tx,
             ring: IqRing::for_seconds(args.iq_buffer, source.info().sample_rate),

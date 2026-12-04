@@ -1,5 +1,6 @@
-//! The decoders' bridge as the app runs it: `rtl_433`, told what it
-//! decoded as `Update::Decoder`, its messages kept with the events.
+//! The decoders' bridge as the app runs it: `rtl_433` and ADS-B, told
+//! what they decoded as `Update::Decoder`, their messages kept with the
+//! events.
 
 use std::sync::mpsc::{Sender, SyncSender};
 use std::thread::JoinHandle;
@@ -8,17 +9,19 @@ use sdr_decode::bridge::{self, DecoderUpdate, Feed};
 
 use crate::reader::{Kept, Update};
 
-/// Starts the bridge's thread, with room for `depth` pieces of samples:
-/// the reader's end of it, and the thread. With a database, every message
-/// goes to its writer too.
+/// Starts the bridge's thread, with room for `depth` pieces of samples,
+/// `rtl_433` too or ADS-B alone: the reader's end of it, and the thread.
+/// With a database, every message goes to its writer too.
 pub fn start(
     depth: usize,
+    rtl433: bool,
     updates: SyncSender<Update>,
     store: Option<Sender<Vec<Kept>>>,
 ) -> (Feed, JoinHandle<()>) {
     let (feed, inlet) = bridge::channel(depth);
+    let spawn = rtl433.then_some(bridge::spawn_rtl433);
     let thread = std::thread::spawn(move || {
-        bridge::run(inlet, bridge::spawn_rtl433, move |update| {
+        bridge::run(inlet, spawn, move |update| {
             pass(update, &updates, store.as_ref());
         });
     });
