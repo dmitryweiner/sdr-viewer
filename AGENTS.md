@@ -199,7 +199,20 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-04 (late) `sdr-viewer` there is PR #55's build (`X`
+  Since 2026-12-04 (evening) `sdr-viewer` there is PR #57's build
+  (RDS: live with the receiver, `sdr-viewer-rx.sh --gain 1 --center
+  101M --snapshot 150x24 --screen 8 --secs 30`, it read six stations,
+  none of the samples at full scale); PR #56's (the panorama's peaks)
+  is `sdr-viewer.before-rds`, and the one before it, PR #55's,
+  `sdr-viewer.before-peaks`. Recordings there for them, all at
+  2.4 MS/s: `fm-101-g1.cu8`, `fm-107-g1.cu8`, `fm-98-g1.cu8` (20 s of
+  the FM band at gain 0.9 at 101.0, 107.0 and 98.6 MHz),
+  `vhf-167.cu8` (90 s at 167.1 MHz, gain 30: the pager at 166.350
+  MHz, one page), `mpx-97.8-20s.s16` (a station's MPX at 171 kS/s, for
+  timing redsea), `sweep-vhf.txt`, `sweep-uhf.txt` (the panoramas of
+  138–175 and 400–470 MHz) and `pagers.txt` (`find-pagers.py` over
+  five recordings; the four with no pager were removed).
+  Before, `sdr-viewer` there was PR #55's build (`X`
   twice on screen 8: with `--db test-x.db`, removed after, two of the
   generator's beacons kept, then `8XX` — "1 device erased"); PR #54's
   is `sdr-viewer.before-erase-decoded`.
@@ -814,6 +827,7 @@ Measured on the dev Mac (Apple Silicon), release build:
 | The strip's novelty on the CM4 (`capture-433.cu8` looped, 160×45, 15 s, `smoke.py --keys 2`, PR #43's build and PR #44's side by side, twice, each on a copy of one database made "yesterday": some 25–65 channels with something new) | nothing measurable: 26 and 25% of a core before, 26 and 26% with the marks and the yellow columns |
 | The decoders' bridge on the CM4 (`bench-on-device.sh`, at full clock) | the bridge (narrowing, 16-bit pairs, the pipe) **39 ns a sample = 9.4%** of a core at 2.4 MS/s with the window off the band's middle; the downconverter alone 35.4 ns for it, **27.9 with the window in the middle** (nothing turned: the usual `--center 433.92M`), 57.8 for a 200 kHz band (86 before the filters' eight lanes), 17.9 for a narrow one (23.5). Tried and not taken, as they gained nothing there: the samples' parts apart with fused multiply-adds in vectors, four phasors, one pass for both parts. `rtl_433` itself on the window some 3% of a core. Live on the CM4, 160×45, 15 s, PR #46's build and PR #47's side by side, twice: `capture-433.cu8` looped, screen 8 (`--keys 8`) **41–42%** of a core against 24% with `--no-rtl433` and 24% before; the spectrum (`--keys 1`) 55% against 37 and 37–38%. The generator: screen 8 52% against 34 (30 before: its remote costs some 4), the spectrum 64 against 46 (43). By thread, live: the reader 22–23 → 25% (the copy it hands over), the bridge's 14%, `rtl_433` 3% — a light load runs at the governor's lower clock. `rtl_433` over `capture-433.cu8` at the whole 2.4 MS/s: 0.98 s of a core for its 10 s. On the Mac the bridge is 7 ns a sample |
 | APRS on the CM4 (generator at `--center 144.8M`, 160×45, 15 s, PR #53's build and PR #54's side by side, twice) | screen 8 (`--keys 8`) **42–43%** of a core with direwolf, against 48–50% for #53's, which ran `rtl_433`'s window at 144.8 MHz; the spectrum (`--keys 1`) 55% against 61–62%. direwolf 1.7 alone over 120 s of sound at 24 kS/s, unpaced: 3.0 s of a core, 2.5%. On the Mac the app played at 144.8 MHz, screen 8: 21% |
+| RDS on the CM4 (`fm-101-g1.cu8` looped at `--center 101M`, 160×45, 15 s, PR #56's build and PR #57's side by side, twice) | screen 8 (`--keys 8`) **39–40%** of a core with the stations in turn, against 42–44% for #56's, which ran `rtl_433`'s window at 101 MHz; the spectrum (`--keys 1`) 51% against 54%. redsea alone over 19.7 s of a station's MPX: 1.08 s at the app's 171 429 S/s (5.5%, it resamples), 0.69 s at its own 171 000 — on the air it read as many groups at either |
 | AIS on the CM4 (`air-162-60s.cu8` looped at `--center 162M`, 160×45, 15 s, PR #52's build and PR #53's side by side, twice) | screen 8 (`--keys 8`) **31%** of a core with AIS-catcher, against 41–43% for #52's, which ran `rtl_433`'s window at 162 MHz; the spectrum (`--keys 1`) 38–39% against 54–55%. AIS-catcher alone over the minute at 96 kS/s, unpaced: 1.8 s of a core for 60 s, 3%. The snapshot of the minute: 1.3 s on the Mac |
 | The ADS-B decoder on the CM4 (`bench-on-device.sh sdr-decode bench_adsb`, the demo at 1090 MHz, full clock) | **7.3 ns a sample = 1.7%** of a core at 2.4 MS/s: 45 at first, 23.6 with the first pulse looked at alone, 7.3 with powers instead of magnitudes in the search. On the Mac 1.4 ns. Live on the CM4 (generator, 160×45, 15 s, screen 8, twice): at `--center 1090M` **39%** of a core with ADS-B, against 50–51% for PR #50's build there, which ran `rtl_433`'s window at 1090 MHz and turned the phasors of carriers beyond the band; at 433.92 MHz 53–55% |
 | Static aarch64 binary from CI | 6.7 MB with ADS-B, AIS and APRS (and the generator's APRS sound, 38 kB); 6.4 MB with the `rtl_433` bridge; 6.0 MB with the novelty detector; 5.9 MB with the mesh's database; 5.7 MB with the mesh client; 5.3 MB with periodicity; 5.1 MB before (4.8 before the `toml` crate, 2.4 before SQLite) |
