@@ -379,9 +379,10 @@ a crate is added in the phase that needs it):
   `behind_s`, the selection; `load_history`, earlier runs' messages with
   their wall-clock times; `summary`, `id_of`), `decoders_ui`, and in
   `log` the decoders' messages as marks of its events (`on_decoded`,
-  `load_decoded`, `decoded_of`; `decoded_in`: within 100 ms of the
-  event's time and 10 kHz of its band, on the wall clock with a
-  database, the stream's without),
+  `load_decoded`, `decoded_of`; `decoded_in`: begun within 100 ms of
+  when the event began — not anywhere in a longer one — and within 10
+  kHz of its band, on the wall clock with a database, the stream's
+  without),
   `alerts` (`AlertsView`: the rules, those whose band holds a
   channel's or an event's centre (`covering`; which of them `!` and `R`
   act on — the narrow ones first — is `App::rules_at`), what `!` and `R`

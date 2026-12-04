@@ -14,9 +14,11 @@ use crate::decoders::id_of;
 pub const MAX_EVENTS: usize = 10_000;
 
 /// A decoder's message is of an event when it began within this long of
-/// the event's time — the detector's frame is 10 ms, the decoder's
+/// when the event began — the detector's frame is 10 ms, the decoder's
 /// package begins where it finds the first pulse — and within this far
-/// of its band.
+/// of its band. Not anywhere in a longer event: on the air the
+/// receiver's spike, on from the start, would have taken every tyre's
+/// sensor near the band's centre.
 pub const DECODED_SLACK: Duration = Duration::from_millis(100);
 pub const DECODED_SLACK_HZ: f64 = 10_000.0;
 
@@ -28,8 +30,7 @@ const MAX_DECODED: usize = 10_000;
 pub fn decoded_in(event: &Event, event_when: Duration, when: Duration, hz: f64) -> bool {
     let band = event.low_hz - DECODED_SLACK_HZ..=event.high_hz + DECODED_SLACK_HZ;
     let from = event_when.saturating_sub(DECODED_SLACK);
-    let to = event_when + event.duration + DECODED_SLACK;
-    band.contains(&hz) && (from..=to).contains(&when)
+    band.contains(&hz) && (from..=event_when + DECODED_SLACK).contains(&when)
 }
 
 /// A message as the log marks an event with it.
@@ -223,7 +224,7 @@ impl LogView {
         };
         let from = event_when.saturating_sub(DECODED_SLACK);
         let first = self.decoded.partition_point(|decoded| decoded.when < from);
-        let until = event_when + row.event.duration + DECODED_SLACK;
+        let until = event_when + DECODED_SLACK;
         let mut near = self.decoded.range(first..);
         near.find(|decoded| {
             decoded.when <= until
@@ -585,8 +586,8 @@ pub(crate) mod tests {
         log.on_decoded(&decoded("Toyota", 1_009, 300.0));
         let toyota = Some("Toyota d78481b0".to_string());
         assert_eq!(names(&log), [None, None, toyota.clone()]);
-        // Within 10 kHz of its band, and 100 ms of its time.
-        log.on_decoded(&decoded("Remote", 5_140, 312.0));
+        // Within 10 kHz of its band, and 100 ms of when it began.
+        log.on_decoded(&decoded("Remote", 5_080, 312.0));
         assert_eq!(
             names(&log),
             [Some("Remote d78481b0".into()), None, toyota.clone()]
@@ -597,8 +598,18 @@ pub(crate) mod tests {
         assert_eq!(names(&log)[1], None);
         // An event still on is marked too.
         log.set_open(vec![event(9_000, 400, 200.0, 20.0)]);
-        log.on_decoded(&decoded("Sensor", 9_200, 200.0));
+        log.on_decoded(&decoded("Sensor", 9_050, 200.0));
         assert_eq!(names(&log)[0], Some("Sensor d78481b0".into()));
+    }
+
+    #[test]
+    fn a_message_that_began_long_after_its_event_did_is_not_of_it() {
+        // The receiver's spike on the band's centre, on from the start:
+        // a tyre's sensor over it, two minutes on, is not what it was.
+        let mut log = LogView::default();
+        log.set_open(vec![event(0, 150_000, 920.0, 30.0)]);
+        log.on_decoded(&decoded("Toyota", 22_436, 910.0));
+        assert_eq!(names(&log), [None]);
     }
 
     #[test]
