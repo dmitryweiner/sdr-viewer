@@ -51,17 +51,39 @@ impl Decimator {
         let taps = self.taps.len();
         let mut at = 0;
         while at + taps <= self.held.len() {
-            let window = &self.held[at..at + taps];
-            let (mut re, mut im) = (0.0f32, 0.0f32);
-            for (sample, tap) in window.iter().zip(&self.taps) {
-                re += sample.re * tap;
-                im += sample.im * tap;
-            }
-            out.push(Iq::new(re, im));
+            out.push(filtered(&self.held[at..at + taps], &self.taps));
             at += self.factor;
         }
         self.held.drain(..at);
     }
+}
+
+/// How many sums a filter's output is gathered in: one sum must wait for
+/// each addition before the next, so the CPU's lanes stood idle. With
+/// these a 200 kHz band took 58 ns a sample on the CM4 instead of 86, 10
+/// on the Mac instead of 21.6. Not taken (2026-12-03), as they gained
+/// nothing on the CM4: the parts of the samples apart in vectors with
+/// fused multiply-adds, four phasors turning the samples, both parts
+/// summed in one pass — the CM4's A72 spends some 10 ns a sample on any
+/// step (`bench_downconverter` built for it with `rust-lld`, AGENTS.md).
+const LANES: usize = 8;
+
+/// The sum of `window` weighted by `taps`, as long as it.
+fn filtered(window: &[Iq], taps: &[f32]) -> Iq {
+    let (mut re, mut im) = ([0.0f32; LANES], [0.0f32; LANES]);
+    let (samples, samples_left) = window.as_chunks::<LANES>();
+    let (weights, weights_left) = taps.as_chunks::<LANES>();
+    for (samples, weights) in samples.iter().zip(weights) {
+        for lane in 0..LANES {
+            re[lane] += samples[lane].re * weights[lane];
+            im[lane] += samples[lane].im * weights[lane];
+        }
+    }
+    for (lane, (sample, tap)) in samples_left.iter().zip(weights_left).enumerate() {
+        re[lane] += sample.re * tap;
+        im[lane] += sample.im * tap;
+    }
+    Iq::new(re.iter().sum(), im.iter().sum())
 }
 
 /// Taps of a third-order CIC filter decimating by `factor`: three moving
@@ -116,8 +138,13 @@ fn sinc_taps(factor: usize) -> Vec<f32> {
 /// `RATE_PER_WIDTH` widths; above `LAST_FACTOR` × 2 a multiple of
 /// `LAST_FACTOR`, so that the second stage has its share.
 pub fn decimation_for(input_rate: u32, width_hz: f64) -> usize {
-    let wanted = (RATE_PER_WIDTH * width_hz).max(MIN_OUTPUT_RATE);
-    let most = (f64::from(input_rate) / wanted).floor().max(1.0) as usize;
+    decimation_to(input_rate, (RATE_PER_WIDTH * width_hz).max(MIN_OUTPUT_RATE))
+}
+
+/// The decimation that keeps the output at `least_rate` at least, out of
+/// `input_rate`; above `LAST_FACTOR` × 2 a multiple of `LAST_FACTOR`.
+pub fn decimation_to(input_rate: u32, least_rate: f64) -> usize {
+    let most = (f64::from(input_rate) / least_rate).floor().max(1.0) as usize;
     if most >= 2 * LAST_FACTOR {
         most / LAST_FACTOR * LAST_FACTOR
     } else {
@@ -144,7 +171,15 @@ impl Downconverter {
     /// For a signal `width_hz` wide at `offset_hz` from the centre of a
     /// band received at `input_rate`.
     pub fn new(input_rate: u32, offset_hz: f64, width_hz: f64) -> Self {
-        let decimation = decimation_for(input_rate, width_hz);
+        Self::with_decimation(input_rate, offset_hz, decimation_for(input_rate, width_hz))
+    }
+
+    /// For a band at `offset_hz` from the centre, at `least_rate` at least.
+    pub fn to_rate(input_rate: u32, offset_hz: f64, least_rate: f64) -> Self {
+        Self::with_decimation(input_rate, offset_hz, decimation_to(input_rate, least_rate))
+    }
+
+    fn with_decimation(input_rate: u32, offset_hz: f64, decimation: usize) -> Self {
         let last = decimation.min(LAST_FACTOR);
         let first = decimation / last;
         let turn = -std::f64::consts::TAU * offset_hz / f64::from(input_rate);
@@ -173,6 +208,14 @@ impl Downconverter {
     /// Takes the next input samples; `out` gets the output samples they
     /// complete.
     pub fn push(&mut self, input: &[Iq], out: &mut Vec<Iq>) {
+        self.between.clear();
+        // A band in the middle needs no turning: on the CM4 turning took
+        // 10 ns a sample of the window's 36.
+        if self.rotation == Iq::new(1.0, 0.0) {
+            self.first.push(input, &mut self.between);
+            self.last.push(&self.between, out);
+            return;
+        }
         self.mixed.clear();
         for sample in input {
             self.mixed.push(sample * self.phasor);
@@ -183,7 +226,6 @@ impl Downconverter {
                 self.since_renormalised = 0;
             }
         }
-        self.between.clear();
         self.first.push(&self.mixed, &mut self.between);
         self.last.push(&self.between, out);
     }
@@ -234,6 +276,33 @@ mod tests {
     }
 
     #[test]
+    fn a_band_keeps_at_least_the_rate_asked_for() {
+        assert_eq!(decimation_to(RATE, 250e3), 8);
+        let ddc = Downconverter::to_rate(RATE, 0.0, 250e3);
+        assert_eq!(ddc.output_rate(), 300_000.0);
+        assert_eq!(decimation_to(1_024_000, 250e3), 4);
+        assert_eq!(decimation_to(2_048_000, 250e3), 8);
+        // A source no faster than that keeps what it has.
+        assert_eq!(decimation_to(250_000, 250e3), 1);
+        assert_eq!(decimation_to(200_000, 250e3), 1);
+    }
+
+    #[test]
+    fn a_band_in_the_middle_comes_out_as_it_is() {
+        let mut ddc = Downconverter::new(RATE, 0.0, 10e3);
+        let out = narrowed(&mut ddc, &tone(1e3, 0.5, 0.1), 16_384);
+        assert!((power(&out) - 0.25).abs() < 0.01, "{}", power(&out));
+        let settled = &out[2_000..];
+        let turn: f64 = settled
+            .windows(2)
+            .map(|pair| f64::from((pair[1] * pair[0].conj()).arg()))
+            .sum::<f64>()
+            / (settled.len() - 1) as f64;
+        let hz = turn / std::f64::consts::TAU * 50_000.0;
+        assert!((hz - 1_000.0).abs() < 1.0, "{hz}");
+    }
+
+    #[test]
     fn the_signal_comes_out_at_zero_at_its_own_level() {
         // A tone 1 kHz above the signal's place at +300 kHz.
         let mut ddc = Downconverter::new(RATE, 300e3, 10e3);
@@ -268,9 +337,17 @@ mod tests {
     #[test]
     #[ignore = "a measurement, not a check"]
     fn bench_downconverter() {
-        for width_hz in [10e3, 200e3] {
+        // A narrow signal, a wide one, and rtl_433's window (to 300 kS/s).
+        let made: [(f64, fn() -> Downconverter); 4] = [
+            (10e3, || Downconverter::new(RATE, 300e3, 10e3)),
+            (200e3, || Downconverter::new(RATE, 300e3, 200e3)),
+            (250e3, || Downconverter::to_rate(RATE, 300e3, 250e3)),
+            // The window in the middle of the band: nothing to turn.
+            (250e3, || Downconverter::to_rate(RATE, 0.0, 250e3)),
+        ];
+        for (width_hz, make) in made {
             let input = tone(305e3, 0.3, 0.5);
-            let mut ddc = Downconverter::new(RATE, 300e3, width_hz);
+            let mut ddc = make();
             let mut out = Vec::new();
             let started = std::time::Instant::now();
             for part in input.chunks(16 * 1024) {

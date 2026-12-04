@@ -215,6 +215,7 @@ mod tests {
             center_hz: 430e6,
             noise_dbfs: Some(-60.0),
             tones,
+            codes: vec![],
             seed: 7,
         })
     }

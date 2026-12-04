@@ -5,7 +5,7 @@ with the HackerGadgets AIO V2 board. It watches the air through the board's
 RTL-SDR and shows what a person would otherwise miss: when, where and how
 often something was transmitted.
 
-**Status: phase 6 of 8 built** — the spectrum and waterfall
+**Status: phase 7 of 8 begun** — the spectrum and waterfall
 screen, the channel strip, the spectral density, the periodicity screen and the signal log work on the built-in
 signal generator, on IQ recordings and on an RTL-SDR: tuning, gain and
 zoom from the keyboard, detected events kept in a database, their pictures
@@ -15,7 +15,9 @@ node's packets on one time axis, their texts, batteries and positions,
 kept in the same database. The novelty detector marks in the log and on
 the channel strip what was not there before at that time of day. The
 panorama sweeps a range wider than the receiver's band: max hold, how
-busy each frequency was, the passes. The decoders are still to come. See [plans/PLAN.md](plans/PLAN.md) for what comes next.
+busy each frequency was, the passes. The decoders' screen shows what
+`rtl_433` decodes in a window of the band: ISM sensors and remotes, one
+row a device. See [plans/PLAN.md](plans/PLAN.md) for what comes next.
 
 ## Run
 
@@ -41,6 +43,7 @@ Keys: `1`–`8` switch screens, `Tab` / `Shift+Tab` walk them, `?` help,
 |---|---|
 | `←` `→` | move a frequency cursor (`Shift` — faster, `Esc` puts it away) |
 | `Enter` | tune to the cursor |
+| `d` | `rtl_433` hears around the cursor (see "Decoders") |
 | `f` | type a frequency: `433.92M`, `144800k`, `1.09G` |
 | `[` `]` | tune down, up by half of what is visible |
 | `+` `-` | zoom in, out (up to ×16) around the cursor |
@@ -91,6 +94,7 @@ in are yellow (see "What is new").
 | `+` `-` | fewer, more seconds to a column: 1, 10, 60, 300 |
 | `n` | only the channels with something new (`✦`), or all again |
 | `Enter` | tune to the selected channel and show the spectrum |
+| `d` | `rtl_433` hears around the selected channel (see "Decoders") |
 | `!` | an alert on the selected channel; again, none (see "Alerts") |
 | `R` `R` | its alert records (it asks once); `R` once, it records no more |
 | `X` `X` | let go of the channels the app made (it asks once): from the strip and from the file; those with a name or `hide` stay, and so do those with a signal on at that moment |
@@ -308,6 +312,41 @@ The receiver's own spike, on the centre of every piece, is filled from
 the bins beside it: a real carrier that narrow exactly there is lost
 too.
 
+### Decoders
+
+The decoders' screen (`8`) answers "what exactly is being sent?". The
+app hands [`rtl_433`](https://github.com/merbanan/rtl_433) — which knows
+hundreds of sensors, remotes and meters — the samples it receives: only
+one program can open the RTL-SDR. `rtl_433` hears a window of 250 kHz,
+the width it takes by itself, cut out of the band and narrowed: around
+433.92 MHz while the band holds it, otherwise around the band's middle;
+`d` on the spectrum, the density or the channel strip moves it to the
+cursor or the selected channel (as long as the band holds it there). It
+runs whenever the app receives, unless `--no-rtl433`, and needs
+`rtl_433` installed (`sudo apt install rtl-433` on Debian; the screen
+says so when it is missing). While the panorama sweeps it hears nothing,
+like the detector.
+
+One row a device, its model and id: a tick for each message on the wall
+clock's axis, now at the right, how long ago it was last heard, how many
+messages in the last day and what its last one said, short (`23.4°C
+61% batt ok`). A transmitter's copies of one transmission — a remote
+sends its code five times a press — are one message. Under the rows the
+latest messages with their frequency, level and every field, of the
+selected device alone while one is. Only this run is kept, for now.
+
+| Key | What |
+|---|---|
+| `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a device (`Esc` lets go) |
+| `+` `-` | less, more time to a column: 10 s, 30 s, 1 m, 5 m, 15 m, 1 h |
+
+The built-in generator has a remote at 433.95 MHz, pressed every 7 s
+from 3.5 s on, which `rtl_433` reads as a `Generic-Remote`:
+
+```sh
+sdr-viewer --snapshot 160x45 --screen 8 --secs 12   # its two presses
+```
+
 ### Saving an event's samples
 
 The app holds the last 30 s of samples in memory (`--iq-buffer SECS`;
@@ -508,7 +547,8 @@ the events. `--screen 6` with `--mesh` prints the Meshtastic pulse after
 `--secs` of the node's talk, and the packets heard; it fails when
 `meshtasticd` does not answer. `--screen 7` prints the panorama after
 `--secs` of sweeping (`--sweep`, or the band around `--center`), and how
-many pieces it took.
+many pieces it took. `--screen 8` waits for `rtl_433` to decode the
+`--secs` and lists its messages in the stream's time.
 
 On the uConsole: take the static `aarch64` binary from the CI artifact
 `sdr-viewer-aarch64`. The first run on a device is the

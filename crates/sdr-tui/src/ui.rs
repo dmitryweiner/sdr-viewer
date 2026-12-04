@@ -1,5 +1,5 @@
-//! Drawing the interface: the tabs, the screen that is open (a placeholder
-//! for those not built yet), the status line and the help.
+//! Drawing the interface: the tabs, the screen that is open, the status
+//! line and the help.
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
@@ -25,9 +25,10 @@ const KEYS: [(&str, &str); 5] = [
 ];
 
 /// The spectrum's keys but the last; the density has them too.
-const BAND_KEYS: [(&str, &str); 7] = [
+const BAND_KEYS: [(&str, &str); 8] = [
     ("←, →", "move the cursor (Shift: faster)"),
     ("Enter", "tune to the cursor"),
+    ("d", "rtl_433 hears around the cursor"),
     ("f", "type a frequency"),
     ("[, ]", "tune down, up by half the view"),
     ("+, -", "zoom in, out"),
@@ -35,11 +36,12 @@ const BAND_KEYS: [(&str, &str); 7] = [
     ("Space", "pause"),
 ];
 
-const CHANNEL_KEYS: [(&str, &str); 7] = [
+const CHANNEL_KEYS: [(&str, &str); 8] = [
     ("↑, ↓", "select a channel (PgUp, PgDn, Home, End)"),
     ("+, -", "fewer, more seconds to a column"),
     ("n", "only the channels with something new (✦), or all"),
     ("Enter", "tune to the selected channel"),
+    ("d", "rtl_433 hears around the selected channel"),
     ("!", "alert on the selected channel (!), or no more"),
     ("R, R", "its alert records (!R); R once: no more"),
     ("X, X", "let go of the silent channels the app made"),
@@ -58,6 +60,11 @@ const MESH_KEYS: [(&str, &str); 6] = [
     ("a", "only the nodes heard in the last 15 m, or all"),
     ("m", "start the list afresh: only what is heard from now"),
     ("X, X", "erase every node: those heard again come back"),
+];
+
+const DECODER_KEYS: [(&str, &str); 2] = [
+    ("↑, ↓", "select a device (PgUp, PgDn, Home, End)"),
+    ("+, -", "less, more time to a column"),
 ];
 
 const PANORAMA_KEYS: [(&str, &str); 5] = [
@@ -92,7 +99,7 @@ fn keys(screen: Screen) -> Vec<(&'static str, &'static str)> {
         Screen::Log => &LOG_KEYS,
         Screen::Mesh => &MESH_KEYS,
         Screen::Panorama => &PANORAMA_KEYS,
-        _ => &[],
+        Screen::Decoders => &DECODER_KEYS,
     };
     let m = match screen {
         Screen::Spectrum => Some(("m", "reset max hold")),
@@ -115,7 +122,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     ])
     .areas(area);
     frame.render_widget(tab_bar(app.screen), tabs);
-    let sdr_screen = !matches!(app.screen, Screen::Mesh | Screen::Decoders);
+    let sdr_screen = app.screen != Screen::Mesh;
     match app.screen {
         screen if sdr_screen && app.status.state == SourceState::Off => {
             frame.render_widget(no_receiver(screen), body);
@@ -140,7 +147,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Screen::Panorama => {
             crate::panorama_ui::draw(frame, &app.panorama, app.input.as_deref(), body);
         }
-        screen => frame.render_widget(placeholder(screen), body),
+        Screen::Decoders => crate::decoders_ui::draw(frame, &app.decoders, body),
     }
     draw_status(frame, app, status);
     if app.help {
@@ -198,21 +205,6 @@ fn tab_bar(current: Screen) -> Line<'static> {
         spans.push(Span::styled(format!(" {}", screen.tab()), base));
     }
     Line::from(spans)
-}
-
-fn placeholder(screen: Screen) -> Paragraph<'static> {
-    let text = Text::from(vec![
-        Line::from(screen.question()).bold(),
-        Line::default(),
-        Line::from(format!(
-            "This screen arrives in phase {} of the plan.",
-            screen.phase()
-        ))
-        .dark_gray(),
-    ]);
-    Paragraph::new(text)
-        .centered()
-        .block(Block::bordered().title(format!(" {} ", screen.title())))
 }
 
 /// A screen of the receiver in a run that has none.
@@ -424,6 +416,7 @@ mod tests {
                     }),
                 },
             ],
+            codes: vec![],
             seed: 5,
         });
         app.source = generator.info();
@@ -663,6 +656,12 @@ mod tests {
             assert_eq!(has("seconds to a column"), screen == Screen::Channels);
             assert_eq!(has("shorter, longer delays"), screen == Screen::Periodicity);
             assert_eq!(has("sort by time"), screen == Screen::Log);
+            assert_eq!(has("select a device"), screen == Screen::Decoders);
+            let decode = matches!(
+                screen,
+                Screen::Spectrum | Screen::Density | Screen::Channels
+            );
+            assert_eq!(has("rtl_433 hears around"), decode, "{text}");
         }
     }
 
@@ -1382,6 +1381,100 @@ mod tests {
         app.screen = Screen::Panorama;
         app.status.state = SourceState::Failed("usb device not found".into());
         insta::assert_snapshot!(render(&app, 160, 45).backend());
+    }
+
+    /// The decoders' screen with a remote, a weather sensor and a tyre
+    /// heard over the last hour, now 14:30 + 3600 s.
+    fn decoders_app() -> App {
+        use crate::decoders::tests::{NOON, message, view};
+        use sdr_decode::bridge::DecoderUpdate;
+        let mut app = app();
+        app.screen = Screen::Decoders;
+        app.decoders = view(3600);
+        app.decoders.on_update(DecoderUpdate::Listening {
+            center_hz: 433.92e6,
+            rate: 300e3,
+        });
+        let tower = [
+            ("battery_ok", "1"),
+            ("temperature_C", "23.4"),
+            ("humidity", "61"),
+            ("mic", "CHECKSUM"),
+        ];
+        for minute in (0..60).step_by(2) {
+            let start_s = f64::from(minute) * 60.0 + 17.0;
+            let message = message("Acurite-Tower", "3821", start_s, &tower);
+            app.decoders.on_update(DecoderUpdate::Message(message));
+        }
+        let remote = [("cmd", "97"), ("tristate", "ZZXX0110ZX0Z")];
+        for start_s in [1_000.0, 1_007.0, 3_500.0] {
+            let message = message("Generic-Remote", "23100", start_s, &remote);
+            app.decoders.on_update(DecoderUpdate::Message(message));
+        }
+        let tyre = [
+            ("type", "TPMS"),
+            ("pressure_kPa", "230"),
+            ("temperature_C", "19"),
+        ];
+        let mut message = message("Schrader", "1F2C9A", 2_200.0, &tyre);
+        message.freq_hz = Some(433.881e6);
+        app.decoders.on_update(DecoderUpdate::Message(message));
+        assert_eq!(app.decoders.now(), NOON + 3600);
+        app
+    }
+
+    #[test]
+    fn the_decoders_on_the_uconsole_screen() {
+        let app = decoders_app();
+        insta::assert_snapshot!(render(&app, 160, 45).backend());
+    }
+
+    #[test]
+    fn the_decoders_with_a_device_selected_at_the_minimum_size() {
+        let mut app = decoders_app();
+        app.decoders.move_selection(1);
+        app.decoders.move_selection(1);
+        insta::assert_snapshot!(render(&app, 80, 24).backend());
+    }
+
+    #[test]
+    fn the_decoders_say_where_rtl_433_hears_or_why_not() {
+        use crate::decoders::{DecodersView, Link};
+        let mut app = app();
+        app.screen = Screen::Decoders;
+        app.decoders = DecodersView::new(Link::Listening {
+            center_hz: 433.92e6,
+            rate: 300e3,
+        });
+        let text = render_text(&app, 100, 24);
+        assert!(text.contains(" rtl_433 · 433.920 MHz ± 125.000 kHz · 300.000 kS/s · 0 devices, 0 messages in 24 h"), "{text}");
+        assert!(
+            text.contains("Nothing decoded yet. rtl_433 hears 433.920 MHz ± 125.000 kHz"),
+            "{text}"
+        );
+        let why = "rtl_433 is not installed: sudo apt install rtl-433";
+        app.decoders.link = Link::Stopped(why.into());
+        app.decoders.behind_s = 3;
+        let text = render_text(&app, 160, 24);
+        assert!(
+            text.contains(&format!(" rtl_433 · {why} · 0 devices")),
+            "{text}"
+        );
+        assert!(text.contains("behind: 3 s of samples left out"), "{text}");
+        assert!(
+            text.contains(&format!("rtl_433 does not hear: {why}.")),
+            "{text}"
+        );
+        app.decoders.link = Link::Off;
+        let text = render_text(&app, 100, 24);
+        assert!(
+            text.contains("rtl_433 is off: started with --no-rtl433."),
+            "{text}"
+        );
+        // Without a receiver there is nothing to decode.
+        app.status.state = SourceState::Off;
+        let text = render_text(&app, 100, 24);
+        assert!(!text.contains("rtl_433 is off"), "{text}");
     }
 
     fn mesh_app() -> App {

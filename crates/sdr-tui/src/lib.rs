@@ -2,8 +2,12 @@
 
 pub mod alerts;
 pub mod app;
+pub mod axis;
+mod axis_ui;
 pub mod channels;
 mod channels_ui;
+pub mod decoders;
+mod decoders_ui;
 pub mod density;
 mod density_ui;
 pub mod fragment;

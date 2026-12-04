@@ -1,0 +1,727 @@
+//! The bridge to `rtl_433`. The reader hands it the samples it reads
+//! (`Feed`), never waiting: what the bridge has no room for is left out
+//! and counted. A thread of its own narrows them to the window and
+//! writes them to `rtl_433`'s input; a thread for each `rtl_433` reads
+//! its lines into messages, placed in the stream by the `Timeline`. A new
+//! window, or a new band, starts `rtl_433` afresh there: it is told the
+//! window's frequency once, when it starts.
+
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::process::{Child, ChildStdin};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use sdr_core::{Iq, SourceInfo};
+use sdr_dsp::Downconverter;
+
+use crate::Message;
+use crate::repeats::Repeats;
+use crate::rtl433;
+use crate::timeline::Timeline;
+use crate::window;
+
+/// What the bridge tells the interface.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DecoderUpdate {
+    /// `rtl_433` hears the window around this frequency, at this rate.
+    Listening {
+        center_hz: f64,
+        rate: f64,
+    },
+    /// It could not keep up: this many seconds of samples were left out
+    /// in all.
+    Behind {
+        lost_s: u64,
+    },
+    /// It stopped, and why; it starts again only for another window.
+    Stopped(String),
+    Message(Message),
+}
+
+/// Samples the reader read, with where they belong.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Piece {
+    /// The stream's number of the first of them.
+    pub first: u64,
+    /// The band they are of.
+    pub center_hz: f64,
+    pub rate: u32,
+    /// The middle of the window to hear.
+    pub window_hz: f64,
+    /// How many the reader left out since the piece before.
+    pub dropped: u64,
+    pub samples: Vec<Iq>,
+}
+
+/// The reader's end: hands samples over without waiting.
+pub struct Feed {
+    pieces: SyncSender<Piece>,
+    /// Buffers the bridge is done with.
+    spare: Receiver<Vec<Iq>>,
+    /// And those of pieces there was no room for.
+    kept: Vec<Vec<Iq>>,
+    dropped: u64,
+}
+
+/// The bridge's end.
+pub struct Inlet {
+    pieces: Receiver<Piece>,
+    spare: Sender<Vec<Iq>>,
+}
+
+/// A feed and its inlet, room for `depth` pieces between them.
+pub fn channel(depth: usize) -> (Feed, Inlet) {
+    let (pieces_tx, pieces) = sync_channel(depth);
+    let (spare, spare_rx) = std::sync::mpsc::channel();
+    let feed = Feed {
+        pieces: pieces_tx,
+        spare: spare_rx,
+        kept: Vec::new(),
+        dropped: 0,
+    };
+    (feed, Inlet { pieces, spare })
+}
+
+impl Inlet {
+    /// The pieces handed over and not taken yet.
+    pub fn waiting(&self) -> std::sync::mpsc::TryIter<'_, Piece> {
+        self.pieces.try_iter()
+    }
+}
+
+impl Feed {
+    /// Hands over `samples`, the first of them the stream's number
+    /// `first`, of the band `info`, for the window around `window_hz`;
+    /// or leaves them out when the bridge has no room. False once the
+    /// bridge is gone.
+    pub fn hand(&mut self, samples: &[Iq], first: u64, info: &SourceInfo, window_hz: f64) -> bool {
+        let piece = self.piece(samples, first, info, window_hz);
+        match self.pieces.try_send(piece) {
+            Ok(()) => {
+                self.dropped = 0;
+                true
+            }
+            Err(TrySendError::Full(piece)) => {
+                self.dropped += piece.samples.len() as u64;
+                self.kept.push(piece.samples);
+                true
+            }
+            Err(TrySendError::Disconnected(_)) => false,
+        }
+    }
+
+    /// The same, waiting for room: for a stream that is not live, of
+    /// which nothing need be left out.
+    pub fn hand_waiting(
+        &mut self,
+        samples: &[Iq],
+        first: u64,
+        info: &SourceInfo,
+        window_hz: f64,
+    ) -> bool {
+        let piece = self.piece(samples, first, info, window_hz);
+        self.pieces.send(piece).is_ok()
+    }
+
+    fn piece(&mut self, samples: &[Iq], first: u64, info: &SourceInfo, window_hz: f64) -> Piece {
+        let mut buffer = self
+            .kept
+            .pop()
+            .or_else(|| self.spare.try_recv().ok())
+            .unwrap_or_default();
+        buffer.clear();
+        buffer.extend_from_slice(samples);
+        Piece {
+            first,
+            center_hz: info.center_hz,
+            rate: info.sample_rate,
+            window_hz,
+            dropped: self.dropped,
+            samples: buffer,
+        }
+    }
+}
+
+/// What `rtl_433` is started for: the band and the window in it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Setup {
+    center_hz: f64,
+    rate: u32,
+    window_hz: f64,
+}
+
+impl Setup {
+    fn of(piece: &Piece) -> Self {
+        Setup {
+            center_hz: piece.center_hz,
+            rate: piece.rate,
+            window_hz: piece.window_hz,
+        }
+    }
+}
+
+/// What starts a decoder for a window's middle and a rate, its input,
+/// output and errors piped: `spawn_rtl433`, or a test's own.
+pub type Spawn = Box<dyn FnMut(f64, f64) -> io::Result<Child> + Send>;
+
+/// Starts `rtl_433` for the window around `center_hz` at `rate`: its
+/// input, output and errors piped.
+pub fn spawn_rtl433(center_hz: f64, rate: f64) -> io::Result<Child> {
+    use std::process::{Command, Stdio};
+    Command::new(rtl433::PROGRAM)
+        .args(rtl433::args(center_hz, rate))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+}
+
+/// Narrows the pieces the inlet brings to their window and hands them
+/// to a decoder that `spawn` starts — for a window's middle and a rate,
+/// its input, output and errors piped — telling `tell` what it decoded,
+/// until the feed is dropped; then waits for the decoders to finish.
+pub fn run<S, T>(inlet: Inlet, mut spawn: S, tell: T)
+where
+    S: FnMut(f64, f64) -> io::Result<Child>,
+    T: Fn(DecoderUpdate) + Clone + Send + 'static,
+{
+    let mut session: Option<Session> = None;
+    // A window whose decoder would not start, or stopped: not again.
+    let mut failed: Option<Setup> = None;
+    let mut ending: Vec<JoinHandle<()>> = Vec::new();
+    let (mut out, mut bytes) = (Vec::new(), Vec::new());
+    let (mut dropped, mut told_lost_s) = (0u64, 0u64);
+    for piece in inlet.pieces.iter() {
+        let setup = Setup::of(&piece);
+        if session
+            .as_ref()
+            .is_some_and(|session| session.setup != setup)
+        {
+            ending.extend(session.take().map(Session::end));
+        }
+        if session.is_none() && failed != Some(setup) {
+            match Session::start(setup, &mut spawn, tell.clone()) {
+                Ok(started) => {
+                    tell(DecoderUpdate::Listening {
+                        center_hz: setup.window_hz,
+                        rate: started.ddc.output_rate(),
+                    });
+                    session = Some(started);
+                    failed = None;
+                }
+                Err(NotStarted::Failed(why)) => {
+                    tell(DecoderUpdate::Stopped(why));
+                    failed = Some(setup);
+                }
+                // Not for another window either: the reader finds the
+                // bridge gone and hands it nothing more.
+                Err(NotStarted::Missing) => {
+                    tell(DecoderUpdate::Stopped(MISSING.into()));
+                    break;
+                }
+            }
+        }
+        dropped += piece.dropped;
+        let lost_s = dropped / u64::from(piece.rate.max(1));
+        if lost_s > told_lost_s {
+            told_lost_s = lost_s;
+            tell(DecoderUpdate::Behind { lost_s });
+        }
+        if let Some(active) = &mut session {
+            // Its reader tells why it stopped.
+            if active.write(&piece, &mut out, &mut bytes).is_err() {
+                ending.extend(session.take().map(Session::end));
+                failed = Some(setup);
+            }
+        }
+        let _ = inlet.spare.send(piece.samples);
+    }
+    ending.extend(session.map(Session::end));
+    for reader in ending {
+        let _ = reader.join();
+    }
+}
+
+/// What is told when `rtl_433` is not installed.
+pub const MISSING: &str = "rtl_433 is not installed: sudo apt install rtl-433";
+
+/// Why a decoder did not start.
+enum NotStarted {
+    Missing,
+    Failed(String),
+}
+
+/// A decoder running for one setup.
+struct Session {
+    setup: Setup,
+    ddc: Downconverter,
+    input: ChildStdin,
+    timeline: Arc<Mutex<Timeline>>,
+    /// The decoder's samples written so far: the position of the next.
+    written: u64,
+    /// The stream's number the next piece has when nothing was left out.
+    next: Option<u64>,
+    reader: JoinHandle<()>,
+}
+
+impl Session {
+    fn start<S, T>(setup: Setup, spawn: &mut S, tell: T) -> Result<Self, NotStarted>
+    where
+        S: FnMut(f64, f64) -> io::Result<Child>,
+        T: Fn(DecoderUpdate) + Send + 'static,
+    {
+        let offset = setup.window_hz - setup.center_hz;
+        let ddc = Downconverter::to_rate(setup.rate, offset, window::WIDTH_HZ);
+        let rate = ddc.output_rate();
+        let mut child = spawn(setup.window_hz, rate).map_err(|err| match err.kind() {
+            io::ErrorKind::NotFound => NotStarted::Missing,
+            _ => NotStarted::Failed(format!("rtl_433 did not start: {err}")),
+        })?;
+        let (Some(input), Some(output), Some(errors)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            let _ = child.kill();
+            let _ = child.wait();
+            let why = "rtl_433 was started without its pipes".into();
+            return Err(NotStarted::Failed(why));
+        };
+        let timeline = Arc::new(Mutex::new(Timeline::new(ddc.decimation())));
+        let place = Place {
+            timeline: Arc::clone(&timeline),
+            rate,
+            stream_rate: f64::from(setup.rate),
+        };
+        let reader = std::thread::spawn(move || read(child, output, errors, place, tell));
+        Ok(Session {
+            setup,
+            ddc,
+            input,
+            timeline,
+            written: 0,
+            next: None,
+            reader,
+        })
+    }
+
+    /// Narrows a piece and writes it as 16-bit samples.
+    fn write(&mut self, piece: &Piece, out: &mut Vec<Iq>, bytes: &mut Vec<u8>) -> io::Result<()> {
+        if self.next != Some(piece.first) {
+            let mut timeline = self.timeline.lock().unwrap_or_else(|err| err.into_inner());
+            timeline.mark(self.written, piece.first);
+        }
+        out.clear();
+        self.ddc.push(&piece.samples, out);
+        bytes.clear();
+        for sample in out.iter() {
+            for part in [sample.re, sample.im] {
+                let value = (part * 32767.0).round().clamp(-32768.0, 32767.0) as i16;
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        self.input.write_all(bytes)?;
+        self.written += out.len() as u64;
+        self.next = Some(piece.first + piece.samples.len() as u64);
+        Ok(())
+    }
+
+    /// Closes its input: it decodes what it has and ends, and its reader
+    /// with it.
+    fn end(self) -> JoinHandle<()> {
+        drop(self.input);
+        self.reader
+    }
+}
+
+/// How a decoder's positions become the stream's time.
+struct Place {
+    timeline: Arc<Mutex<Timeline>>,
+    /// Of the decoder's samples, and of the stream's.
+    rate: f64,
+    stream_rate: f64,
+}
+
+impl Place {
+    fn start(&self, position_s: f64) -> Option<Duration> {
+        let position = (position_s * self.rate).round() as u64;
+        let mut timeline = self.timeline.lock().unwrap_or_else(|err| err.into_inner());
+        let sample = timeline.stream_at(position)?;
+        Some(Duration::from_secs_f64(sample as f64 / self.stream_rate))
+    }
+}
+
+/// A decoder's reader: its lines into messages, a transmission's copies
+/// let go, to its end; then, if it failed, why — the last line of its
+/// errors.
+fn read<T>(
+    mut child: Child,
+    output: impl Read,
+    errors: impl Read + Send + 'static,
+    place: Place,
+    tell: T,
+) where
+    T: Fn(DecoderUpdate),
+{
+    let last_error = std::thread::spawn(move || {
+        let lines = BufReader::new(errors).lines().map_while(Result::ok);
+        lines.filter(|line| !line.trim().is_empty()).last()
+    });
+    let mut repeats = Repeats::default();
+    for line in BufReader::new(output).lines().map_while(Result::ok) {
+        let Some((position_s, mut message)) = rtl433::parse(&line) else {
+            continue;
+        };
+        if let Some(start) = position_s.and_then(|position_s| place.start(position_s)) {
+            message.start = start;
+        }
+        if !repeats.is_copy(&message) {
+            tell(DecoderUpdate::Message(message));
+        }
+    }
+    let status = child.wait();
+    let last_error = last_error.join().ok().flatten();
+    match status {
+        Ok(status) if status.success() => {}
+        Ok(status) => {
+            let why = last_error.map_or(String::new(), |line| format!(": {}", line.trim()));
+            tell(DecoderUpdate::Stopped(format!(
+                "rtl_433 ended ({status}){why}"
+            )));
+        }
+        Err(err) => tell(DecoderUpdate::Stopped(format!("rtl_433: {err}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+    use std::sync::mpsc;
+
+    const RATE: u32 = 2_400_000;
+
+    fn band(center_hz: f64) -> SourceInfo {
+        SourceInfo {
+            sample_rate: RATE,
+            center_hz,
+            description: "test".into(),
+        }
+    }
+
+    fn samples(count: usize) -> Vec<Iq> {
+        (0..count)
+            .map(|at| Iq::new((at as f32 * 0.01).cos(), 0.0) * 0.1)
+            .collect()
+    }
+
+    /// A decoder of its own: `sh` running `script`; the windows it was
+    /// started for are counted.
+    fn fake(
+        script: &str,
+        started: Sender<(f64, f64)>,
+    ) -> impl FnMut(f64, f64) -> io::Result<Child> {
+        let script = script.to_string();
+        move |center_hz, rate| {
+            let _ = started.send((center_hz, rate));
+            Command::new("sh")
+                .args(["-c", &script])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+        }
+    }
+
+    /// Runs the bridge over `pieces`, handed as the reader would, with a
+    /// decoder running `script`: what it told, and the windows it started.
+    fn bridge(script: &str, pieces: &[(u64, f64, usize)]) -> (Vec<DecoderUpdate>, Vec<(f64, f64)>) {
+        let (mut feed, inlet) = channel(pieces.len());
+        for &(first, window_hz, count) in pieces {
+            assert!(feed.hand(&samples(count), first, &band(433.92e6), window_hz));
+        }
+        drop(feed);
+        let (told, updates) = mpsc::channel();
+        let (started, windows) = mpsc::channel();
+        run(inlet, fake(script, started), move |update| {
+            let _ = told.send(update);
+        });
+        (updates.try_iter().collect(), windows.try_iter().collect())
+    }
+
+    /// The decoder's samples written for `count` of the stream's.
+    fn narrowed(count: usize) -> usize {
+        let mut ddc = Downconverter::to_rate(RATE, 0.0, window::WIDTH_HZ);
+        let mut out = Vec::new();
+        ddc.push(&samples(count), &mut out);
+        out.len()
+    }
+
+    fn messages(updates: &[DecoderUpdate]) -> Vec<&Message> {
+        let messages = updates.iter().filter_map(|update| match update {
+            DecoderUpdate::Message(message) => Some(message),
+            _ => None,
+        });
+        messages.collect()
+    }
+
+    /// A line as `rtl_433` writes one, at `position`, telling how many
+    /// bytes it read.
+    const COUNTS: &str = r#"n=$(wc -c | tr -d ' '); echo "{\"time\" : \"@0.015s\", \"model\" : \"Fake\", \"bytes\" : $n}""#;
+
+    #[test]
+    fn the_window_is_written_narrowed_as_16_bit_pairs_and_what_was_decoded_told() {
+        let (updates, windows) =
+            bridge(COUNTS, &[(0, 433.92e6, 24_000), (24_000, 433.92e6, 24_000)]);
+        assert_eq!(windows, [(433.92e6, 300_000.0)]);
+        let listening = DecoderUpdate::Listening {
+            center_hz: 433.92e6,
+            rate: 300_000.0,
+        };
+        assert_eq!(updates[0], listening);
+        let messages = messages(&updates);
+        assert_eq!(messages.len(), 1, "{updates:?}");
+        let bytes = 4 * (narrowed(48_000));
+        assert_eq!(
+            messages[0].fields,
+            [("bytes".to_string(), bytes.to_string())]
+        );
+        // 15 ms into what it was given: as far into the stream.
+        assert_eq!(messages[0].start, Duration::from_millis(15));
+    }
+
+    #[test]
+    fn after_samples_left_out_a_message_is_placed_where_its_samples_were() {
+        // 10 ms (3000 of the decoder's), then the stream 100 ms on.
+        let pieces = [(0, 433.92e6, 24_000), (240_000, 433.92e6, 24_000)];
+        let (updates, _) = bridge(COUNTS, &pieces);
+        let start = messages(&updates)[0].start;
+        // At 15 ms of its samples: 5 into those after the gap.
+        let written = narrowed(24_000) as f64 / 300_000.0;
+        let expected = 0.1 + 0.015 - written;
+        assert!((start.as_secs_f64() - expected).abs() < 1e-5, "{start:?}");
+    }
+
+    #[test]
+    fn copies_of_a_transmission_are_one_message() {
+        let line = r#"{\"time\" : \"@0.01s\", \"model\" : \"Fake\", \"id\" : 1, \"cmd\" : 2}"#;
+        let other = line.replace("2}", "3}");
+        let script = format!("cat > /dev/null; echo \"{line}\"; echo \"{line}\"; echo \"{other}\"");
+        let (updates, _) = bridge(&script, &[(0, 433.92e6, 24_000)]);
+        let said: Vec<&str> = messages(&updates)
+            .iter()
+            .map(|message| message.fields[0].1.as_str())
+            .collect();
+        assert_eq!(said, ["2", "3"]);
+    }
+
+    #[test]
+    fn another_window_starts_the_decoder_afresh_there() {
+        let pieces = [
+            (0, 433.92e6, 2_400),
+            (2_400, 434.2e6, 2_400),
+            (4_800, 434.2e6, 2_400),
+        ];
+        let (updates, windows) = bridge("cat > /dev/null", &pieces);
+        assert_eq!(windows, [(433.92e6, 300_000.0), (434.2e6, 300_000.0)]);
+        let listening = updates
+            .iter()
+            .filter(|update| matches!(update, DecoderUpdate::Listening { .. }));
+        assert_eq!(listening.count(), 2);
+    }
+
+    #[test]
+    fn a_decoder_that_fails_says_why_and_is_not_started_again_for_its_window() {
+        let script = "echo 'rtl_433 version 25.12' >&2; echo 'Unknown option -x' >&2; exit 1";
+        // Written to after it ended, or not: either way it says why once.
+        let pieces = [(0, 433.92e6, 2_400), (2_400, 433.92e6, 2_400)];
+        let (updates, windows) = bridge(script, &pieces);
+        assert_eq!(windows.len(), 1);
+        let stopped: Vec<&DecoderUpdate> = updates
+            .iter()
+            .filter(|update| matches!(update, DecoderUpdate::Stopped(_)))
+            .collect();
+        let why =
+            DecoderUpdate::Stopped("rtl_433 ended (exit status: 1): Unknown option -x".into());
+        assert_eq!(stopped, [&why]);
+    }
+
+    #[test]
+    fn a_decoder_not_installed_is_named_with_how_to_install_it_and_the_bridge_ends() {
+        let (mut feed, inlet) = channel(2);
+        let info = band(433.92e6);
+        feed.hand(&samples(100), 0, &info, 433.92e6);
+        feed.hand(&samples(100), 100, &info, 433.92e6);
+        let (told, updates) = mpsc::channel();
+        let mut tries = 0;
+        let missing = |_: f64, _: f64| {
+            tries += 1;
+            Err(io::Error::from(io::ErrorKind::NotFound))
+        };
+        run(inlet, missing, move |update| {
+            let _ = told.send(update);
+        });
+        assert_eq!(tries, 1);
+        let why = "rtl_433 is not installed: sudo apt install rtl-433";
+        let updates: Vec<DecoderUpdate> = updates.try_iter().collect();
+        assert_eq!(updates, [DecoderUpdate::Stopped(why.into())]);
+        // It ended with the feed still there: the reader hands no more.
+        assert!(!feed.hand(&samples(100), 200, &info, 433.92e6));
+    }
+
+    #[test]
+    fn with_no_room_the_feed_leaves_samples_out_and_the_next_piece_says_how_many() {
+        let (mut feed, inlet) = channel(1);
+        let info = band(433.92e6);
+        assert!(feed.hand(&samples(100), 0, &info, 433.92e6));
+        assert!(feed.hand(&samples(50), 100, &info, 433.92e6));
+        let first = inlet.pieces.recv().unwrap();
+        assert_eq!(
+            (first.first, first.dropped, first.samples.len()),
+            (0, 0, 100)
+        );
+        assert!(feed.hand(&samples(70), 150, &info, 433.92e6));
+        let next = inlet.pieces.recv().unwrap();
+        assert_eq!(
+            (next.first, next.dropped, next.samples.len()),
+            (150, 50, 70)
+        );
+        assert_eq!(
+            (next.center_hz, next.rate, next.window_hz),
+            (433.92e6, RATE, 433.92e6)
+        );
+        // A buffer given back is used again.
+        let _ = inlet.spare.send(next.samples);
+        drop(first);
+        assert!(feed.hand(&samples(10), 220, &info, 433.92e6));
+        assert!(inlet.pieces.recv().unwrap().samples.capacity() >= 70);
+        drop(inlet);
+        assert!(!feed.hand(&samples(10), 230, &info, 433.92e6));
+    }
+
+    /// The generator's demo through the bridge to the `rtl_433` installed:
+    /// `cargo test -p sdr-decode -- --ignored --nocapture live_`
+    #[test]
+    #[ignore = "needs rtl_433 installed"]
+    fn live_rtl433_reads_the_demo_s_remote_where_and_when_it_was_pressed() {
+        use sdr_core::Source;
+        use sdr_core::generator::{Generator, GeneratorConfig};
+
+        let mut generator = Generator::new(GeneratorConfig::demo());
+        let info = generator.info();
+        let window_hz = window::center(info.center_hz, info.sample_rate, None);
+        let (mut feed, inlet) = channel(1_000);
+        let mut buf = vec![Iq::new(0.0, 0.0); 16 * 1024];
+        let mut first = 0;
+        // Pressed at 3.5 s for 0.3 s.
+        while first < 4 * u64::from(info.sample_rate) {
+            let n = generator.read(&mut buf).unwrap();
+            assert!(feed.hand(&buf[..n], first, &info, window_hz));
+            first += n as u64;
+        }
+        drop(feed);
+        let (told, updates) = mpsc::channel();
+        run(inlet, spawn_rtl433, move |update| {
+            let _ = told.send(update);
+        });
+        let updates: Vec<DecoderUpdate> = updates.try_iter().collect();
+        for update in &updates {
+            println!("{update:?}");
+        }
+        // Five frames a press: one message, when it was pressed.
+        let messages = messages(&updates);
+        assert_eq!(messages.len(), 1, "{updates:?}");
+        let message = messages[0];
+        assert_eq!(message.device.model, "Generic-Remote");
+        let start = message.start.as_secs_f64();
+        assert!((start - 3.5).abs() < 0.002, "{start}");
+        let freq_hz = message.freq_hz.unwrap();
+        assert!((freq_hz - 433.95e6).abs() < 5e3, "{freq_hz}");
+    }
+
+    #[test]
+    fn a_feed_that_waits_leaves_nothing_out() {
+        let (mut feed, inlet) = channel(1);
+        let info = band(433.92e6);
+        let taker = std::thread::spawn(move || {
+            let pieces: Vec<Piece> = inlet.pieces.iter().collect();
+            pieces
+        });
+        for at in 0..5 {
+            assert!(feed.hand_waiting(&samples(10), at * 10, &info, 433.92e6));
+        }
+        drop(feed);
+        let pieces = taker.join().unwrap();
+        let firsts: Vec<(u64, u64)> = pieces
+            .iter()
+            .map(|piece| (piece.first, piece.dropped))
+            .collect();
+        assert_eq!(firsts, [(0, 0), (10, 0), (20, 0), (30, 0), (40, 0)]);
+    }
+
+    /// The bridge's own cost per sample, the decoder only reading:
+    /// `cargo test --release -p sdr-decode -- --ignored --nocapture bench_`
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn bench_bridge() {
+        use sdr_core::Source;
+        use sdr_core::generator::{Generator, GeneratorConfig};
+
+        let mut generator = Generator::new(GeneratorConfig::demo());
+        let info = generator.info();
+        let seconds = 10;
+        let reads = seconds * info.sample_rate as usize / (16 * 1024);
+        let (mut feed, inlet) = channel(reads);
+        let mut buf = vec![Iq::new(0.0, 0.0); 16 * 1024];
+        let mut first = 0;
+        for _ in 0..reads {
+            let n = generator.read(&mut buf).unwrap();
+            assert!(feed.hand(&buf[..n], first, &info, 433.95e6));
+            first += n as u64;
+        }
+        drop(feed);
+        let (started_tx, _) = mpsc::channel();
+        let started = std::time::Instant::now();
+        run(inlet, fake("cat > /dev/null", started_tx), |_| {});
+        let per_sample = started.elapsed().as_secs_f64() / first as f64;
+        println!(
+            "bridge: {:.1} ns/sample = {:.1}% of a core at 2.4 MS/s",
+            per_sample * 1e9,
+            per_sample * 2.4e6 * 100.0
+        );
+    }
+
+    #[test]
+    fn a_bridge_behind_tells_each_whole_second_left_out() {
+        let (feed, inlet) = channel(4);
+        let piece = |first: u64, dropped: u64| Piece {
+            first,
+            center_hz: 433.92e6,
+            rate: RATE,
+            window_hz: 433.92e6,
+            dropped,
+            samples: samples(10),
+        };
+        let pieces = [
+            piece(0, 0),
+            piece(10, 2_000_000),
+            piece(20, 500_000),
+            piece(30, 100),
+        ];
+        let sender = feed.pieces.clone();
+        for piece in pieces {
+            sender.send(piece).unwrap();
+        }
+        drop((feed, sender));
+        let (told, updates) = mpsc::channel();
+        let (started, _) = mpsc::channel();
+        run(inlet, fake("cat > /dev/null", started), move |update| {
+            let _ = told.send(update);
+        });
+        let behind: Vec<DecoderUpdate> = updates
+            .try_iter()
+            .filter(|update| matches!(update, DecoderUpdate::Behind { .. }))
+            .collect();
+        assert_eq!(behind, [DecoderUpdate::Behind { lost_s: 1 }]);
+    }
+}

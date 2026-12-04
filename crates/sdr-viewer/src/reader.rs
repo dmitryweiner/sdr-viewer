@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use sdr_core::rate::RateMeter;
 use sdr_core::{Hop, Iq, IqRing, Source, SourceInfo, SpectrumFrame};
+use sdr_decode::bridge::{DecoderUpdate, Feed};
+use sdr_decode::window;
 use sdr_detect::novelty::Listening;
 use sdr_detect::{Alert, DensityMap, Event, Levels};
 use sdr_tui::fragment::Fragment;
@@ -60,6 +62,8 @@ pub enum Update {
     RecordingsFull,
     /// Pieces of the sweep's range, in the order they were measured.
     Hops(Vec<Hop>),
+    /// From the decoders' bridge, not the reader.
+    Decoder(DecoderUpdate),
     /// The sweep of this range has begun; with none, it has stopped.
     Sweep(Option<(f64, f64)>),
 }
@@ -147,6 +151,8 @@ pub struct Sinks {
     /// Judges the ended events before they go anywhere: whether each was
     /// new. Only with a database, which keeps what is usual.
     pub judge: Option<Judge>,
+    /// Gets the samples read, for `rtl_433`: not while sweeping.
+    pub decode: Option<Feed>,
 }
 
 /// Reads until the source ends or fails, or `stop` is set, sending spectrum
@@ -166,7 +172,10 @@ pub fn run(
         mut ring,
         jobs,
         mut judge,
+        mut decode,
     } = sinks;
+    // Where `rtl_433` hears, when not where it would by itself.
+    let mut chosen: Option<f64> = None;
     let started = Instant::now();
     let mut meter = RateMeter::new(REPORT_EVERY);
     let mut buf = vec![Iq::new(0.0, 0.0); CHUNK];
@@ -293,6 +302,11 @@ pub fn run(
                     pipeline.set_record(&band);
                     Ok(None)
                 }
+                // The bridge says where it hears.
+                Command::DecodeAt(hz) => {
+                    chosen = Some(hz);
+                    Ok(None)
+                }
                 Command::Sweep(Some((low_hz, high_hz))) => {
                     let next_rate = source.info().sample_rate;
                     let next = Sweep::new(low_hz, high_hz, next_rate);
@@ -407,7 +421,15 @@ pub fn run(
                     }
                 } else {
                     ring.push(&buf[..n]);
-                    pipeline.push(&buf[..n], &source.info(), |output| match output {
+                    let info = source.info();
+                    if let Some(feed) = &mut decode {
+                        let window_hz = window::center(info.center_hz, info.sample_rate, chosen);
+                        let first = samples - n as u64;
+                        if !feed.hand(&buf[..n], first, &info, window_hz) {
+                            decode = None;
+                        }
+                    }
+                    pipeline.push(&buf[..n], &info, |output| match output {
                         Output::Frame(frame, levels) => {
                             let _ = updates.try_send(Update::Frame(frame, levels));
                         }
@@ -814,6 +836,58 @@ mod tests {
             ]
         );
         assert!(matches!(stored.last(), Some(Kept::Until(_))));
+    }
+
+    /// What the bridge was handed when `commands` were waiting at the start.
+    fn handed(reads: usize, commands: &[Command]) -> Vec<sdr_decode::bridge::Piece> {
+        let (tx, _rx) = sync_channel(1024);
+        let (command_tx, command_rx) = channel();
+        for command in commands {
+            command_tx.send(command.clone()).unwrap();
+        }
+        let (feed, inlet) = sdr_decode::bridge::channel(reads);
+        let sinks = Sinks {
+            decode: Some(feed),
+            ..Sinks::default()
+        };
+        let source = Brief(Generator::new(GeneratorConfig::demo()), reads);
+        run(
+            source,
+            tx,
+            command_rx,
+            Arc::new(AtomicBool::new(false)),
+            sinks,
+        );
+        inlet.waiting().collect()
+    }
+
+    #[test]
+    fn the_bridge_is_handed_every_read_with_its_place_and_its_window() {
+        let pieces = handed(5, &[]);
+        assert_eq!(pieces.len(), 5);
+        let mut next = 0;
+        for piece in &pieces {
+            assert_eq!(piece.first, next);
+            assert_eq!((piece.center_hz, piece.rate), (433.92e6, 2_400_000));
+            assert_eq!((piece.window_hz, piece.dropped), (433.92e6, 0));
+            next += piece.samples.len() as u64;
+        }
+        assert_eq!(next, 5 * CHUNK as u64);
+    }
+
+    #[test]
+    fn the_window_chosen_is_where_the_bridge_hears_while_the_band_holds_it() {
+        let pieces = handed(2, &[Command::DecodeAt(434.2e6)]);
+        assert!(pieces.iter().all(|piece| piece.window_hz == 434.2e6));
+        // Beyond what the band hears well: where it would by itself.
+        let pieces = handed(2, &[Command::DecodeAt(435.0e6)]);
+        assert!(pieces.iter().all(|piece| piece.window_hz == 433.92e6));
+    }
+
+    #[test]
+    fn while_it_sweeps_the_bridge_is_handed_nothing() {
+        let pieces = handed(5, &[Command::Sweep(Some((430e6, 440e6)))]);
+        assert_eq!(pieces, []);
     }
 
     #[test]

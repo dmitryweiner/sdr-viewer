@@ -19,6 +19,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 use sdr_mesh::update::{BROADCAST, Content, DeviceMetrics, Packet, Position};
 
+use crate::axis_ui;
 use crate::channels::format_ago;
 use crate::mesh::{ACTIVE_S, Link, MeshView, NodeRow, Order};
 use crate::spectrum::BARS;
@@ -322,31 +323,7 @@ fn draw_row(
 /// the clock along it — and the figures' names right of it, the one the
 /// nodes are sorted by brighter.
 fn draw_axis(frame: &mut Frame, view: &MeshView, columns: usize, area: Rect) {
-    let scale = Line::from(vec![
-        Span::raw(format!(" {}", view.scale_name())),
-        Span::raw(" a column").dark_gray(),
-    ]);
-    frame.render_widget(scale, area);
-    let strip = Rect {
-        x: area.x + LABEL,
-        width: columns as u16,
-        ..area
-    };
-    frame.render_widget(Line::from("now").dark_gray().right_aligned(), strip);
-    // A mark begins at its column, apart from the next and short of "now".
-    let mut free = 0;
-    for (column, time) in view.marks(columns) {
-        if column < free || column + time.len() + 1 > columns.saturating_sub(3) {
-            continue;
-        }
-        let at = Rect {
-            x: strip.x + column as u16,
-            width: time.len() as u16,
-            ..strip
-        };
-        frame.render_widget(Line::from(time.clone()).dark_gray(), at);
-        free = column + time.len() + 1;
-    }
+    axis_ui::draw(frame, view.axis(), LABEL, columns, area);
     let figures = Rect {
         x: area.x + area.width - FIGURES,
         width: FIGURES,

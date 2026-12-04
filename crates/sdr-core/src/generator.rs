@@ -1,4 +1,5 @@
-//! A synthetic source: tones and bursts over Gaussian noise, fully repeatable.
+//! A synthetic source: tones, bursts and keyed codes over Gaussian noise,
+//! fully repeatable.
 
 use num_complex::Complex64;
 
@@ -21,6 +22,47 @@ pub struct Gate {
     pub on_s: f64,
 }
 
+/// A carrier keyed on and off by a code, as a remote or a sensor sends:
+/// from `first_s` into every `period_s`, on and off for each of `pulses`
+/// in turn (seconds on, then off).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Code {
+    pub freq_hz: f64,
+    pub level_dbfs: f32,
+    pub first_s: f64,
+    pub period_s: f64,
+    pub pulses: Vec<(f64, f64)>,
+}
+
+/// An EV1527 remote's unit: a short pulse; a long one is three.
+pub const EV1527_UNIT_S: f64 = 464e-6;
+
+/// An EV1527 remote sends its frame this many times a press.
+const EV1527_FRAMES: usize = 5;
+
+impl Code {
+    /// An EV1527 remote (and its kin, the SC226x) pressed every
+    /// `period_s`: its 24-bit `word` (a 20-bit id and 4 keys), the
+    /// highest bit first, a one long and a zero short, each in four units;
+    /// then a short pulse and 31 units of silence, the sync; the frame
+    /// five times. `rtl_433` reads it as a "Generic-Remote".
+    pub fn ev1527(freq_hz: f64, level_dbfs: f32, word: u32, first_s: f64, period_s: f64) -> Self {
+        let unit = EV1527_UNIT_S;
+        let bits = (0..24).rev().map(|bit| match (word >> bit) & 1 {
+            1 => (3.0 * unit, unit),
+            _ => (unit, 3.0 * unit),
+        });
+        let frame: Vec<(f64, f64)> = bits.chain([(unit, 31.0 * unit)]).collect();
+        Code {
+            freq_hz,
+            level_dbfs,
+            first_s,
+            period_s,
+            pulses: frame.repeat(EV1527_FRAMES),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct GeneratorConfig {
     pub sample_rate: u32,
@@ -28,12 +70,14 @@ pub struct GeneratorConfig {
     /// Total noise power relative to full scale; `None` for no noise.
     pub noise_dbfs: Option<f32>,
     pub tones: Vec<Tone>,
+    pub codes: Vec<Code>,
     pub seed: u64,
 }
 
 impl GeneratorConfig {
     /// The scene the app shows without hardware: noise, a steady carrier,
-    /// and a burst repeating every 2.04 s (the plan's periodicity example).
+    /// a burst repeating every 2.04 s (the plan's periodicity example), and
+    /// a remote pressed every 7 s within the window `rtl_433` hears.
     pub fn demo() -> Self {
         GeneratorConfig {
             sample_rate: 2_400_000,
@@ -54,10 +98,14 @@ impl GeneratorConfig {
                     }),
                 },
             ],
+            codes: vec![Code::ev1527(433_950_000.0, -45.0, DEMO_REMOTE, 3.5, 7.0)],
             seed: 1,
         }
     }
 }
+
+/// The demo's remote: its id and the key pressed.
+const DEMO_REMOTE: u32 = (0x5a3c6 << 4) | 0b0001;
 
 pub struct Generator {
     config: GeneratorConfig,
@@ -83,11 +131,70 @@ struct ToneState {
     gate: Option<GateState>,
 }
 
-/// A gate counted in samples, so it is exact and needs no division.
+/// A gate counted in samples, so it is exact and needs no division: on
+/// in each of `on`, ranges of the period in order.
 struct GateState {
     period: u64,
-    on: u64,
+    on: Vec<(u64, u64)>,
     position: u64,
+    /// The first of `on` that does not end before `position`.
+    next: usize,
+    /// The carrier's rise at the start of each range, by the samples into
+    /// it, and its fall at the end the same backwards; none for a burst
+    /// keyed hard.
+    ramp: Vec<f32>,
+}
+
+/// A code's pulses rise and fall over this long, as a transmitter's do:
+/// keyed hard, they would splash over a hundred kilohertz around it.
+const CODE_RAMP_S: f64 = 20e-6;
+
+impl GateState {
+    fn new(period: u64, on: Vec<(u64, u64)>, ramp: usize) -> Self {
+        // A raised cosine, from near 0 to near 1.
+        let ramp = (0..ramp)
+            .map(|at| {
+                let share = (at as f64 + 0.5) / ramp as f64;
+                (0.5 - 0.5 * (std::f64::consts::PI * share).cos()) as f32
+            })
+            .collect();
+        GateState {
+            period,
+            on,
+            position: 0,
+            next: 0,
+            ramp,
+        }
+    }
+
+    /// The carrier's amplitude for this sample, 0 when off; moves on to
+    /// the next.
+    fn step(&mut self) -> f32 {
+        while self
+            .on
+            .get(self.next)
+            .is_some_and(|&(_, end)| end <= self.position)
+        {
+            self.next += 1;
+        }
+        let gain = match self.on.get(self.next) {
+            Some(&(start, end)) if start <= self.position => {
+                let edge = (self.position - start).min(end - 1 - self.position);
+                usize::try_from(edge)
+                    .ok()
+                    .and_then(|edge| self.ramp.get(edge))
+                    .copied()
+                    .unwrap_or(1.0)
+            }
+            _ => 0.0,
+        };
+        self.position += 1;
+        if self.position == self.period {
+            self.position = 0;
+            self.next = 0;
+        }
+        gain
+    }
 }
 
 /// Rounding makes a phasor's length drift; it is pulled back to 1 this often.
@@ -99,21 +206,33 @@ const NOISE_TABLE: usize = 4096;
 impl Generator {
     pub fn new(config: GeneratorConfig) -> Self {
         let rate = f64::from(config.sample_rate);
-        let tones = config
-            .tones
-            .iter()
-            .map(|tone| ToneState {
-                amplitude: 10f32.powf(tone.level_dbfs / 20.0),
-                phasor: Complex64::new(1.0, 0.0),
-                rotation: Complex64::new(1.0, 0.0),
-                heard: true,
-                gate: tone.gate.map(|gate| GateState {
-                    period: ((gate.period_s * rate).round() as u64).max(1),
-                    on: (gate.on_s * rate).round() as u64,
-                    position: 0,
-                }),
-            })
-            .collect();
+        let samples = |seconds: f64| (seconds * rate).round() as u64;
+        let state = |level_dbfs: f32, gate| ToneState {
+            amplitude: 10f32.powf(level_dbfs / 20.0),
+            phasor: Complex64::new(1.0, 0.0),
+            rotation: Complex64::new(1.0, 0.0),
+            heard: true,
+            gate,
+        };
+        let tones = config.tones.iter().map(|tone| {
+            let gate = tone.gate.map(|gate| {
+                let on = vec![(0, samples(gate.on_s))];
+                GateState::new(samples(gate.period_s).max(1), on, 0)
+            });
+            state(tone.level_dbfs, gate)
+        });
+        let codes = config.codes.iter().map(|code| {
+            let mut at = code.first_s;
+            let on = code.pulses.iter().map(|&(on_s, off_s)| {
+                let pulse = (samples(at), samples(at + on_s));
+                at += on_s + off_s;
+                pulse
+            });
+            let ramp = samples(CODE_RAMP_S) as usize;
+            let gate = GateState::new(samples(code.period_s).max(1), on.collect(), ramp);
+            state(code.level_dbfs, Some(gate))
+        });
+        let tones = tones.chain(codes).collect();
         let mut rng = SplitMix64::new(config.seed);
         let noise = config
             .noise_dbfs
@@ -131,8 +250,10 @@ impl Generator {
 
     fn update_rotations(&mut self) {
         let rate = f64::from(self.config.sample_rate);
-        for (state, tone) in self.tones.iter_mut().zip(&self.config.tones) {
-            let offset = tone.freq_hz - self.config.center_hz;
+        let tones = self.config.tones.iter().map(|tone| tone.freq_hz);
+        let codes = self.config.codes.iter().map(|code| code.freq_hz);
+        for (state, freq_hz) in self.tones.iter_mut().zip(tones.chain(codes)) {
+            let offset = freq_hz - self.config.center_hz;
             let step = std::f64::consts::TAU * offset / rate;
             state.rotation = Complex64::from_polar(1.0, step);
             state.heard = offset.abs() < rate / 2.0;
@@ -143,22 +264,13 @@ impl Generator {
         let renormalize = self.index.is_multiple_of(RENORMALIZE_EVERY);
         let mut sample = Iq::new(0.0, 0.0);
         for tone in &mut self.tones {
-            let on = match &mut tone.gate {
-                None => true,
-                Some(gate) => {
-                    let on = gate.position < gate.on;
-                    gate.position += 1;
-                    if gate.position == gate.period {
-                        gate.position = 0;
-                    }
-                    on
-                }
-            };
+            let gain = tone.gate.as_mut().map_or(1.0, GateState::step);
             if renormalize {
                 tone.phasor /= tone.phasor.norm();
             }
-            if on && tone.heard {
-                sample += Iq::new(tone.phasor.re as f32, tone.phasor.im as f32) * tone.amplitude;
+            if gain > 0.0 && tone.heard {
+                let phasor = Iq::new(tone.phasor.re as f32, tone.phasor.im as f32);
+                sample += phasor * (tone.amplitude * gain);
             }
             tone.phasor *= tone.rotation;
         }
@@ -232,6 +344,7 @@ mod tests {
             center_hz: CENTER,
             noise_dbfs,
             tones,
+            codes: vec![],
             seed: 42,
         }
     }
@@ -342,6 +455,47 @@ mod tests {
     }
 
     #[test]
+    fn a_code_keys_its_carrier_pulse_by_pulse_from_its_first_moment_every_period() {
+        let code = Code {
+            freq_hz: CENTER,
+            level_dbfs: 0.0,
+            first_s: 0.001,
+            period_s: 0.01,
+            pulses: vec![(0.001, 0.0005), (0.002, 0.001)],
+        };
+        let mut config = config(None, vec![]);
+        config.codes = vec![code];
+        let mut generator = Generator::new(config);
+        // At 1 MS/s: on for samples 1000..2000 and 2500..4500 of every
+        // 10 000, rising and falling over 20 of them.
+        let samples = take(&mut generator, 25_000);
+        let level = |i: usize| samples[i].norm();
+        for period in [0, 10_000, 20_000] {
+            for (start, end) in [(1000, 2000), (2500, 4500)] {
+                let (start, end) = (period + start, period + end);
+                assert!((start + 20..end - 20).all(|i| (level(i) - 1.0).abs() < 1e-5));
+                assert!(level(start) < 0.01 && level(end - 1) < 0.01);
+                assert!((level(start + 10) - 0.5).abs() < 0.1);
+            }
+        }
+        let on = |i: &usize| level(*i) > 0.0;
+        let off = (0..1000).chain(2000..2500).chain(4500..11_000);
+        assert_eq!(off.filter(on).count(), 0);
+    }
+
+    #[test]
+    fn an_ev1527_code_is_its_word_in_long_and_short_pulses_with_a_sync_five_times() {
+        let code = Code::ev1527(CENTER, -10.0, 0b1010_0000_0000_0000_0000_0011, 1.0, 10.0);
+        let unit = EV1527_UNIT_S;
+        let (one, zero, sync) = ((3.0 * unit, unit), (unit, 3.0 * unit), (unit, 31.0 * unit));
+        let mut frame = vec![one, zero, one];
+        frame.extend([zero; 19]);
+        frame.extend([one, one, sync]);
+        assert_eq!(code.pulses, frame.repeat(5));
+        assert_eq!((code.first_s, code.period_s), (1.0, 10.0));
+    }
+
+    #[test]
     fn tuning_moves_the_offset_of_a_tone() {
         let mut generator = Generator::new(config(None, vec![tone(CENTER + 100_000.0, 0.0)]));
         generator.tune(CENTER + 150_000.0).unwrap();
@@ -437,7 +591,7 @@ mod bench {
         };
         report("demo", ns_per_sample(demo.clone()));
         report(
-            "tones only",
+            "tones, code",
             ns_per_sample(GeneratorConfig {
                 noise_dbfs: None,
                 ..demo.clone()
@@ -447,6 +601,7 @@ mod bench {
             "noise only",
             ns_per_sample(GeneratorConfig {
                 tones: vec![],
+                codes: vec![],
                 ..demo
             }),
         );
