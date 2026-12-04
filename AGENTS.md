@@ -78,7 +78,8 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
 - `cargo run --release -- [--rtlsdr …] --sweep 430M-440M` — the panorama
   (screen 7) sweeping that range from the start; `--snapshot 160x45
   --screen 7 --secs 10` prints it after the seconds (a range by
-  `--sweep`, or the band around `--center`).
+  `--sweep`, or the band around `--center`), and its max hold's peaks
+  with how busy each was (a station 100%, a pager now and then).
 - With any source `rtl_433` (when installed) decodes a 250 kHz window of
   the band for screen 8; `--no-rtl433` runs none. At `--center 162M`
   AIS-catcher (when installed) decodes AIS instead, `--no-rtl433` or

@@ -16,6 +16,7 @@ use sdr_tui::alerts::AlertsView;
 use sdr_tui::channels::ChannelsView;
 use sdr_tui::decoders::{self, DecodersView};
 use sdr_tui::log::{decoded_in, format_duration};
+use sdr_tui::panorama::{self, PanoramaView};
 use sdr_tui::{App, Screen, SourceState, ui};
 
 use crate::pipeline::{FFT_SIZE, Output, Pipeline};
@@ -24,6 +25,9 @@ use crate::sweep::{Sweep, SweepClock};
 /// A peak must stand this far above the noise floor to be listed.
 const MIN_ABOVE_FLOOR_DB: f32 = 10.0;
 const MAX_PEAKS: usize = 8;
+/// The panorama's peaks listed, and how many of its bins apart two are.
+const MAX_PANORAMA_PEAKS: usize = 40;
+const PANORAMA_APART: usize = 8;
 const MAX_EVENTS: usize = 40;
 const MAX_MESSAGES: usize = 40;
 
@@ -307,7 +311,45 @@ fn panorama(
         seen as f64 / rate,
         app.status.lost
     );
+    write_panorama_peaks(&mut text, &app.panorama);
     Ok(text)
+}
+
+/// The panorama's peaks, strongest first: the max hold's highest bins
+/// where a piece stood above its floor at least once, each with how busy
+/// it was — a station always, a pager now and then.
+fn write_panorama_peaks(text: &mut String, view: &PanoramaView) {
+    let levels: Vec<f32> = (0..panorama::BINS)
+        .map(|bin| match (view.max_hold()[bin], view.busy(bin)) {
+            (Some(db), Some(busy)) if busy > 0.0 => db,
+            _ => f32::NEG_INFINITY,
+        })
+        .collect();
+    let mut listed: Vec<usize> = Vec::new();
+    // A level held over neighbouring bins is one peak.
+    for (bin, _) in peaks(&levels, f32::MIN, PANORAMA_APART) {
+        if listed
+            .iter()
+            .all(|&other| other.abs_diff(bin) > PANORAMA_APART)
+        {
+            listed.push(bin);
+        }
+    }
+    let _ = writeln!(
+        text,
+        "Max hold peaks above the floor ({} found), busy: the share of pieces above it:",
+        listed.len()
+    );
+    for &bin in listed.iter().take(MAX_PANORAMA_PEAKS) {
+        let share = (bin as f64 + 0.5) / panorama::BINS as f64;
+        let _ = writeln!(
+            text,
+            "  {:>13}  {:6.1} dBFS  busy {:3.0}%",
+            format_hz(view.hz(share)),
+            levels[bin],
+            view.busy(bin).unwrap_or(0.0) * 100.0
+        );
+    }
 }
 
 fn write_alerts(text: &mut String, alerts: &[Alert]) {
@@ -463,6 +505,24 @@ mod tests {
             text.contains("pieces of 6 a pass: 3.0 s of samples in 3.0 s; 0 lost."),
             "{text}"
         );
+        // Its peaks, with how busy each was: the carrier always, the
+        // burst (0.3 s every 2.04 s) now and then.
+        let busy = |mhz: f64| {
+            let line = text.lines().find(|line| {
+                let hz = line.split_whitespace().next().and_then(|f| f.parse().ok());
+                line.contains(" MHz ") && hz.is_some_and(|hz: f64| (hz - mhz).abs() < 0.005)
+            });
+            let line = line.unwrap_or_else(|| panic!("no peak at {mhz} MHz: {text}"));
+            let share = line.split("busy").nth(1).and_then(|rest| {
+                let percent = rest.trim().trim_end_matches('%');
+                percent.parse::<f32>().ok()
+            });
+            share.unwrap_or_else(|| panic!("{line}"))
+        };
+        assert!(text.contains("Max hold peaks"), "{text}");
+        assert_eq!(busy(433.5), 100.0);
+        let burst = busy(434.2);
+        assert!(burst > 0.0 && burst < 50.0, "{text}");
         // Without a range: the band around the centre.
         let generator = Generator::new(GeneratorConfig::demo());
         let text = run(
