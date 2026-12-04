@@ -872,4 +872,11 @@ measure on the device, the Mac's numbers do not scale.
 - **A recording to look at a channel is not centred on it.** The first
   two minutes at 144.800 MHz were recorded centred there, the channel
   on the receiver's spike; `rtl_fm` tunes beside it by itself.
+- **A thread test can race only on CI's runner.** The AIS bridge test
+  passed 200 times of 200 on the Mac and failed on CI: the stream's
+  position was stored after the write a fake decoder answered at once.
+  Store what another thread reads before the I/O it reacts to. And
+  Ubuntu's `sh` may keep a child under it (`sh -c 'sleep 60'`): killing
+  `sh` leaves the child holding its pipes — never wait on the pipes of
+  a process the app ended itself.
 - **zsh**: `"$H:path"` applies a modifier to `$H`; write `"${H}:path"`.
