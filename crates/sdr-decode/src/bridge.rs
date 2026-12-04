@@ -659,6 +659,41 @@ mod tests {
         assert_eq!(firsts, [(0, 0), (10, 0), (20, 0), (30, 0), (40, 0)]);
     }
 
+    /// A tyre's sensor heard on the air at the user's place, through the
+    /// bridge to the `rtl_433` installed (`testdata/tpms433.cu8`).
+    #[test]
+    #[ignore = "needs rtl_433 installed"]
+    fn live_rtl433_reads_a_tyre_heard_on_the_air() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/tpms433.cu8");
+        let bytes = std::fs::read(path).unwrap();
+        let mut samples = vec![Iq::new(0.0, 0.0); bytes.len() / 2];
+        sdr_core::file::SampleFormat::Cu8.decode(&bytes, &mut samples);
+        let info = band(433.92e6);
+        let (mut feed, inlet) = channel(samples.len() / (16 * 1024) + 1);
+        for (at, piece) in samples.chunks(16 * 1024).enumerate() {
+            let first = (at * 16 * 1024) as u64;
+            assert!(feed.hand(piece, first, &info, 433.92e6));
+        }
+        drop(feed);
+        let (told, updates) = mpsc::channel();
+        run(inlet, spawn_rtl433, move |update| {
+            let _ = told.send(update);
+        });
+        let updates: Vec<DecoderUpdate> = updates.try_iter().collect();
+        let messages = messages(&updates);
+        assert_eq!(messages.len(), 1, "{updates:?}");
+        let tyre = messages[0];
+        assert_eq!(tyre.device.model, "Toyota");
+        assert_eq!(tyre.device.id.as_deref(), Some("d78481b0"));
+        let pressure = tyre.fields.iter().find(|(name, _)| name == "pressure_PSI");
+        assert_eq!(pressure.map(|(_, psi)| psi.as_str()), Some("32.5"));
+        // 30 ms into the recording, at 433.910 MHz.
+        let start = tyre.start.as_secs_f64();
+        assert!((start - 0.030).abs() < 0.002, "{start}");
+        let freq_hz = tyre.freq_hz.unwrap();
+        assert!((freq_hz - 433.91e6).abs() < 5e3, "{freq_hz}");
+    }
+
     /// The bridge's own cost per sample, the decoder only reading:
     /// `cargo test --release -p sdr-decode -- --ignored --nocapture bench_`
     #[test]

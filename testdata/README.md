@@ -4,6 +4,8 @@
 |---|---|
 | `lpd433.cu8` | 0.16 s of the air at 433.92 MHz: 2.4 MS/s, `cu8` (what `rtl_sdr` writes), RTL-SDR with the R820T tuner at 30 dB, antenna on, Haifa, 2026-11-12. Bytes 23 808 000 to 24 576 000 (from 4.96 s) of the 10 s `capture-433.cu8` kept on the device (`AGENTS.md`, "The user's device"). LPD433 traffic over a −71 dBFS floor: bursts 40–60 ms long and ~9 kHz wide on the 25 kHz grid (433.075 MHz + n × 25 kHz), the strongest at 434.225 MHz from 51 to 113 ms, and the receiver's own spike at the centre. |
 
+| `tpms433.cu8` | 0.12 s of the air at 433.92 MHz, 2.4 MS/s, `cu8`, the same receiver at 30 dB, Haifa, 2026-12-04, recorded with `rtl_sdr` while the hub was at 480M: a Toyota tyre's pressure sensor passing by. Through the decoders' bridge `rtl_433` (25.02 and 25.12) reads one message at 0.030 s, 433.910 MHz: `Toyota d78481b0`, 32.5 psi, 19 °C. Bytes 107 548 800 to 108 124 800 (from 22.406 s) of `air-433-150s.cu8` on the device. |
+
 The detector's regression test on it is in
 `crates/sdr-viewer/src/pipeline.rs`: when the detector changes on purpose,
 look at what it now finds (`cargo run --release -- testdata/lpd433.cu8
@@ -13,4 +15,8 @@ Cut with:
 
 ```sh
 dd if=capture-433.cu8 of=lpd433.cu8 bs=768000 skip=31 count=1
+dd if=air-433-150s.cu8 of=tpms433.cu8 bs=4800 skip=22406 count=120
 ```
+
+The bridge's test on `tpms433.cu8` needs `rtl_433` installed:
+`cargo test -p sdr-decode -- --ignored live_`.
