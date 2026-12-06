@@ -8,6 +8,7 @@ pub mod ais;
 pub mod aprs;
 pub mod bridge;
 pub mod fm;
+pub mod pocsag;
 pub mod rds;
 pub mod repeats;
 pub mod rtl433;

@@ -10,15 +10,16 @@ use sdr_decode::bridge::{self, DecoderUpdate, Feed};
 use crate::reader::{Kept, Update};
 
 /// Starts the bridge's thread, with room for `depth` pieces of samples,
-/// `rtl_433` too or ADS-B alone: the reader's end of it, and the thread.
-/// With a database, every message goes to its writer too.
+/// `rtl_433` too or not, the pager's channel at `pager_hz`: the reader's
+/// end of it, and the thread. With a database, every message goes to its
+/// writer too.
 pub fn start(
     depth: usize,
-    rtl433: bool,
+    (rtl433, pager_hz): (bool, f64),
     updates: SyncSender<Update>,
     store: Option<Sender<Vec<Kept>>>,
 ) -> (Feed, JoinHandle<()>) {
-    let (feed, inlet) = bridge::channel(depth);
+    let (feed, inlet) = bridge::channel(depth, pager_hz);
     let spawn = bridge::spawn_decoders(rtl433);
     let thread = std::thread::spawn(move || {
         bridge::run(inlet, spawn, move |update| {

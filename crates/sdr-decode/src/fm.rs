@@ -30,13 +30,18 @@ impl Fm {
     /// Appends the sound of `samples` to `out`, 16-bit little-endian.
     pub fn push(&mut self, samples: &[Iq], out: &mut Vec<u8>) {
         for &sample in samples {
-            self.offset += (sample - self.offset) * self.follows;
-            let sample = sample - self.offset;
-            let step = (sample * self.last.conj()).arg();
-            self.last = sample;
-            let value = (step * self.scale).clamp(-1.0, 1.0) * 32767.0;
+            let value = self.frequency(sample).clamp(-1.0, 1.0) * 32767.0;
             out.extend_from_slice(&(value.round() as i16).to_le_bytes());
         }
+    }
+
+    /// The channel's frequency at the next sample, of full scale.
+    pub fn frequency(&mut self, sample: Iq) -> f32 {
+        self.offset += (sample - self.offset) * self.follows;
+        let sample = sample - self.offset;
+        let step = (sample * self.last.conj()).arg();
+        self.last = sample;
+        step * self.scale
     }
 }
 

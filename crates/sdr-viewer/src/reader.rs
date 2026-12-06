@@ -856,7 +856,7 @@ mod tests {
         for command in commands {
             command_tx.send(command.clone()).unwrap();
         }
-        let (feed, inlet) = sdr_decode::bridge::channel(reads);
+        let (feed, inlet) = sdr_decode::bridge::channel(reads, sdr_decode::pocsag::FREQ_HZ);
         let sinks = Sinks {
             decode: Some(feed),
             ..Sinks::default()

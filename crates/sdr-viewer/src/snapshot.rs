@@ -41,7 +41,7 @@ pub fn run(
     screen: Screen,
     (channels, rules): (Vec<Channel>, Vec<Rule>),
     sweep: Option<(f64, f64)>,
-    spawn: Spawn,
+    decoders: (Spawn, f64),
 ) -> Result<String, String> {
     let info = source.info();
     let mut app = App::new(info.clone());
@@ -59,9 +59,9 @@ pub fn run(
     rules.into_iter().for_each(|rule| pipeline.add_rule(rule));
     // The decoders' screen: rtl_433 decodes what is read, waited for.
     let started = SystemTime::now();
-    // ADS-B whenever the decoders' screen is asked for, rtl_433 and
-    // AIS-catcher as `spawn` starts them.
-    let mut decoding = (screen == Screen::Decoders).then(|| Decoding::start(spawn));
+    // ADS-B whenever the decoders' screen is asked for, the others as
+    // the decoders' spawn starts them, the pager on its channel.
+    let mut decoding = (screen == Screen::Decoders).then(|| Decoding::start(decoders));
     let mut events = Vec::new();
     let mut alerts = Vec::new();
     let wanted = (secs * f64::from(info.sample_rate)) as u64;
@@ -177,9 +177,10 @@ struct Decoding {
 }
 
 impl Decoding {
-    /// The bridge, with the decoders `spawn` starts, and ADS-B.
-    fn start(spawn: Spawn) -> Self {
-        let (feed, inlet) = bridge::channel(DECODER_DEPTH);
+    /// The bridge, with the decoders `spawn` starts, and ADS-B; the
+    /// pager on its channel at `pager_hz`.
+    fn start((spawn, pager_hz): (Spawn, f64)) -> Self {
+        let (feed, inlet) = bridge::channel(DECODER_DEPTH, pager_hz);
         let (tell, told) = mpsc::channel();
         let thread = std::thread::spawn(move || {
             bridge::run(inlet, spawn, move |update| {
@@ -747,15 +748,15 @@ mod tests {
     }
 
     /// No `rtl_433`, no AIS-catcher: ADS-B alone.
-    fn no_decoders() -> Spawn {
-        Box::new(|_| None)
+    fn no_decoders() -> (Spawn, f64) {
+        (Box::new(|_| None), sdr_decode::pocsag::FREQ_HZ)
     }
 
     /// A decoder of its own: reads what it is given and tells one
     /// message, half a second into it.
-    fn fake_rtl433() -> Spawn {
+    fn fake_rtl433() -> (Spawn, f64) {
         let line = r#"{\"time\" : \"@0.5s\", \"model\" : \"Generic-Remote\", \"id\" : 23100, \"cmd\" : 97, \"freq\" : 433.951, \"rssi\" : -48.3}"#;
-        fake_decoder(line)
+        (fake_decoder(line), sdr_decode::pocsag::FREQ_HZ)
     }
 
     /// The same telling `line`, quoted for `sh`.
@@ -786,7 +787,7 @@ mod tests {
             Screen::Decoders,
             (Vec::new(), Vec::new()),
             None,
-            fake_decoder(line),
+            (fake_decoder(line), sdr_decode::pocsag::FREQ_HZ),
         )
         .unwrap();
         assert!(
@@ -833,7 +834,7 @@ mod tests {
             screen,
             (Vec::new(), Vec::new()),
             None,
-            Box::new(|_| None),
+            no_decoders(),
         )
         .unwrap();
         assert!(text.contains("rtl_433 is off"), "{text}");

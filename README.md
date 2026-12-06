@@ -19,8 +19,9 @@ busy each frequency was, the passes. The decoders' screen shows what
 `rtl_433` decodes in a window of the band — ISM sensors and remotes, a
 car's tyres as one row — and, tuned to their bands, aircraft (ADS-B,
 the app's own decoder), ships (AIS, through AIS-catcher), radio
-amateurs' packets (APRS, through direwolf) and the broadcast stations'
-names and texts (RDS, through redsea). See
+amateurs' packets (APRS, through direwolf), pagers (POCSAG, through
+multimon-ng) and the broadcast stations' names and texts (RDS, through
+redsea). See
 [plans/PLAN.md](plans/PLAN.md) for what comes next.
 
 ## Run
@@ -419,6 +420,24 @@ every 10 s from 2.5 s:
 
 ```sh
 sdr-viewer --center 144.8M --snapshot 160x45 --screen 8 --secs 15
+```
+
+**POCSAG.** With the pager's channel in the band — 166.350 MHz, the
+network heard in Haifa, or another named with `--pocsag FREQ` — the
+screen hears its pages through
+[multimon-ng](https://github.com/EliasOenal/multimon-ng) (`sudo apt
+install multimon-ng`). The app narrows the channel to 24 kS/s,
+demodulates FM, lets the channel's own offset go and hands multimon-ng
+the sound at its 22 050 S/s; every rate, 512, 1200 and 2400 baud, is
+listened for. A row a pager's address: its last page's text (a page
+with none is a tone). Pages are of when they came. multimon-ng reads a
+codeword of zeros as a page to an address under 8: those are left out.
+Pages are people's messages; receiving them is subject to the law of
+where you are. In Haifa 30 minutes there brought 21 pages to some seven
+addresses. The generator pages `1234567` every 10 s from 1.5 s:
+
+```sh
+sdr-viewer --center 166.35M --snapshot 160x45 --screen 8 --secs 12
 ```
 
 **RDS.** Tuned to the FM broadcast band (87.5–108 MHz, `f 101M`,

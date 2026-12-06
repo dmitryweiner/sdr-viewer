@@ -154,7 +154,7 @@ fn header_line(view: &DecodersView) -> Line<'static> {
             )));
         }
         Link::Listening {
-            decoder: Decoder::Adsb | Decoder::Ais | Decoder::Aprs | Decoder::Rds,
+            decoder: Decoder::Adsb | Decoder::Ais | Decoder::Aprs | Decoder::Pocsag | Decoder::Rds,
             center_hz,
             rate,
         } => {
@@ -185,8 +185,8 @@ fn empty_text(link: &Link) -> String {
     let moves = "d on the spectrum (at the cursor) or the channel strip (the selected channel) \
                  moves its window.";
     let adsb = "Tuned to 1090 MHz, ADS-B hears aircraft; to 162 MHz, AIS-catcher hears ships; \
-                to 144.8 MHz, direwolf hears APRS; to 87.5–108 MHz, redsea hears the stations' \
-                RDS.";
+                to 144.8 MHz, direwolf hears APRS; to the pager's channel (--pocsag, 166.35 MHz), \
+                multimon-ng hears its pages; to 87.5–108 MHz, redsea hears the stations' RDS.";
     match link {
         Link::Off => format!("rtl_433 is off: started with --no-rtl433. {adsb}"),
         Link::Starting => "Starting rtl_433…".into(),
@@ -211,6 +211,15 @@ fn empty_text(link: &Link) -> String {
         } => "No station heard yet. direwolf hears 144.800 MHz: a station beacons every 10 \
               to 30 minutes, a car on the move more often."
             .into(),
+        Link::Listening {
+            decoder: Decoder::Pocsag,
+            center_hz,
+            ..
+        } => format!(
+            "No page heard yet. multimon-ng hears {} (--pocsag names another channel): in \
+             Haifa a page came every minute or two.",
+            format_hz(*center_hz)
+        ),
         Link::Listening {
             decoder: Decoder::Rds,
             ..

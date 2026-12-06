@@ -6,6 +6,7 @@ pub mod file;
 pub mod frame;
 pub mod generator;
 pub mod pace;
+pub mod pocsag;
 pub mod rate;
 pub mod rds;
 pub mod ring;
