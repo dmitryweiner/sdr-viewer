@@ -24,12 +24,11 @@ Phases of the plan (its section 14 has the detail):
 | 7 Decoders | started (2026-12-03): the user's decisions are in the plan's section 12 ("The decoders") — the `rtl_433` bridge on a 250 kHz window, screen 8 as devices with their ticks and a feed, the messages in `events.db` for 7 days, the log's mark; then ADS-B. The first pull request, the bridge with screen 8 in memory and `d`, is merged (PR #47). The user heard nothing decoded on the air (2026-12-04); on the same 150 s the bridge read tyres' sensors where `rtl_433` on the whole band read nothing (the recording `air-433-150s.cu8`; PR #48, merged). The messages in `events.db` (layout 5): PR #49; the log's mark: PR #50, branched from #49's — merged; ADS-B: PR #51, merged. A car's tyres as one row and a transmission two decoders read as one message, as the user decided after a morning on the air (2026-12-04): PR #52. AIS through AIS-catcher, as the user decided: PR #53, with #52 — both merged; the user tried AIS live on the device: "ships decode excellently" (2026-12-04). APRS through direwolf, as the user decided: PR #54, merged; nothing on the air at 144.800 MHz in 32 minutes, checked on the generator's station. `X` twice on screen 8, the user's ask (2026-12-04): PR #55, merged. RDS and the pagers both, in parallel, as the user decided (2026-12-04): the air searched for pagers — the panorama's snapshot lists its peaks with how busy each was, and `scripts/find-pagers.py` hands every channel of a recording to multimon-ng — PR #56, merged; RDS through redsea, every station of the band in turn — PR #57, merged (2026-12-06); the air at 101 MHz read five of Haifa's stations through the app, and six live on the device. POCSAG as the user decided (2026-12-06): a longer listen at 166.350 MHz first, then multimon-ng through the bridge on by the band, its texts kept — PR #58, with #59 (`--aprs`, `--rtl433`), merged (2026-12-06): every decoder of the plan's section 7.1 is built, and the user went on to phase 8 |
 | 8 Polish | started (2026-12-06) with sound, as the user decided (the plan's section 12, "Sound"): the spectrum's cursor heard with `l`, the band's modulation with `M` to change it, the detector's squelch, the system's volume — PR #60, checked on the device with the generator and recordings through a stand-in `aplay` (`scripts/heard.py`), the real `aplay` started there; merged (2026-12-06). Next GPS, as the user chose (2026-12-06) |
 
-Next: GPS, the user's choice (2026-12-06). The device needs setting
-up first, which changes the system — ask: what it needs and what was
-found there is in `docs/hardware.md`, section 7 (the power on GPIO 27,
-off at boot; `ttyS0`, the kernel's console with a getty on it; `gpsd`
-not configured; no RTC). Then the app's part as the user decides (the
-plan's section 6, idea 9; the mesh's and ADS-B's distances). After it:
+Next: GPS, the user's choice (2026-12-06). The device is set up
+(`docs/hardware.md`, section 7; `gps.sh`, branch `gps-setup`): the
+user reboots it once to see that the console stays off `ttyS0`, then
+the app's part as the user decides (the plan's section 6, idea 9; the
+mesh's and ADS-B's distances; the time without a network). After it:
 bookmarks and the frequency plan, occupancy by time of day, the `.deb`.
 POCSAG (PR #58) wants
 `--center 166.35M --gain 30` (21 pages in 30 minutes to some seven
@@ -173,6 +172,13 @@ request gets no run: open a draft one to get a binary.
   if missing (fails if `spidev1.0` does not come), systemd's give-up of
   an earlier crash cleared, `meshtasticd` (re)started after the power,
   waits for port 4403; `off` stops it and cuts the power.
+- `scripts/gps.sh on|off|status` — on the device (root for on and off):
+  GPS power (GPIO 27) and `gpsd` (re)started on `/dev/ttyS0`, read-only,
+  waits 10 s for its first report; `off` stops `gpsd` and its socket and
+  cuts the power; `status` — the power, `gpsd`, the fix, the time from
+  the satellites, the satellites used and heard (gpsd lists none before
+  it knows where they are; the GSV sentences tell them). Never starts
+  `gpsd` itself.
 - `scripts/hs-probe.sh` — the first 480M probe with `rtl_sdr`/`rtl_test`;
   kept as a cross-check against librtlsdr.
 - `scripts/find-pagers.py FILE --center FREQ [--above 15] [--only FREQ]
@@ -374,7 +380,13 @@ touching USB.
   `CLIENT_MUTE`), do not change its settings without asking. Its API is
   `192.168.1.246:4403`, open to the LAN: the Mac reaches it, and the
   Meshtastic CLI in a venv on the Mac is how the node was set up.
-- Not set up yet: `gpsd` (installed, not configured), `aiov2_ctl`.
+- GPS set up on 2026-12-06 (`docs/hardware.md`, section 7): `sudo
+  ~/sdr-viewer-check/gps.sh on` powers it and starts `gpsd` on
+  `/dev/ttyS0`, read-only (`-b`), `off` stops both, `status`; not
+  powered at boot, the user's choice. The kernel's console is off
+  `ttyS0` (`/boot/firmware/cmdline.txt.before-gps` is the file before;
+  `~/sdr-viewer-check/gpsd.default.before-gps` is `/etc/default/gpsd`'s).
+- Not set up yet: `aiov2_ctl`, the RTC.
 - The terminal there: lxterminal, truecolor; the user sets the font size.
 
 ## Plans and docs
