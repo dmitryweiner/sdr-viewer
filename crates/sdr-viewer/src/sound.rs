@@ -1,0 +1,398 @@
+//! Listening as the app runs it: the reader hands the samples of the band
+//! to a thread of its own, which demodulates the channel listened to and
+//! writes the sound to a player — `aplay`, or sox's `play` where there is
+//! none — started when the sound begins and ended when it stops.
+
+use std::io::{self, Write};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{
+    Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError, channel, sync_channel,
+};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use sdr_core::{Iq, SourceInfo};
+use sdr_decode::listen::{Listen, Listener, SOUND_RATE};
+
+use crate::reader::Update;
+
+/// Reads waiting for the thread: some 0.2 s.
+const DEPTH: usize = 32;
+
+/// Without samples for this long the player is ended: listening stopped,
+/// the panorama sweeps, or the stream is over.
+const QUIET: Duration = Duration::from_millis(500);
+
+/// Samples the reader read, with what to make of them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Piece {
+    /// The band they are of.
+    pub center_hz: f64,
+    pub rate: u32,
+    pub listen: Listen,
+    /// Whether the squelch lets the sound through.
+    pub open: bool,
+    pub samples: Vec<Iq>,
+}
+
+/// The reader's end: hands samples over without waiting.
+pub struct SoundFeed {
+    pieces: SyncSender<Piece>,
+    /// Buffers the thread is done with.
+    spare: Receiver<Vec<Iq>>,
+    /// And the one of a piece there was no room for.
+    kept: Option<Vec<Iq>>,
+}
+
+/// The thread's end.
+pub struct Inlet {
+    pieces: Receiver<Piece>,
+    spare: Sender<Vec<Iq>>,
+}
+
+/// A feed and its inlet, room for `depth` pieces between them.
+pub fn channel_of(depth: usize) -> (SoundFeed, Inlet) {
+    let (pieces_tx, pieces) = sync_channel(depth);
+    let (spare, spare_rx) = channel();
+    let feed = SoundFeed {
+        pieces: pieces_tx,
+        spare: spare_rx,
+        kept: None,
+    };
+    (feed, Inlet { pieces, spare })
+}
+
+impl SoundFeed {
+    /// Hands over `samples` of the band `info` for the channel `listen`,
+    /// the squelch `open` or not; or leaves them out when the thread has
+    /// no room. False once the thread is gone.
+    pub fn hand(&mut self, samples: &[Iq], info: &SourceInfo, listen: Listen, open: bool) -> bool {
+        let mut buffer = (self.kept.take())
+            .or_else(|| self.spare.try_recv().ok())
+            .unwrap_or_default();
+        buffer.clear();
+        buffer.extend_from_slice(samples);
+        let piece = Piece {
+            center_hz: info.center_hz,
+            rate: info.sample_rate,
+            listen,
+            open,
+            samples: buffer,
+        };
+        match self.pieces.try_send(piece) {
+            Ok(()) => true,
+            Err(TrySendError::Full(piece)) => {
+                self.kept = Some(piece.samples);
+                true
+            }
+            Err(TrySendError::Disconnected(_)) => false,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Inlet {
+    /// The pieces handed over and not taken yet.
+    pub fn waiting(&self) -> std::sync::mpsc::TryIter<'_, Piece> {
+        self.pieces.try_iter()
+    }
+}
+
+/// What the thread writes the sound to: 16-bit little-endian, mono, at
+/// [`SOUND_RATE`].
+pub type Player = Box<dyn Write + Send>;
+
+/// Starts the thread, which opens a player with `open` when the sound
+/// begins: the reader's end of it, and the thread. What goes wrong is told
+/// to `updates`. Not waited for at the end: a player that stands still
+/// may hold it in a write, and ends with the app.
+pub fn start(
+    open: impl FnMut() -> Result<Player, String> + Send + 'static,
+    updates: SyncSender<Update>,
+) -> (SoundFeed, JoinHandle<()>) {
+    let (feed, inlet) = channel_of(DEPTH);
+    let thread = std::thread::spawn(move || {
+        run(inlet, open, QUIET, |why| {
+            let _ = updates.send(Update::Notice(why));
+        });
+    });
+    (feed, thread)
+}
+
+/// Demodulates each piece and writes its sound to a player opened with
+/// `open` at the first; ends the player after `quiet` without pieces, and
+/// when the feed is gone. A player that does not open, or stops, is told
+/// once, and not tried again before a quiet.
+fn run(
+    inlet: Inlet,
+    mut open: impl FnMut() -> Result<Player, String>,
+    quiet: Duration,
+    mut tell: impl FnMut(String),
+) {
+    let mut listener: Option<((f64, u32, Listen), Listener)> = None;
+    let mut player: Option<Player> = None;
+    let mut failed = false;
+    let mut sound = Vec::new();
+    loop {
+        let piece = match inlet.pieces.recv_timeout(quiet) {
+            Ok(piece) => piece,
+            Err(RecvTimeoutError::Timeout) => {
+                (player, listener, failed) = (None, None, false);
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        let key = (piece.center_hz, piece.rate, piece.listen);
+        let (_, heard) = match &mut listener {
+            Some(made) if made.0 == key => made,
+            _ => {
+                let offset_hz = piece.listen.hz - piece.center_hz;
+                let made = Listener::new(piece.rate, offset_hz, piece.listen.mode);
+                listener.insert((key, made))
+            }
+        };
+        sound.clear();
+        heard.push(&piece.samples, piece.open, &mut sound);
+        let _ = inlet.spare.send(piece.samples);
+        if failed {
+            continue;
+        }
+        let playing = match &mut player {
+            Some(playing) => playing,
+            None => match open() {
+                Ok(opened) => player.insert(opened),
+                Err(why) => {
+                    failed = true;
+                    tell(why);
+                    continue;
+                }
+            },
+        };
+        if let Err(err) = playing.write_all(&sound) {
+            (player, failed) = (None, true);
+            tell(format!("the sound stopped: {err}"));
+        }
+    }
+}
+
+/// A player: `aplay` where there is one, else sox's `play` (a Mac has no
+/// `aplay`), reading raw sound from its standard input.
+pub fn open_player() -> Result<Player, String> {
+    let rate = SOUND_RATE.to_string();
+    let aplay = [
+        "-q",
+        "-t",
+        "raw",
+        "-f",
+        "S16_LE",
+        "-c",
+        "1",
+        "-r",
+        &rate,
+        "--buffer-time=200000",
+        "-",
+    ];
+    let play = [
+        "-q",
+        "-t",
+        "raw",
+        "-e",
+        "signed-integer",
+        "-b",
+        "16",
+        "--endian",
+        "little",
+        "-c",
+        "1",
+        "-r",
+        &rate,
+        "-",
+    ];
+    for (program, args) in [("aplay", &aplay[..]), ("play", &play[..])] {
+        let started = Command::new(program)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            // Its underruns are no news; why it stopped is its exit.
+            .stderr(Stdio::null())
+            .spawn();
+        match started {
+            Ok(mut child) => {
+                let stdin = child.stdin.take();
+                return Ok(Box::new(Process {
+                    program,
+                    child,
+                    stdin,
+                }));
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(format!("no sound: {program} does not start ({err})")),
+        }
+    }
+    Err("no sound: neither aplay (alsa-utils) nor play (sox) is installed".into())
+}
+
+/// A player's process, ended when it is let go.
+struct Process {
+    program: &'static str,
+    child: Child,
+    stdin: Option<ChildStdin>,
+}
+
+impl Write for Process {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let Some(stdin) = &mut self.stdin else {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        };
+        stdin.write(buf).map_err(|err| match self.child.try_wait() {
+            Ok(Some(status)) => io::Error::other(format!("{} ended ({status})", self.program)),
+            _ => err,
+        })
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stdin.as_mut().map_or(Ok(()), Write::flush)
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        drop(self.stdin.take());
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sdr_core::Source;
+    use sdr_core::generator::{Generator, GeneratorConfig};
+    use sdr_decode::listen::Mode;
+    use std::sync::{Arc, Mutex};
+
+    /// A player that keeps what it was given, and says when it is let go.
+    struct Kept {
+        sound: Arc<Mutex<Vec<u8>>>,
+        gone: Sender<()>,
+    }
+
+    impl Write for Kept {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.sound.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Drop for Kept {
+        fn drop(&mut self) {
+            let _ = self.gone.send(());
+        }
+    }
+
+    /// The demo's burst at 434.2 MHz.
+    const BURST: Listen = Listen {
+        hz: 434.2e6,
+        mode: Mode::Nfm,
+    };
+
+    /// `reads` of the demo, each 10 ms.
+    fn reads(reads: usize) -> (Vec<Vec<Iq>>, SourceInfo) {
+        let mut generator = Generator::new(GeneratorConfig::demo());
+        let reads = (0..reads)
+            .map(|_| {
+                let mut buf = vec![Iq::new(0.0, 0.0); 24_000];
+                generator.read(&mut buf).unwrap();
+                buf
+            })
+            .collect();
+        (reads, generator.info())
+    }
+
+    #[test]
+    fn every_piece_is_heard_through_one_player_let_go_at_the_end() {
+        let (feed_reads, info) = reads(3);
+        let (mut feed, inlet) = channel_of(8);
+        for (index, read) in feed_reads.iter().enumerate() {
+            assert!(feed.hand(read, &info, BURST, index > 0));
+        }
+        drop(feed);
+        let sound = Arc::new(Mutex::new(Vec::new()));
+        let (gone, went) = channel();
+        let mut opened = 0;
+        let mut told = Vec::new();
+        let open = || {
+            opened += 1;
+            let player: Player = Box::new(Kept {
+                sound: Arc::clone(&sound),
+                gone: gone.clone(),
+            });
+            Ok(player)
+        };
+        run(inlet, open, Duration::from_secs(3600), |why| told.push(why));
+        assert_eq!(opened, 1);
+        assert!(told.is_empty(), "{told:?}");
+        assert_eq!(went.try_iter().count(), 1);
+        // 30 ms at 48 kS/s, 16 bits; the first 10 ms, squelched, silent.
+        let sound = sound.lock().unwrap();
+        assert!(sound.len().abs_diff(2 * 1440) <= 4, "{}", sound.len());
+        assert!(sound[..2 * 470].iter().all(|&byte| byte == 0));
+        assert!(sound[2 * 490..].iter().any(|&byte| byte != 0));
+    }
+
+    #[test]
+    fn a_player_that_does_not_open_is_told_once() {
+        let (feed_reads, info) = reads(3);
+        let (mut feed, inlet) = channel_of(8);
+        for read in &feed_reads {
+            feed.hand(read, &info, BURST, true);
+        }
+        drop(feed);
+        let mut told = Vec::new();
+        let open = || Err("no sound: neither aplay nor play".to_string());
+        run(inlet, open, Duration::from_secs(3600), |why| told.push(why));
+        assert_eq!(told, ["no sound: neither aplay nor play"]);
+    }
+
+    #[test]
+    fn a_quiet_lets_the_player_go_and_the_next_sound_opens_another() {
+        let (feed_reads, info) = reads(2);
+        let (mut feed, inlet) = channel_of(8);
+        let (gone, went) = channel();
+        let (opens, opened) = channel();
+        let thread = std::thread::spawn(move || {
+            let open = || {
+                let _ = opens.send(());
+                let player: Player = Box::new(Kept {
+                    sound: Arc::default(),
+                    gone: gone.clone(),
+                });
+                Ok(player)
+            };
+            run(inlet, open, Duration::ZERO, |_| {});
+        });
+        feed.hand(&feed_reads[0], &info, BURST, true);
+        // Nothing more: the player is let go at once.
+        went.recv().unwrap();
+        feed.hand(&feed_reads[1], &info, BURST, true);
+        went.recv().unwrap();
+        drop(feed);
+        thread.join().unwrap();
+        assert_eq!(opened.try_iter().count(), 2);
+    }
+
+    #[test]
+    fn a_feed_without_room_leaves_pieces_out_and_one_without_a_thread_says_so() {
+        let (feed_reads, info) = reads(3);
+        let (mut feed, inlet) = channel_of(1);
+        for read in &feed_reads {
+            assert!(feed.hand(read, &info, BURST, true));
+        }
+        assert_eq!(inlet.waiting().count(), 1);
+        drop(inlet);
+        assert!(!feed.hand(&feed_reads[0], &info, BURST, true));
+    }
+}

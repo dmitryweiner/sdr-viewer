@@ -15,6 +15,7 @@ mod record;
 mod recordings;
 mod save;
 mod snapshot;
+mod sound;
 mod sweep;
 mod writer;
 
@@ -301,7 +302,7 @@ struct UserFiles {
 
 /// The threads of a source: the reader, the store's writer, the worker
 /// that saves and pictures samples, the channels' saver, the alerts'
-/// tone (not waited for at the end).
+/// tone and the sound listened to (not waited for at the end).
 struct Reception {
     commands: Sender<Command>,
     /// Asks for the tone.
@@ -416,12 +417,16 @@ impl Reception {
         let decoders = (!args.no_rtl433, cli::frequencies(args));
         let (feed, decoder) = decode::start(DECODER_DEPTH, decoders, updates_tx.clone(), store);
         let (decode, decoder) = (Some(feed), Some(decoder));
+        // The sound of the channel listened to, by a thread of its own,
+        // not waited for at the end, like the tone's.
+        let (sound, _) = sound::start(sound::open_player, updates_tx.clone());
         let sinks = Sinks {
             events: store_tx,
             ring: IqRing::for_seconds(args.iq_buffer, source.info().sample_rate),
             jobs: Some(jobs_tx),
             judge,
             decode,
+            sound: Some(sound),
         };
         let reader = {
             let stop = Arc::clone(stop);

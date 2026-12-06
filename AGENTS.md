@@ -22,10 +22,13 @@ Phases of the plan (its section 14 has the detail):
 | 5 Meshtastic | done (2026-11-20), every part tried and approved by the user on the device. `meshtasticd` runs on the device's LoRa radio and the node is set up (`docs/hardware.md`, section 6); the user's decisions for the app are in the plan's section 12. Built: the client (`sdr-mesh`) and the pulse (`--mesh`, screen 6), tried by the user on the device (2026-11-15); what that trial asked for is built (the plan's section 12: the reminder to start `meshtasticd`, the axis on top with the time of day, the pulse stepping at once, no dots where the app was not listening, `s` `a` `m`; PR #32, merged into #31's branch) and the user found it "working great" (2026-11-20). On `main` (PR #31). The node's own row as the user decided (2026-11-20): what the node hands the app alone is a dim mark, not heard; what it sends of its own a tick in its colour, its own count of it in the card (PR #34, seen working by the user on the device, ticks too; merged). The mesh's packets in the database, as the user decided: `events.db` layout 2, on by default with `--mesh`, the pulse starting with the last day of it (PR #35, the history seen by the user on the device; merged). Texts, telemetry and positions as the user decided: the card's battery, airtime, position and distance, the feed of texts under the list; with what the user asked after seeing it on the device: `X` twice erases every node (layout 3 keeps when), and the feed has the selected node's texts alone (PR #36, "works great"; merged) |
 | 6 Sweep and novelty | alerts and recording on an event done (2026-12-03), as the user decided (the plan's section 12), and checked by the user on the device ("functionality checked"): the rules of `alerts.toml`, the status line and the tone (PR #38); `!` on the strip and the log appends a rule (#39); recording the event's own band, narrowed, no wider than the rule's, with the limit and 4 at once (#40); `!` again removes a rule, `R` twice makes it record, `R` once stops it, the strip marks `!` and `!R` (#41) — all merged. The novelty detector as the user decided (2026-12-03): the log's marks (`✦`, "N new", `n`; layout 4 of `events.db`) — PR #42, merged, tried by the user on the device with `novelty-yesterday.py` ("works beautifully"; nothing new on the air yet: it needs a second day at the same hours); the strip's marks (`✦`, yellow columns, `n`) — PR #44, merged (2026-12-03); with #43 between them (a channel's alert rules found by its centre, after the user could not remove a rule made in the log). The panorama as the user decided (2026-12-03): the sweep and the screen — PR #45, merged, tried by the user on the device with the receiver ("works great"); the range keys (`f`, `[` `]`) — PR #46, merged ("works awesome"). **Phase 6 done** (2026-12-03) |
 | 7 Decoders | started (2026-12-03): the user's decisions are in the plan's section 12 ("The decoders") — the `rtl_433` bridge on a 250 kHz window, screen 8 as devices with their ticks and a feed, the messages in `events.db` for 7 days, the log's mark; then ADS-B. The first pull request, the bridge with screen 8 in memory and `d`, is merged (PR #47). The user heard nothing decoded on the air (2026-12-04); on the same 150 s the bridge read tyres' sensors where `rtl_433` on the whole band read nothing (the recording `air-433-150s.cu8`; PR #48, merged). The messages in `events.db` (layout 5): PR #49; the log's mark: PR #50, branched from #49's — merged; ADS-B: PR #51, merged. A car's tyres as one row and a transmission two decoders read as one message, as the user decided after a morning on the air (2026-12-04): PR #52. AIS through AIS-catcher, as the user decided: PR #53, with #52 — both merged; the user tried AIS live on the device: "ships decode excellently" (2026-12-04). APRS through direwolf, as the user decided: PR #54, merged; nothing on the air at 144.800 MHz in 32 minutes, checked on the generator's station. `X` twice on screen 8, the user's ask (2026-12-04): PR #55, merged. RDS and the pagers both, in parallel, as the user decided (2026-12-04): the air searched for pagers — the panorama's snapshot lists its peaks with how busy each was, and `scripts/find-pagers.py` hands every channel of a recording to multimon-ng — PR #56, merged; RDS through redsea, every station of the band in turn — PR #57, merged (2026-12-06); the air at 101 MHz read five of Haifa's stations through the app, and six live on the device. POCSAG as the user decided (2026-12-06): a longer listen at 166.350 MHz first, then multimon-ng through the bridge on by the band, its texts kept — PR #58, with #59 (`--aprs`, `--rtl433`), merged (2026-12-06): every decoder of the plan's section 7.1 is built, and the user went on to phase 8 |
-| 8 Polish | started (2026-12-06) with sound, as the user decided (the plan's section 12, "Sound"): the spectrum's cursor heard with `l`, the band's modulation with a key to change it, the detector's squelch, the system's volume |
+| 8 Polish | started (2026-12-06) with sound, as the user decided (the plan's section 12, "Sound"): the spectrum's cursor heard with `l`, the band's modulation with `M` to change it, the detector's squelch, the system's volume — PR #60, checked on the device with the generator and recordings through a stand-in `aplay` (`scripts/heard.py`), the real `aplay` started there |
 
-Next: sound, the first part of phase 8 (branch `sound`), then ask
-the user which part comes next: GPS, bookmarks and the frequency plan,
+Next: the user tries sound (PR #60) on the device — `l` on the
+spectrum with the receiver, say a station of the broadcast band with
+`--gain 1`, or a radio's channel; the device's sound is its speaker or
+headphones, the volume `alsamixer`'s — then ask which part of phase 8
+comes next: GPS, bookmarks and the frequency plan,
 occupancy by time of day, the `.deb`. GPS needs the device set up
 first, which changes the system — ask: on 2026-12-06 its power pin
 (GPIO 27) was an input pulled low, and `ttyS0`, likely its UART, was
@@ -107,7 +110,8 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   stations through redsea, and its pager through multimon-ng; `cargo test -p sdr-core -- --ignored
   live_` — the generator's RDS bits through `redsea -i bits`;
   `cargo test --release -p sdr-decode -- --ignored --nocapture bench_` —
-  the bridge's cost a sample (`cat` in place of `rtl_433`).
+  the bridge's cost a sample (`cat` in place of `rtl_433`), and the
+  listener's in each mode (`bench_listener`).
 - `cargo run --release -- --mesh[=HOST[:PORT]]` — the Meshtastic pulse
   from `meshtasticd`'s API (4403); alone it opens no receiver, beside a
   file or `--rtlsdr` both run. The device's node answers the Mac too:
@@ -178,6 +182,15 @@ request gets no run: open a draft one to get a binary.
   narrowed, FM-demodulated and handed to multimon-ng (POCSAG, FLEX);
   prints per channel what decoded and the addresses, the texts only
   with `--text`. Python 3 with numpy, so on the device too.
+- `scripts/heard.py [--secs 4] [--keys l] [--tones 400,1100] [--keep
+  FILE] [--bin PATH] -- ARGS` — what the sound was, without a speaker:
+  `smoke.py` with a stand-in `aplay` on the PATH that keeps it; prints
+  its length, its level every 100 ms (the squelch is 0.00) and the
+  tones asked for. Python 3 with numpy, so on the device too, where
+  nothing is then played. The generator's station: `--tones
+  400,1100,2900,7300 -- --center 99.6M` (WFM; 0.17, 0.13, 0.075, 0.022);
+  its pager: `--secs 6 -- --center 166.35M` (NFM: silence, 1.7 s of the
+  page from 1.5 s, silence).
 - `scripts/novelty-yesterday.py DB [--days 1] [--listened-min 40]` —
   moves what a check's database holds back by whole days and makes every
   band listened to 40 minutes long, so the next run within an hour of
@@ -203,12 +216,20 @@ touching USB.
   no data and reset the hub.
 - A new binary: download the PR's `sdr-viewer-aarch64` artifact
   (`gh run download RUN -n sdr-viewer-aarch64`) and `scp` it to
-  `~/sdr-viewer-check/sdr-viewer`. `smoke.py` there is PR #38's (with
-  `--words`). The user has run phase 3, the density and the channel strip on
+  `~/sdr-viewer-check/sdr-viewer`. `smoke.py` and `heard.py` there are
+  PR #60's; `fakebin/aplay` there drops the sound it is given
+  (`PATH=~/sdr-viewer-check/fakebin:$PATH` to measure listening without
+  a sound). The user has run phase 3, the density and the channel strip on
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-06 `sdr-viewer` there is PR #58's build (POCSAG:
+  Since 2026-12-06 (afternoon) `sdr-viewer` there is PR #60's build
+  (sound: `heard.py` there heard the generator's station at 99.6 MHz —
+  its tones at the Mac's levels — its pager at 166.35 MHz between
+  silences, and `fm-101-g1.cu8`'s station, 7.5 s of sound in 7.5 s; the
+  real `aplay` started with `l` and ended with the app, playing the
+  squelch's silence); PR #58's is `sdr-viewer.before-sound`.
+  Before, since 2026-12-06 `sdr-viewer` there was PR #58's build (POCSAG:
   the generator's page there through Debian's multimon-ng 1.3.1, the
   page of `vhf-167.cu8` through the app, and live with the receiver,
   `sdr-viewer-rx.sh --gain 30 --center 166.35M --snapshot 120x24
@@ -411,7 +432,12 @@ a crate is added in the phase that needs it):
   `Learning` below 30 minutes listened there, `Usual`, `New`; `counts`:
   ≥ 10 dB and longer than a frame). An `Event` carries its `novelty`
   (none until judged) and tells whether it is the receiver's spike of a
-  band (`is_spike_of`).
+  band (`is_spike_of`). `squelch` (`Squelch`: the channel listened to,
+  open while `Detector::hears` a signal in it — a bin of the latest
+  frame over the threshold that is neither the splash of a stronger one
+  of the frame (`is_splash`, the rule events are found by, bin by bin)
+  nor within a thousandth of the rate of the centre — and `HANG`, 250 ms,
+  after).
 - `sdr-store` — `Store`: the SQLite event database (`rusqlite`, SQLite
   compiled in), `sessions` and `events`, the layout's version in
   `user_version` (`LAYOUTS`: what each adds; an older file is brought
@@ -518,7 +544,16 @@ a crate is added in the phase that needs it):
   and 2400; `Sound`: FM, the channel's offset let go over 0.1 s, to
   22 050 S/s by straight lines; `parse`: a page of `MODEL` "POCSAG",
   its address the id, `message` or `kind` "tone", `function`, `baud`;
-  an address under 8 is a codeword of zeros, no page).
+  an address under 8 is a codeword of zeros, no page), `listen` (the
+  sound listened to: `Mode` — NFM, AM, WFM; `of` a frequency's band,
+  `next`, `width_hz`, `squelched` — `Listen`, a channel and its mode
+  (`band`, `heard_in` a band whole); `Listener`: the channel narrowed
+  (`Downconverter::to_rate`, 24 kS/s at least, WFM's 200), demodulated —
+  NFM's frequency with its offset let go, AM's envelope over its
+  carrier, WFM's de-emphasised (50 µs) and narrowed again to 40 kS/s —
+  through voice's band (3 kHz, one pole) for NFM and AM, to 16-bit sound
+  at `SOUND_RATE` (48 kHz) by straight lines, 0.7 of full scale a full
+  deviation; silence while the squelch is not open).
 - `sdr-tui` — `app` (state, keys and the `Command`s they ask of the
   source; no drawing), `ui` (frame of the interface, `render_text`),
   `axis` (`TimeAxis`: the wall clock's columns on round times, their
@@ -541,7 +576,9 @@ a crate is added in the phase that needs it):
   the alerts by rule, the latest, its brightness and whether a tone is
   due, in stream time),
   `spectrum` (the spectrum screen's state and arithmetic: columns, scale,
-  zoom, palette), `spectrum_ui` (drawing it), `log` (the signal log's
+  zoom, palette, `across_view`), `spectrum_ui` (drawing it; the channel
+  listened to under it, `LISTENED`; `App::listening`, what `l` listens
+  to: a frequency set by the cursor's keys and by every tune), `log` (the signal log's
   state: the last 10 000 events, the level filter, the order, a held
   list while a row is selected), `log_ui`, `fragment` (`Fragment`: the
   spectra around one event, and their reduction to pixels; `Picture`:
@@ -573,7 +610,8 @@ a crate is added in the phase that needs it):
   (samples → detector frames at 100 a second → events, and their averages
   → screen frames at 10 a second, each with the detector's `Levels`; the
   density gathered from every detector frame; the open events held
-  against the rules with every detector frame; one pass of FFTs), `reader` (the source
+  against the rules with every detector frame, and the channel listened
+  to against its squelch; one pass of FFTs), `reader` (the source
   thread: carry out `Command`s, read, fill the IQ ring, run the pipeline,
   send `Update`s, hand ended events (and the word that the log was
   erased, and the bands listened to: `Kept`) to the store and an event's samples
@@ -605,6 +643,12 @@ a crate is added in the phase that needs it):
   screen 8 hands every sample to the bridge and waits for it), `decode`
   (the bridge's thread, its updates as `Update::Decoder` and, with a
   database, its messages as `Kept::Decoded` to the events' writer),
+  `sound` (the sound's thread: `SoundFeed`, the reader's end — a copy
+  of each read with `try_send`, buffers handed back; `run`: a `Listener`
+  a channel and band, the player opened at the first sound, let go after
+  0.5 s without samples and at the end, a failure told once until then;
+  `open_player`: `aplay`, else sox's `play`, raw 16-bit 48 kHz on stdin,
+  its stderr dropped),
   `main` (`Reception`: the
   threads of a source; the terminal loop, redraws only when something
   changed, and once a second on the pulse; the mesh's updates handed on
@@ -784,6 +828,17 @@ a crate is added in the phase that needs it):
   message told later that began before the moment (`erased_at`). The log marks an
   event with a message by when and where both began (`decoded_in`); the
   marks are worked out as the log is drawn, never kept.
+- **The sound never holds reception up.** While a channel is listened
+  to and the band holds it whole, the reader hands the sound's thread a
+  copy of each read with `try_send` — what it has no room for is left
+  out — with the squelch's word, which the pipeline takes from the
+  detector's frames; nothing while sweeping. The demodulation is the
+  thread's, the playing `aplay`'s; the thread is never waited for (a
+  player that stands still may hold it in a write). The channel is the
+  interface's: a frequency, set by the cursor's keys and by every tune
+  (to the middle, where the cursor goes), never worked out again from a
+  frame — the frames of the band before a retune would move it.
+
 - The app transmits nothing on the mesh: it asks `meshtasticd` for its
   configuration and sends heartbeats, nothing else. Nothing of the
   protobuf messages leaves `sdr-mesh`: the interface gets plain types,
@@ -859,6 +914,7 @@ Measured on the dev Mac (Apple Silicon), release build:
 | The decoders' bridge on the CM4 (`bench-on-device.sh`, at full clock) | the bridge (narrowing, 16-bit pairs, the pipe) **39 ns a sample = 9.4%** of a core at 2.4 MS/s with the window off the band's middle; the downconverter alone 35.4 ns for it, **27.9 with the window in the middle** (nothing turned: the usual `--center 433.92M`), 57.8 for a 200 kHz band (86 before the filters' eight lanes), 17.9 for a narrow one (23.5). Tried and not taken, as they gained nothing there: the samples' parts apart with fused multiply-adds in vectors, four phasors, one pass for both parts. `rtl_433` itself on the window some 3% of a core. Live on the CM4, 160×45, 15 s, PR #46's build and PR #47's side by side, twice: `capture-433.cu8` looped, screen 8 (`--keys 8`) **41–42%** of a core against 24% with `--no-rtl433` and 24% before; the spectrum (`--keys 1`) 55% against 37 and 37–38%. The generator: screen 8 52% against 34 (30 before: its remote costs some 4), the spectrum 64 against 46 (43). By thread, live: the reader 22–23 → 25% (the copy it hands over), the bridge's 14%, `rtl_433` 3% — a light load runs at the governor's lower clock. `rtl_433` over `capture-433.cu8` at the whole 2.4 MS/s: 0.98 s of a core for its 10 s. On the Mac the bridge is 7 ns a sample |
 | APRS on the CM4 (generator at `--center 144.8M`, 160×45, 15 s, PR #53's build and PR #54's side by side, twice) | screen 8 (`--keys 8`) **42–43%** of a core with direwolf, against 48–50% for #53's, which ran `rtl_433`'s window at 144.8 MHz; the spectrum (`--keys 1`) 55% against 61–62%. direwolf 1.7 alone over 120 s of sound at 24 kS/s, unpaced: 3.0 s of a core, 2.5%. On the Mac the app played at 144.8 MHz, screen 8: 21% |
 | RDS on the CM4 (`fm-101-g1.cu8` looped at `--center 101M`, 160×45, 15 s, PR #56's build and PR #57's side by side, twice) | screen 8 (`--keys 8`) **39–40%** of a core with the stations in turn, against 42–44% for #56's, which ran `rtl_433`'s window at 101 MHz; the spectrum (`--keys 1`) 51% against 54%. redsea alone over 19.7 s of a station's MPX: 1.08 s at the app's 171 429 S/s (5.5%, it resamples), 0.69 s at its own 171 000 — on the air it read as many groups at either |
+| Listening on the CM4 (160×45, 15 s, PR #58's build with `--keys 1` and PR #60's with `--keys 1` and `--keys l` side by side, twice; the sound to a stand-in `aplay`) | `fm-101-g1.cu8` looped at `--center 101M`, WFM: 49% of a core before, 51% without listening, **64%** listening; `vhf-167.cu8` at `--center 167.1M`, NFM: 52–53%, 50–51%, **57%**. `bench_listener` at full clock: NFM 15.8 ns a sample = 3.8% of a core, AM 15.3 = 3.7%, WFM 36.6 = 8.8% (on the Mac 3.9, 3.8, 6.8) |
 | POCSAG on the CM4 (generator at `--center 166.35M`, 160×45, 15 s, PR #57's build and PR #58's side by side, twice) | screen 8 (`--keys 8`) **44–48%** of a core with multimon-ng, against 54–55% for #57's, which ran `rtl_433`'s window at 166.35 MHz; the spectrum (`--keys 1`) 53–61% against 65–66%. multimon-ng alone over 60 s of noise at 22 050 S/s, every POCSAG rate searching: 1.57 s, 2.6% of a core |
 | AIS on the CM4 (`air-162-60s.cu8` looped at `--center 162M`, 160×45, 15 s, PR #52's build and PR #53's side by side, twice) | screen 8 (`--keys 8`) **31%** of a core with AIS-catcher, against 41–43% for #52's, which ran `rtl_433`'s window at 162 MHz; the spectrum (`--keys 1`) 38–39% against 54–55%. AIS-catcher alone over the minute at 96 kS/s, unpaced: 1.8 s of a core for 60 s, 3%. The snapshot of the minute: 1.3 s on the Mac |
 | The ADS-B decoder on the CM4 (`bench-on-device.sh sdr-decode bench_adsb`, the demo at 1090 MHz, full clock) | **7.3 ns a sample = 1.7%** of a core at 2.4 MS/s: 45 at first, 23.6 with the first pulse looked at alone, 7.3 with powers instead of magnitudes in the search. On the Mac 1.4 ns. Live on the CM4 (generator, 160×45, 15 s, screen 8, twice): at `--center 1090M` **39%** of a core with ADS-B, against 50–51% for PR #50's build there, which ran `rtl_433`'s window at 1090 MHz and turned the phasors of carriers beyond the band; at 433.92 MHz 53–55% |
