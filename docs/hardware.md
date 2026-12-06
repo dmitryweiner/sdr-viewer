@@ -9,7 +9,7 @@ Status: done. The RTL-SDR works only while the hub runs at 480M, which
 kills the built-in keyboard (section 5); the app receives through
 `sdr-viewer-rx.sh`, which switches the hub for the time it runs.
 `meshtasticd` runs on the LoRa radio since 2026-11-15 (section 6); GPS
-(7) is not set up yet.
+(7) since 2026-12-06, powered only while needed (`gps.sh`).
 
 Installed on the device since, with the user's permission: `rtl-sdr`
 2.0.2, `gpsd` 3.25, `gpsd-clients` (Debian packages); `meshtasticd`
@@ -266,3 +266,36 @@ changed):
   boot of 2026-12-06 the journal began at 13:10 and NTP set the clock at
   15:16: the time was some two hours behind until the network came.
   Offline the events' wall-clock times would be as wrong.
+
+Set up the same day at the user's word:
+
+- `console=serial0,115200` removed from `/boot/firmware/cmdline.txt`
+  (the file before is `cmdline.txt.before-gps` beside it), and
+  `serial-getty@ttyS0` stopped; after a reboot neither comes back. Until
+  the first reboot the running kernel still has its console there.
+  Stopped, `agetty` had left the port `root:tty 0600`; it was set back
+  to `root:dialout 0660` by hand, as udev makes it at boot.
+- **The module**: NMEA 0183 at 9600 baud, once a second, GPS, GLONASS
+  and QZSS (`$GN`, `$GP`, `$GL` talkers: `GGA`, `GLL`, `GSA`, `GSV`,
+  `RMC`, `VTG`, `ZDA`), and `$GPTXT,01,01,01,ANTENNA OK`. Its model is
+  not known: gpsd took it for a u-blox (it answers part of the UBX
+  protocol — NAV-SOL and the like, not MON-VER) and switched it to
+  binary, where it told no satellites and a default position of its
+  own, 30° N 120° E. So gpsd runs read-only: `/etc/default/gpsd` has
+  `DEVICES="/dev/ttyS0"` and `GPSD_OPTIONS="-n -b"` (the file before is
+  `~/sdr-viewer-check/gpsd.default.before-gps`). A power cycle undoes
+  whatever gpsd changed in the module.
+- **The power**, the user's choice: only while needed, not at boot —
+  `sudo ~/sdr-viewer-check/gps.sh on` (`scripts/gps.sh`) powers GPIO 27
+  and starts gpsd, `off` stops gpsd and its socket and cuts the power,
+  `status` tells the fix, the time and the satellites.
+- The first power-up, indoors: in a minute it heard 6 satellites
+  (GPS 11 and 12 at 21–28 dB-Hz, GLONASS 70, 77, 86 at 33–41) and gave
+  the time from them (gpsd's `TPV` `time`, within the second of the
+  NTP-set clock); **a 3D fix in about four minutes**, 7 satellites used
+  of 11 heard.
+- **PPS is on GPIO 6**: with the fix, a 100 ms pulse high once a second,
+  low between (`pinctrl get 6` read every 3 ms; no other pin keeps that
+  beat). The pin is in its SPI4 function (`SPI4_MOSI`, alt 3, like
+  GPIO 7's `SPI4_SCLK` at boot), so the kernel's `pps-gpio` overlay on
+  it would take it from SPI4 — a change of `config.txt`, not made.
