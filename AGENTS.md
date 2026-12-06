@@ -739,6 +739,9 @@ a crate is added in the phase that needs it):
 - The help shows the open screen's keys and the global ones: all keys at
   once do not fit 80×24 (a test renders every screen's help there).
 - `unsafe_code = "forbid"` across the workspace.
+- What users see — the interface's texts, `--help`, README — names no
+  place: people elsewhere use the app (the user's word, 2026-12-06).
+  Where things were heard and measured is told here and in the plan.
 - The decoders' bridge never holds reception up: the reader hands it a
   copy of each read with `try_send` and leaves out what it has no room
   for (counted, and told as `Behind`); the narrowing is the bridge's

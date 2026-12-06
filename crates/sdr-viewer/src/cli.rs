@@ -135,8 +135,8 @@ pub struct Args {
     pub no_rtl433: bool,
 
     /// The pager's channel: while the band holds it, multimon-ng (when
-    /// installed) decodes POCSAG there. 166.35M is the network heard in
-    /// Haifa.
+    /// installed) decodes POCSAG there. A network's channel is local: the
+    /// panorama (screen 7) shows what comes and goes.
     #[arg(long, value_name = "FREQ", value_parser = parse_hz_arg, default_value = "166.35M")]
     pub pocsag: f64,
 }

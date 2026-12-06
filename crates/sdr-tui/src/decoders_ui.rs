@@ -216,8 +216,8 @@ fn empty_text(link: &Link) -> String {
             center_hz,
             ..
         } => format!(
-            "No page heard yet. multimon-ng hears {} (--pocsag names another channel): in \
-             Haifa a page came every minute or two.",
+            "No page heard yet. multimon-ng hears {}; --pocsag names another channel: a \
+             network's channel is local, and the panorama (7) shows what comes and goes.",
             format_hz(*center_hz)
         ),
         Link::Listening {
