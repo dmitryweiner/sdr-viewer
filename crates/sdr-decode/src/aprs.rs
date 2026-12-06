@@ -8,8 +8,6 @@
 
 use serde_json::{Map, Number, Value};
 
-use sdr_core::Iq;
-
 use crate::{Message, rtl433};
 
 /// The program, found on the `PATH`.
@@ -36,11 +34,7 @@ const HEARD: f64 = 0.4;
 
 /// The deviation that is full scale in the sound written: an APRS
 /// station's ±3 kHz is half of it.
-const DEVIATION_HZ: f32 = 6_000.0;
-
-/// How fast the receiver's offset at the middle of the band is followed:
-/// over a second, much longer than a packet.
-const OFFSET_FOLLOWS: f32 = 1.0 / RATE as f32;
+pub const DEVIATION_HZ: f32 = 6_000.0;
 
 /// Whether a band holds the channel at a rate the sound's is a part of.
 pub fn hears(center_hz: f64, rate: u32) -> bool {
@@ -67,30 +61,6 @@ pub fn args(config: &str) -> Vec<String> {
     ["-c", config, "-r", &rate, "-t", "0", "-q", "hd", "-a", "0"]
         .map(String::from)
         .into()
-}
-
-/// FM demodulation of the narrowed channel into the sound direwolf
-/// takes: the receiver's offset let go first (a band centred on the
-/// channel has its spike there), then the phase's step a sample.
-#[derive(Debug, Clone, Default)]
-pub struct Fm {
-    offset: Iq,
-    last: Iq,
-}
-
-impl Fm {
-    /// Appends the sound of `samples` to `out`, 16-bit little-endian.
-    pub fn push(&mut self, samples: &[Iq], out: &mut Vec<u8>) {
-        let scale = RATE as f32 / (std::f32::consts::TAU * DEVIATION_HZ);
-        for &sample in samples {
-            self.offset += (sample - self.offset) * OFFSET_FOLLOWS;
-            let sample = sample - self.offset;
-            let step = (sample * self.last.conj()).arg();
-            self.last = sample;
-            let value = (step * scale).clamp(-1.0, 1.0) * 32767.0;
-            out.extend_from_slice(&(value.round() as i16).to_le_bytes());
-        }
-    }
 }
 
 /// direwolf's lines, read one by one: a packet as monitored
@@ -327,23 +297,5 @@ mod tests {
     #[test]
     fn csv_keeps_a_quoted_field_whole() {
         assert_eq!(csv(r#"a,"b, c",,"d ""e""""#), ["a", "b, c", "", r#"d "e""#]);
-    }
-
-    #[test]
-    fn fm_is_the_frequency_of_the_channel_without_the_receivers_offset() {
-        let mut fm = Fm::default();
-        // 1 kHz above the middle, with the receiver's offset beside it.
-        let samples: Vec<Iq> = (0..10 * RATE as usize)
-            .map(|n| {
-                let phase = std::f32::consts::TAU * 1000.0 * n as f32 / RATE as f32;
-                Iq::from_polar(0.5, phase) + Iq::new(0.2, -0.1)
-            })
-            .collect();
-        let mut sound = Vec::new();
-        fm.push(&samples, &mut sound);
-        assert_eq!(sound.len(), samples.len() * 2);
-        let last = i16::from_le_bytes([sound[sound.len() - 2], sound[sound.len() - 1]]);
-        // 1 kHz of 6 kHz full scale.
-        assert!((f32::from(last) - 32767.0 / 6.0).abs() < 30.0, "{last}");
     }
 }

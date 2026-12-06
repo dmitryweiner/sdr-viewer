@@ -7,6 +7,8 @@ pub mod adsb;
 pub mod ais;
 pub mod aprs;
 pub mod bridge;
+pub mod fm;
+pub mod rds;
 pub mod repeats;
 pub mod rtl433;
 pub mod timeline;
