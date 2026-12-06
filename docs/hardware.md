@@ -290,6 +290,12 @@ Set up the same day at the user's word:
   and starts gpsd, `off` stops gpsd and its socket and cuts the power,
   `status` tells the fix, the time and the satellites.
 - The first power-up, indoors: in a minute it heard 6 satellites
-  (GPS 11 and 12 at 21–28 dB-Hz, GLONASS 70, 77, 86 at 33–41), in three
-  13, and gave the time from them (gpsd's `TPV` `time`) with no fix.
-- PPS not looked for yet: a module gives it only with a fix.
+  (GPS 11 and 12 at 21–28 dB-Hz, GLONASS 70, 77, 86 at 33–41) and gave
+  the time from them (gpsd's `TPV` `time`, within the second of the
+  NTP-set clock); **a 3D fix in about four minutes**, 7 satellites used
+  of 11 heard.
+- **PPS is on GPIO 6**: with the fix, a 100 ms pulse high once a second,
+  low between (`pinctrl get 6` read every 3 ms; no other pin keeps that
+  beat). The pin is in its SPI4 function (`SPI4_MOSI`, alt 3, like
+  GPIO 7's `SPI4_SCLK` at boot), so the kernel's `pps-gpio` overlay on
+  it would take it from SPI4 — a change of `config.txt`, not made.
