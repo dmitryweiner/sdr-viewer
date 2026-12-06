@@ -356,7 +356,8 @@ volume is the system's (`alsamixer`).
 The sound goes to `aplay` (`alsa-utils`), or to sox's `play` where there
 is no `aplay` (a Mac), 16-bit at 48 kHz; neither installed, the status
 line says so. While the panorama sweeps, nothing is heard. On a CM4 the
-demodulation takes some 4% of a core (NFM, AM) or 9% (WFM).
+app takes some 6 points of a core more while it listens to NFM, 13 to
+WFM.
 
 ### Decoders
 
