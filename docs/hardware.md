@@ -233,6 +233,36 @@ Lora:
 
 ## 7. GPS and clock
 
-`gpsd` is installed now but not configured. `/dev/ttyS0` exists, and
-`serial-getty@ttyS0` and `ModemManager` are running — either may hold the
-GPS UART. Not checked further.
+Read-only checks on 2026-12-06, with the module unpowered (nothing
+changed):
+
+- **Power: GPIO 27**, the AIO V2's GPS rail (HackerGadgets' `aiov2_ctl
+  GPS on` drives the same pin with `pinctrl`). Found an input pulled
+  low: nothing sets it at boot, so the module is off. In phase 0 the user
+  had powered it by hand (`sudo pinctrl 27 op`, `sudo pinctrl 27 dh` in
+  the shell history).
+- **The UART: `/dev/ttyS0`**, the CM4's mini UART on GPIO 14 and 15
+  (`TXD1`, `RXD1`, alt 5; `/dev/serial0` → `ttyS0`; `enable_uart=1`
+  under `[pi4]` in `config.txt`). The PL011 is `ttyAMA1`, taken by the
+  Bluetooth (serdev). On the ClockworkPi forum people with the AIO board
+  on a CM4 read the GPS on `ttyS0` at 9600 baud; not seen here yet.
+- **It is the kernel's console.** `cmdline.txt` has
+  `console=serial0,115200`: the kernel writes its messages into the
+  module's input, and systemd's getty generator makes
+  `serial-getty@ttyS0` of it (`enabled-runtime`) — an `agetty` at
+  115 200 baud that holds the port (`fuser`: it alone) and would take the
+  module's sentences for login names. Without that word in `cmdline.txt`
+  neither comes after a reboot. `ModemManager` runs and does not hold
+  the port.
+- `gpsd` 3.25 with `gpsd-clients` (`/usr/sbin/gpsd`): `DEVICES=""`,
+  `gpsd.service` inactive, `gpsd.socket` enabled — it starts at a
+  client's connection, with no device.
+- `meshtasticd`'s `config.yaml` has its GPS section commented out
+  (`SerialPath: /dev/ttyS0`): the node does not read the GPS.
+- No PPS device (`/dev/pps*`) though the kernel has `pps_core`. Whether
+  the board wires the module's PPS output to a GPIO is not known.
+- **The clock**: no RTC device (`/dev/rtc*`; `timedatectl`: "RTC time:
+  n/a"; the AIO V2 has an RTC, not set up), no `fake-hwclock`. At the
+  boot of 2026-12-06 the journal began at 13:10 and NTP set the clock at
+  15:16: the time was some two hours behind until the network came.
+  Offline the events' wall-clock times would be as wrong.
