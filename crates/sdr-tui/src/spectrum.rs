@@ -133,6 +133,12 @@ impl SpectrumView {
         frame.hz_at(self.across_band(across_view))
     }
 
+    /// The same in a band of `sample_rate` around `center_hz`, before a
+    /// frame of it has come.
+    pub fn hz_in(&self, center_hz: f64, sample_rate: u32, across_view: f64) -> f64 {
+        center_hz + (self.across_band(across_view) - 0.5) * f64::from(sample_rate)
+    }
+
     /// Where `hz` is across the visible part, 0 = its left edge: below 0
     /// or above 1 when it is out of sight.
     pub fn across_view(&self, frame: &SpectrumFrame, hz: f64) -> f64 {

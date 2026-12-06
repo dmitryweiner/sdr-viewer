@@ -973,22 +973,19 @@ impl App {
     }
 
     /// `l`: listen at the cursor — in the middle of the view when there
-    /// is none — or stop.
+    /// is none — or stop. Before the first frame, in the band the source
+    /// was tuned to: a receiver takes a second to open.
     fn toggle_listening(&mut self) {
         if self.listening.take().is_some() {
             self.commands.push(Command::Listen(None));
             return;
         }
-        let cursor = self.spectrum.cursor.unwrap_or(0.5);
-        let Some(latest) = self.spectrum.latest() else {
-            self.notice = Some("nothing to listen to yet: no spectrum".into());
-            return;
+        let cursor = *self.spectrum.cursor.get_or_insert(0.5);
+        let hz = match self.spectrum.latest() {
+            Some(latest) => self.spectrum.hz(latest, cursor),
+            None => (self.spectrum).hz_in(self.source.center_hz, self.source.sample_rate, cursor),
         };
-        let listening = Listening {
-            hz: self.spectrum.hz(latest, cursor),
-            chosen: None,
-        };
-        self.spectrum.cursor = Some(cursor);
+        let listening = Listening { hz, chosen: None };
         self.listening = Some(listening);
         self.commands
             .push(Command::Listen(Some(listening.listen())));
@@ -2193,14 +2190,12 @@ mod tests {
 
     #[test]
     fn l_listens_at_the_cursor_which_the_sound_follows_and_again_is_silence() {
+        // Before the first frame, the band the source was tuned to.
+        let mut early = app();
+        early.spectrum.cursor = Some(0.75);
+        press(&mut early, KeyCode::Char('l'));
+        assert_eq!(listens(&early), [Some((434.52e6, Mode::Nfm))]);
         let mut app = app();
-        press(&mut app, KeyCode::Char('l'));
-        assert!(app.commands.is_empty());
-        assert_eq!(app.listening(), None);
-        assert_eq!(
-            app.notice.as_deref(),
-            Some("nothing to listen to yet: no spectrum")
-        );
         app.spectrum
             .on_frame(frame(), sdr_detect::Levels::default());
         // Without a cursor it appears in the middle.

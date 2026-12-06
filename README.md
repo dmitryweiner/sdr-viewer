@@ -5,7 +5,7 @@ with the HackerGadgets AIO V2 board. It watches the air through the board's
 RTL-SDR and shows what a person would otherwise miss: when, where and how
 often something was transmitted.
 
-**Status: phase 7 of 8 begun** — the spectrum and waterfall
+**Status: phase 8 of 8 begun** — the spectrum and waterfall
 screen, the channel strip, the spectral density, the periodicity screen and the signal log work on the built-in
 signal generator, on IQ recordings and on an RTL-SDR: tuning, gain and
 zoom from the keyboard, detected events kept in a database, their pictures
@@ -21,7 +21,8 @@ car's tyres as one row — and, tuned to their bands, aircraft (ADS-B,
 the app's own decoder), ships (AIS, through AIS-catcher), radio
 amateurs' packets (APRS, through direwolf), pagers (POCSAG, through
 multimon-ng) and the broadcast stations' names and texts (RDS, through
-redsea). See
+redsea). The channel under the cursor can be listened to: AM, narrow
+FM or broadcast FM, with a squelch. See
 [plans/PLAN.md](plans/PLAN.md) for what comes next.
 
 ## Run
@@ -53,6 +54,8 @@ Keys: `1`–`8` switch screens, `Tab` / `Shift+Tab` walk them, `?` help,
 | `[` `]` | tune down, up by half of what is visible |
 | `+` `-` | zoom in, out (up to ×16) around the cursor |
 | `g` `G` `a` | gain up, down a step of the tuner; automatic |
+| `l` | listen at the cursor (see "Listening"); again: silence |
+| `M` | the sound's modulation: NFM, AM, WFM |
 | `Space` | pause |
 | `m` | reset max hold |
 
@@ -323,6 +326,37 @@ sdr-viewer --sweep 430M-440M --snapshot 160x45 --screen 7 --secs 10
 The receiver's own spike, on the centre of every piece, is filled from
 the bins beside it: a real carrier that narrow exactly there is lost
 too.
+
+### Listening
+
+`l` listens at the cursor — in the middle of the view when there is
+none — to the headphones or the speaker; the sound follows the cursor,
+and after a retune (`Enter`, `[` `]`, `f`, and `Enter` on the other
+screens) it is where the cursor goes, the middle. `l` again is silence.
+The channel listened to is marked under the spectrum (`━▲━`) and named
+on the status line of every screen: `♪ NFM 433.920 MHz`.
+
+The mode is the band's — broadcast FM (WFM) in 87.5–108 MHz, AM in the
+airband (118–137 MHz), narrow FM (NFM) elsewhere — until `M` steps it:
+NFM → AM → WFM. Listening afresh takes the band's again.
+
+| Mode | The channel | The sound |
+|---|---|---|
+| NFM | ±10 kHz heard, its offset let go: a channel a few kHz off the cursor is heard whole | voice's band; 5 kHz of deviation is 0.7 of full scale |
+| AM | the same | the envelope over the carrier's level (an AGC), voice's band |
+| WFM | ±80 kHz | the programme de-emphasised (50 µs; the Americas' stations use 75, a little brighter here), mono |
+
+NFM and AM have a squelch, the detector's: the sound is on while the
+channel has a bin over the detector's threshold — the dotted line — that
+is neither the splash of a stronger signal keyed beside it nor the
+receiver's own spike on the centre, and a quarter of a second after.
+Nothing to set: what the spectrum shows over the line is heard. The
+volume is the system's (`alsamixer`).
+
+The sound goes to `aplay` (`alsa-utils`), or to sox's `play` where there
+is no `aplay` (a Mac), 16-bit at 48 kHz; neither installed, the status
+line says so. While the panorama sweeps, nothing is heard. On a CM4 the
+demodulation takes some 4% of a core (NFM, AM) or 9% (WFM).
 
 ### Decoders
 

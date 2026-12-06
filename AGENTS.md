@@ -107,7 +107,8 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   stations through redsea, and its pager through multimon-ng; `cargo test -p sdr-core -- --ignored
   live_` — the generator's RDS bits through `redsea -i bits`;
   `cargo test --release -p sdr-decode -- --ignored --nocapture bench_` —
-  the bridge's cost a sample (`cat` in place of `rtl_433`).
+  the bridge's cost a sample (`cat` in place of `rtl_433`), and the
+  listener's in each mode (`bench_listener`).
 - `cargo run --release -- --mesh[=HOST[:PORT]]` — the Meshtastic pulse
   from `meshtasticd`'s API (4403); alone it opens no receiver, beside a
   file or `--rtlsdr` both run. The device's node answers the Mac too:
@@ -178,6 +179,15 @@ request gets no run: open a draft one to get a binary.
   narrowed, FM-demodulated and handed to multimon-ng (POCSAG, FLEX);
   prints per channel what decoded and the addresses, the texts only
   with `--text`. Python 3 with numpy, so on the device too.
+- `scripts/heard.py [--secs 4] [--keys l] [--tones 400,1100] [--keep
+  FILE] [--bin PATH] -- ARGS` — what the sound was, without a speaker:
+  `smoke.py` with a stand-in `aplay` on the PATH that keeps it; prints
+  its length, its level every 100 ms (the squelch is 0.00) and the
+  tones asked for. Python 3 with numpy, so on the device too, where
+  nothing is then played. The generator's station: `--tones
+  400,1100,2900,7300 -- --center 99.6M` (WFM; 0.17, 0.13, 0.075, 0.022);
+  its pager: `--secs 6 -- --center 166.35M` (NFM: silence, 1.7 s of the
+  page from 1.5 s, silence).
 - `scripts/novelty-yesterday.py DB [--days 1] [--listened-min 40]` —
   moves what a check's database holds back by whole days and makes every
   band listened to 40 minutes long, so the next run within an hour of
@@ -411,7 +421,12 @@ a crate is added in the phase that needs it):
   `Learning` below 30 minutes listened there, `Usual`, `New`; `counts`:
   ≥ 10 dB and longer than a frame). An `Event` carries its `novelty`
   (none until judged) and tells whether it is the receiver's spike of a
-  band (`is_spike_of`).
+  band (`is_spike_of`). `squelch` (`Squelch`: the channel listened to,
+  open while `Detector::hears` a signal in it — a bin of the latest
+  frame over the threshold that is neither the splash of a stronger one
+  of the frame (`is_splash`, the rule events are found by, bin by bin)
+  nor within a thousandth of the rate of the centre — and `HANG`, 250 ms,
+  after).
 - `sdr-store` — `Store`: the SQLite event database (`rusqlite`, SQLite
   compiled in), `sessions` and `events`, the layout's version in
   `user_version` (`LAYOUTS`: what each adds; an older file is brought
@@ -518,7 +533,16 @@ a crate is added in the phase that needs it):
   and 2400; `Sound`: FM, the channel's offset let go over 0.1 s, to
   22 050 S/s by straight lines; `parse`: a page of `MODEL` "POCSAG",
   its address the id, `message` or `kind` "tone", `function`, `baud`;
-  an address under 8 is a codeword of zeros, no page).
+  an address under 8 is a codeword of zeros, no page), `listen` (the
+  sound listened to: `Mode` — NFM, AM, WFM; `of` a frequency's band,
+  `next`, `width_hz`, `squelched` — `Listen`, a channel and its mode
+  (`band`, `heard_in` a band whole); `Listener`: the channel narrowed
+  (`Downconverter::to_rate`, 24 kS/s at least, WFM's 200), demodulated —
+  NFM's frequency with its offset let go, AM's envelope over its
+  carrier, WFM's de-emphasised (50 µs) and narrowed again to 40 kS/s —
+  through voice's band (3 kHz, one pole) for NFM and AM, to 16-bit sound
+  at `SOUND_RATE` (48 kHz) by straight lines, 0.7 of full scale a full
+  deviation; silence while the squelch is not open).
 - `sdr-tui` — `app` (state, keys and the `Command`s they ask of the
   source; no drawing), `ui` (frame of the interface, `render_text`),
   `axis` (`TimeAxis`: the wall clock's columns on round times, their
@@ -541,7 +565,9 @@ a crate is added in the phase that needs it):
   the alerts by rule, the latest, its brightness and whether a tone is
   due, in stream time),
   `spectrum` (the spectrum screen's state and arithmetic: columns, scale,
-  zoom, palette), `spectrum_ui` (drawing it), `log` (the signal log's
+  zoom, palette, `across_view`), `spectrum_ui` (drawing it; the channel
+  listened to under it, `LISTENED`; `App::listening`, what `l` listens
+  to: a frequency set by the cursor's keys and by every tune), `log` (the signal log's
   state: the last 10 000 events, the level filter, the order, a held
   list while a row is selected), `log_ui`, `fragment` (`Fragment`: the
   spectra around one event, and their reduction to pixels; `Picture`:
@@ -573,7 +599,8 @@ a crate is added in the phase that needs it):
   (samples → detector frames at 100 a second → events, and their averages
   → screen frames at 10 a second, each with the detector's `Levels`; the
   density gathered from every detector frame; the open events held
-  against the rules with every detector frame; one pass of FFTs), `reader` (the source
+  against the rules with every detector frame, and the channel listened
+  to against its squelch; one pass of FFTs), `reader` (the source
   thread: carry out `Command`s, read, fill the IQ ring, run the pipeline,
   send `Update`s, hand ended events (and the word that the log was
   erased, and the bands listened to: `Kept`) to the store and an event's samples
@@ -605,6 +632,12 @@ a crate is added in the phase that needs it):
   screen 8 hands every sample to the bridge and waits for it), `decode`
   (the bridge's thread, its updates as `Update::Decoder` and, with a
   database, its messages as `Kept::Decoded` to the events' writer),
+  `sound` (the sound's thread: `SoundFeed`, the reader's end — a copy
+  of each read with `try_send`, buffers handed back; `run`: a `Listener`
+  a channel and band, the player opened at the first sound, let go after
+  0.5 s without samples and at the end, a failure told once until then;
+  `open_player`: `aplay`, else sox's `play`, raw 16-bit 48 kHz on stdin,
+  its stderr dropped),
   `main` (`Reception`: the
   threads of a source; the terminal loop, redraws only when something
   changed, and once a second on the pulse; the mesh's updates handed on
@@ -784,6 +817,17 @@ a crate is added in the phase that needs it):
   message told later that began before the moment (`erased_at`). The log marks an
   event with a message by when and where both began (`decoded_in`); the
   marks are worked out as the log is drawn, never kept.
+- **The sound never holds reception up.** While a channel is listened
+  to and the band holds it whole, the reader hands the sound's thread a
+  copy of each read with `try_send` — what it has no room for is left
+  out — with the squelch's word, which the pipeline takes from the
+  detector's frames; nothing while sweeping. The demodulation is the
+  thread's, the playing `aplay`'s; the thread is never waited for (a
+  player that stands still may hold it in a write). The channel is the
+  interface's: a frequency, set by the cursor's keys and by every tune
+  (to the middle, where the cursor goes), never worked out again from a
+  frame — the frames of the band before a retune would move it.
+
 - The app transmits nothing on the mesh: it asks `meshtasticd` for its
   configuration and sends heartbeats, nothing else. Nothing of the
   protobuf messages leaves `sdr-mesh`: the interface gets plain types,
