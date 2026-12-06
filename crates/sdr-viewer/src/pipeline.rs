@@ -4,7 +4,7 @@
 use sdr_core::{Iq, SourceInfo, SpectrumFrame};
 use sdr_detect::{
     Alert, Alerts, Density, DensityConfig, DensityMap, Detector, DetectorConfig, Event, Levels,
-    Rule,
+    Rule, Squelch,
 };
 use sdr_dsp::{Analyzer, AnalyzerConfig, FrameAverager};
 
@@ -45,6 +45,8 @@ pub struct Pipeline {
     /// The events going on are held against the rules with every
     /// detector frame, so an alert comes the moment a rule is met.
     alerts: Alerts,
+    /// The channel listened to holds its sound by the detector's frames.
+    squelch: Option<Squelch>,
 }
 
 impl Pipeline {
@@ -60,7 +62,23 @@ impl Pipeline {
             density: Density::new(DensityConfig::default()),
             density_watched: false,
             alerts: Alerts::default(),
+            squelch: None,
         }
+    }
+
+    /// Holds the detector's frames against the channel `low..=high`
+    /// listened to, from the next frame on; with none, nothing holds the
+    /// sound.
+    pub fn listen(&mut self, band: Option<(f64, f64)>) {
+        if self.squelch.as_ref().map(Squelch::band) != band {
+            self.squelch = band.map(|(low_hz, high_hz)| Squelch::new(low_hz, high_hz));
+        }
+    }
+
+    /// Whether the sound of the channel listened to is on: always without
+    /// a squelch.
+    pub fn squelch_open(&self) -> bool {
+        self.squelch.as_ref().is_none_or(Squelch::is_open)
     }
 
     /// Holds the events against `rule` too, from the next frame on.
@@ -97,9 +115,13 @@ impl Pipeline {
             density,
             density_watched,
             alerts,
+            squelch,
         } = self;
         analyzer.push(samples, info, |frame| {
             detector.push(&frame, |event| out(Output::Event(event)));
+            if let Some(squelch) = squelch {
+                squelch.push(&frame, detector);
+            }
             if !alerts.rules().is_empty() {
                 let open = detector.open_numbered();
                 alerts.check(&open, |alert| out(Output::Alert(alert)));
@@ -171,6 +193,35 @@ mod tests {
         assert_eq!(times.len(), 2);
         assert_eq!(times[0], Duration::ZERO);
         assert_eq!(times[1], after);
+    }
+
+    #[test]
+    fn the_squelch_is_open_while_the_channel_listened_to_has_a_signal() {
+        let mut generator = Generator::new(GeneratorConfig::demo());
+        let info = generator.info();
+        let mut pipeline = Pipeline::new(info.sample_rate);
+        // Without a channel nothing holds the sound.
+        assert!(pipeline.squelch_open());
+        // The demo's burst at 434.2 MHz is on for its first 0.3 s.
+        pipeline.listen(Some((434.2e6 - 6_250.0, 434.2e6 + 6_250.0)));
+        let mut beside = Pipeline::new(info.sample_rate);
+        beside.listen(Some((434.25e6 - 6_250.0, 434.25e6 + 6_250.0)));
+        let mut buf = vec![Iq::new(0.0, 0.0); 24_000];
+        let mut open = Vec::new();
+        for _ in 0..70 {
+            generator.read(&mut buf).unwrap();
+            pipeline.push(&buf, &info, |_| {});
+            beside.push(&buf, &info, |_| {});
+            open.push(pipeline.squelch_open());
+            assert!(!beside.squelch_open());
+        }
+        // Each read is 10 ms: closed until the first frame, open through
+        // the burst and the hang after it, then closed.
+        assert!(!open[0]);
+        assert!(open[2..50].iter().all(|&open| open), "{open:?}");
+        assert!(open[58..].iter().all(|&open| !open), "{open:?}");
+        pipeline.listen(None);
+        assert!(pipeline.squelch_open());
     }
 
     #[test]

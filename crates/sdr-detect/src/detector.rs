@@ -105,6 +105,14 @@ struct Blob {
     above_db: f32,
 }
 
+/// Whether `db` at `bin` is the splash of `strong`: weaker than it by
+/// more than `splash_db` and the splash's fall, 20 dB per tenfold
+/// distance in bins.
+fn is_splash(bin: usize, db: f32, strong: &Blob, splash_db: f32) -> bool {
+    let apart = bin.abs_diff(strong.peak_bin) as f32;
+    apart > 0.0 && db < strong.peak_db - splash_db - 20.0 * apart.log10()
+}
+
 /// An event that has not ended yet.
 #[derive(Debug, Clone)]
 struct Open {
@@ -223,6 +231,37 @@ impl Detector {
         }
     }
 
+    /// Whether `frame`, the latest taken in, has a signal in `low_hz..=
+    /// high_hz`: a bin there over the threshold that is not the splash of
+    /// a stronger signal of the frame — the rule its events are found by,
+    /// bin by bin, as a splash joins the signal it comes from — nor the
+    /// receiver's spike, within a thousandth of the rate of the centre,
+    /// where [`Event::is_spike_of`] has its peak (the price: a carrier
+    /// that narrow, on the centre, is not heard).
+    pub fn hears(&self, frame: &SpectrumFrame, low_hz: f64, high_hz: f64) -> bool {
+        let floor = self.floor.bins();
+        let Some(band) = self.band.filter(|band| band.bins == floor.len()) else {
+            return false;
+        };
+        if frame.power_db.len() != band.bins {
+            return false;
+        }
+        let index = |hz: f64| (hz - band.center_hz) / band.bin_width() + band.bins as f64 / 2.0;
+        let first = index(low_hz).ceil().max(0.0);
+        let last = index(high_hz).floor().min(band.bins as f64 - 1.0);
+        if last < first {
+            return false;
+        }
+        let rate = f64::from(band.sample_rate);
+        (first as usize..=last as usize).any(|bin| {
+            let db = frame.power_db[bin];
+            let spike = (band.hz(bin) - band.center_hz).abs() <= rate / 1000.0;
+            let splash =
+                (self.blobs.iter()).any(|strong| is_splash(bin, db, strong, self.config.splash_db));
+            db - floor[bin] > self.config.threshold_db && !spike && !splash
+        })
+    }
+
     /// The events still going on, as far as they have got, earliest first.
     pub fn open(&self) -> Vec<Event> {
         let numbered = self.open_numbered().into_iter();
@@ -274,14 +313,10 @@ impl Detector {
             }
         }
         let splash_db = self.config.splash_db;
-        let is_splash = |blob: &Blob, blobs: &[Blob]| {
-            blobs.iter().any(|strong| {
-                let apart = blob.peak_bin.abs_diff(strong.peak_bin) as f32;
-                apart > 0.0 && blob.peak_db < strong.peak_db - splash_db - 20.0 * apart.log10()
-            })
-        };
         let all = self.blobs.clone();
-        self.blobs.retain(|blob| !is_splash(blob, &all));
+        self.blobs.retain(|blob| {
+            !(all.iter()).any(|strong| is_splash(blob.peak_bin, blob.peak_db, strong, splash_db))
+        });
     }
 
     /// Adds a blob to the open events it touches — joining them if there

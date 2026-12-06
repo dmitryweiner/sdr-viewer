@@ -133,6 +133,13 @@ impl SpectrumView {
         frame.hz_at(self.across_band(across_view))
     }
 
+    /// Where `hz` is across the visible part, 0 = its left edge: below 0
+    /// or above 1 when it is out of sight.
+    pub fn across_view(&self, frame: &SpectrumFrame, hz: f64) -> f64 {
+        let across_band = (hz - frame.center_hz) / f64::from(frame.sample_rate) + 0.5;
+        (across_band - self.start) / self.width()
+    }
+
     /// The width of the visible part in hertz.
     pub fn span_hz(&self, frame: &SpectrumFrame) -> f64 {
         f64::from(frame.sample_rate) * self.width()

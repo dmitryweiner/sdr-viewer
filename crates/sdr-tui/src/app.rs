@@ -6,6 +6,7 @@ use std::time::Duration;
 use sdr_core::units::{format_hz, parse_hz};
 use sdr_core::{GainChange, SourceInfo, SpectrumFrame};
 use sdr_decode::bridge::DecoderUpdate;
+use sdr_decode::listen::{Listen, Mode};
 use sdr_decode::window;
 use sdr_detect::alert::DEFAULT_MIN_ABOVE_DB;
 use sdr_detect::channel::MIN_WIDTH_HZ;
@@ -165,6 +166,8 @@ pub enum Command {
     /// `rtl_433` hears the window around this frequency, while the band
     /// holds it.
     DecodeAt(f64),
+    /// Listen to this channel, while the band holds it; with none, stop.
+    Listen(Option<Listen>),
 }
 
 pub struct App {
@@ -203,6 +206,27 @@ pub struct App {
     /// `X` (or `R` on the strip) was pressed once on this screen: the
     /// next one there does what was asked about.
     armed: Option<(Screen, char)>,
+    /// What `l` listens to, while it does.
+    listening: Option<Listening>,
+}
+
+/// The channel listened to: where the spectrum's cursor was put, or where
+/// the receiver was tuned to since — a frequency, not a place on the
+/// screen, so the frames of the band before a retune do not move it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Listening {
+    hz: f64,
+    /// The mode `M` chose; until it does, the band's.
+    chosen: Option<Mode>,
+}
+
+impl Listening {
+    fn listen(&self) -> Listen {
+        Listen {
+            hz: self.hz,
+            mode: self.chosen.unwrap_or(Mode::of(self.hz)),
+        }
+    }
 }
 
 /// Cursor steps as shares of the width: fine, and coarse with Shift.
@@ -238,8 +262,14 @@ impl App {
             done: None,
             picture: None,
             armed: None,
+            listening: None,
             source,
         }
+    }
+
+    /// What is listened to, if anything is.
+    pub fn listening(&self) -> Option<Listen> {
+        self.listening.as_ref().map(Listening::listen)
     }
 
     /// Pieces of the sweep's range, as they were measured.
@@ -862,8 +892,16 @@ impl App {
             CURSOR_STEP
         };
         match key.code {
-            KeyCode::Left => self.spectrum.move_cursor(-step),
-            KeyCode::Right => self.spectrum.move_cursor(step),
+            KeyCode::Left => {
+                self.spectrum.move_cursor(-step);
+                self.follow_cursor();
+            }
+            KeyCode::Right => {
+                self.spectrum.move_cursor(step);
+                self.follow_cursor();
+            }
+            KeyCode::Char('l') => self.toggle_listening(),
+            KeyCode::Char('M') => self.step_mode(),
             KeyCode::Char(' ') => self.spectrum.paused = !self.spectrum.paused,
             KeyCode::Char('m') => self.spectrum.reset_max_hold(),
             KeyCode::Char('+' | '=') => self.spectrum.zoom_in(),
@@ -930,6 +968,61 @@ impl App {
     fn tune(&mut self, center_hz: f64) {
         self.commands.push(Command::Tune(center_hz));
         self.spectrum.recenter();
+        // The sound goes where the cursor does: to the middle.
+        self.listen_at(center_hz);
+    }
+
+    /// `l`: listen at the cursor — in the middle of the view when there
+    /// is none — or stop.
+    fn toggle_listening(&mut self) {
+        if self.listening.take().is_some() {
+            self.commands.push(Command::Listen(None));
+            return;
+        }
+        let cursor = self.spectrum.cursor.unwrap_or(0.5);
+        let Some(latest) = self.spectrum.latest() else {
+            self.notice = Some("nothing to listen to yet: no spectrum".into());
+            return;
+        };
+        let listening = Listening {
+            hz: self.spectrum.hz(latest, cursor),
+            chosen: None,
+        };
+        self.spectrum.cursor = Some(cursor);
+        self.listening = Some(listening);
+        self.commands
+            .push(Command::Listen(Some(listening.listen())));
+    }
+
+    /// `M`: the next mode.
+    fn step_mode(&mut self) {
+        let Some(listening) = &mut self.listening else {
+            self.notice = Some("nothing is listened to: l listens at the cursor".into());
+            return;
+        };
+        listening.chosen = Some(listening.listen().mode.next());
+        self.commands
+            .push(Command::Listen(Some(listening.listen())));
+    }
+
+    /// The sound follows the cursor moved.
+    fn follow_cursor(&mut self) {
+        if let (Some(latest), Some(cursor)) = (self.spectrum.latest(), self.spectrum.cursor) {
+            let hz = self.spectrum.hz(latest, cursor);
+            self.listen_at(hz);
+        }
+    }
+
+    /// Listens at `hz` from now, if anything is listened to.
+    fn listen_at(&mut self, hz: f64) {
+        if let Some(listening) = &mut self.listening {
+            let before = listening.listen();
+            listening.hz = hz;
+            if listening.listen() != before {
+                self.commands
+                    .push(Command::Listen(Some(listening.listen())));
+            }
+        }
     }
 
     /// Moves the centre by a share of what is visible.
@@ -2084,6 +2177,111 @@ mod tests {
         app.commands.clear();
         press(&mut app, KeyCode::Char('d'));
         assert_eq!(app.commands, [Command::DecodeAt(434.52e6)]);
+    }
+
+    /// What the commands asked to listen to, to the hertz.
+    fn listens(app: &App) -> Vec<Option<(f64, Mode)>> {
+        (app.commands.iter())
+            .filter_map(|command| match command {
+                Command::Listen(listen) => {
+                    Some(listen.map(|listen| (listen.hz.round(), listen.mode)))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn l_listens_at_the_cursor_which_the_sound_follows_and_again_is_silence() {
+        let mut app = app();
+        press(&mut app, KeyCode::Char('l'));
+        assert!(app.commands.is_empty());
+        assert_eq!(app.listening(), None);
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("nothing to listen to yet: no spectrum")
+        );
+        app.spectrum
+            .on_frame(frame(), sdr_detect::Levels::default());
+        // Without a cursor it appears in the middle.
+        press(&mut app, KeyCode::Char('l'));
+        assert_eq!(app.spectrum.cursor, Some(0.5));
+        assert_eq!(listens(&app), [Some((433.92e6, Mode::Nfm))]);
+        let listen = Listen {
+            hz: 433.92e6,
+            mode: Mode::Nfm,
+        };
+        assert_eq!(app.listening(), Some(listen));
+        app.commands.clear();
+        press(&mut app, KeyCode::Right);
+        assert_eq!(listens(&app), [Some((433.932e6, Mode::Nfm))]);
+        // The cursor put away, the sound stays where it was.
+        app.commands.clear();
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.spectrum.cursor, None);
+        assert!(app.commands.is_empty());
+        assert!(app.listening().is_some());
+        press(&mut app, KeyCode::Char('l'));
+        assert_eq!(listens(&app), [None]);
+        assert_eq!(app.listening(), None);
+        // The density has the spectrum's cursor and the keys.
+        press(&mut app, KeyCode::Char('4'));
+        app.commands.clear();
+        press(&mut app, KeyCode::Char('l'));
+        assert_eq!(listens(&app), [Some((433.92e6, Mode::Nfm))]);
+    }
+
+    #[test]
+    fn the_mode_is_the_bands_until_m_steps_it() {
+        let mut app = app();
+        let broadcast = sdr_core::SpectrumFrame {
+            center_hz: 100e6,
+            ..frame()
+        };
+        app.spectrum
+            .on_frame(broadcast, sdr_detect::Levels::default());
+        press(&mut app, KeyCode::Char('M'));
+        assert!(app.commands.is_empty());
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("nothing is listened to: l listens at the cursor")
+        );
+        type_keys(&mut app, "lM");
+        assert_eq!(
+            listens(&app),
+            [Some((100e6, Mode::Wfm)), Some((100e6, Mode::Nfm))]
+        );
+        // The mode chosen stays with the cursor.
+        app.commands.clear();
+        press(&mut app, KeyCode::Right);
+        assert_eq!(listens(&app), [Some((100.012e6, Mode::Nfm))]);
+        // Listening afresh, the band's again.
+        app.commands.clear();
+        type_keys(&mut app, "ll");
+        assert_eq!(listens(&app), [None, Some((100.012e6, Mode::Wfm))]);
+    }
+
+    #[test]
+    fn tuning_takes_the_sound_to_the_middle_where_the_cursor_goes() {
+        let mut app = app();
+        app.spectrum
+            .on_frame(frame(), sdr_detect::Levels::default());
+        app.spectrum.cursor = Some(0.75);
+        press(&mut app, KeyCode::Char('l'));
+        assert_eq!(listens(&app), [Some((434.52e6, Mode::Nfm))]);
+        // Tuned to the cursor: the same frequency, nothing to tell.
+        app.commands.clear();
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.commands, [Command::Tune(434.52e6)]);
+        app.commands.clear();
+        press(&mut app, KeyCode::Char(']'));
+        assert_eq!(listens(&app), [Some((435.12e6, Mode::Nfm))]);
+        // A frequency typed, and its band's mode.
+        app.commands.clear();
+        type_keys(&mut app, "f100M");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.commands[0], Command::Tune(100e6));
+        assert_eq!(listens(&app), [Some((100e6, Mode::Wfm))]);
     }
 
     #[test]

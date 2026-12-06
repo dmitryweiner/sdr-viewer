@@ -10,6 +10,7 @@ use ratatui::widgets::Paragraph;
 use sdr_core::SpectrumFrame;
 use sdr_core::bands::band_at;
 use sdr_core::units::format_hz;
+use sdr_decode::listen::Listen;
 
 use crate::spectrum::{
     BARS, LINE, SpectrumView, bar_eighths, columns, cursor_column, heat, level, line_cell,
@@ -23,7 +24,16 @@ const HELD: Color = Color::Rgb(70, 70, 80);
 /// The detector's threshold: unlike anything the palette gives a bar.
 const THRESHOLD: Color = Color::Rgb(160, 100, 50);
 
-pub(crate) fn draw(frame: &mut Frame, view: &SpectrumView, input: Option<&str>, area: Rect) {
+/// The channel listened to, under the spectrum and on the status line.
+pub(crate) const LISTENED: Color = Color::Rgb(110, 200, 120);
+
+pub(crate) fn draw(
+    frame: &mut Frame,
+    view: &SpectrumView,
+    input: Option<&str>,
+    listened: Option<Listen>,
+    area: Rect,
+) {
     let (Some(latest), Some(range)) = (view.latest(), view.range()) else {
         frame.render_widget(
             Paragraph::new("Waiting for samples…")
@@ -58,7 +68,7 @@ pub(crate) fn draw(frame: &mut Frame, view: &SpectrumView, input: Option<&str>, 
     }
     draw_scale(frame, range, bars);
     draw_bars(frame, view, latest, range, cursor, plot(bars));
-    draw_axis(frame, view, latest, cursor, plot(axis));
+    draw_axis(frame, view, latest, (cursor, listened), plot(axis));
     draw_waterfall(frame, view, range, plot(waterfall));
 }
 
@@ -234,24 +244,53 @@ fn draw_bars(
     }
 }
 
-/// Frequencies of the left edge, the centre and the right edge, and the
-/// cursor's mark.
+/// Frequencies of the left edge, the centre and the right edge, the
+/// channel listened to and the cursor's mark.
 pub(crate) fn draw_axis(
     frame: &mut Frame,
     view: &SpectrumView,
     latest: &SpectrumFrame,
-    cursor: Option<usize>,
+    (cursor, listened): (Option<usize>, Option<Listen>),
     area: Rect,
 ) {
     let [left, center, right] = [0.0, 0.5, 1.0].map(|at| format_hz(view.hz(latest, at)));
     frame.render_widget(Line::from(left).dark_gray(), area);
     frame.render_widget(Line::from(center).dark_gray().centered(), area);
     frame.render_widget(Line::from(right).dark_gray().right_aligned(), area);
+    let width = usize::from(area.width);
+    if let Some((first, last)) = listened.and_then(|listen| columns_of(view, latest, listen, width))
+    {
+        for column in first..=last {
+            frame.buffer_mut()[(area.x + column as u16, area.y)]
+                .set_symbol("━")
+                .set_style(Style::new().fg(LISTENED));
+        }
+    }
     if let Some(column) = cursor {
         let cell = &mut frame.buffer_mut()[(area.x + column as u16, area.y)];
         cell.set_symbol("▲")
             .set_style(Style::new().fg(Color::White));
     }
+}
+
+/// The columns of the channel listened to, when it is in sight: one at
+/// least, however narrow.
+fn columns_of(
+    view: &SpectrumView,
+    latest: &SpectrumFrame,
+    listen: Listen,
+    width: usize,
+) -> Option<(usize, usize)> {
+    let (low_hz, high_hz) = listen.band();
+    let (low, high) = (
+        view.across_view(latest, low_hz),
+        view.across_view(latest, high_hz),
+    );
+    if high < 0.0 || low > 1.0 {
+        return None;
+    }
+    let first = cursor_column(low.max(0.0), width);
+    Some((first, cursor_column(high.min(1.0), width).max(first)))
 }
 
 /// Newest at the top. A cell is "▀": its foreground is the newer of two

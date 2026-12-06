@@ -10,6 +10,7 @@ use sdr_core::units::{format_hz, format_rate};
 
 use crate::app::{App, Screen, SourceState};
 use crate::mesh::Link;
+use crate::spectrum_ui::LISTENED;
 
 /// The plan's minimum terminal; the uConsole gives about 160×45.
 pub const MIN_WIDTH: u16 = 80;
@@ -25,7 +26,7 @@ const KEYS: [(&str, &str); 5] = [
 ];
 
 /// The spectrum's keys but the last; the density has them too.
-const BAND_KEYS: [(&str, &str); 8] = [
+const BAND_KEYS: [(&str, &str); 10] = [
     ("←, →", "move the cursor (Shift: faster)"),
     ("Enter", "tune to the cursor"),
     ("d", "rtl_433 hears around the cursor"),
@@ -33,6 +34,8 @@ const BAND_KEYS: [(&str, &str); 8] = [
     ("[, ]", "tune down, up by half the view"),
     ("+, -", "zoom in, out"),
     ("g, G, a", "gain up, down, automatic"),
+    ("l", "listen at the cursor; again: silence"),
+    ("M", "the sound's modulation: NFM, AM, WFM"),
     ("Space", "pause"),
 ];
 
@@ -129,7 +132,8 @@ pub fn draw(frame: &mut Frame, app: &App) {
             frame.render_widget(no_receiver(screen), body);
         }
         Screen::Spectrum => {
-            crate::spectrum_ui::draw(frame, &app.spectrum, app.input.as_deref(), body);
+            let listened = app.listening();
+            crate::spectrum_ui::draw(frame, &app.spectrum, app.input.as_deref(), listened, body);
         }
         Screen::Channels => {
             let judged = app.log.clock().is_some();
@@ -138,7 +142,8 @@ pub fn draw(frame: &mut Frame, app: &App) {
         }
         Screen::Density => {
             let (view, map) = (&app.spectrum, app.density.as_ref());
-            crate::density_ui::draw(frame, view, map, app.input.as_deref(), body);
+            let (input, listened) = (app.input.as_deref(), app.listening());
+            crate::density_ui::draw(frame, view, map, input, listened, body);
         }
         Screen::Periodicity => {
             crate::period_ui::draw(frame, &app.channels, app.delay_scale(), body);
@@ -262,10 +267,16 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
         separator(),
         tuned,
         separator(),
+    ];
+    if let Some(listen) = app.listening() {
+        let listened = format!("♪ {} {}", listen.mode.name(), format_hz(listen.hz));
+        left.extend([Span::raw(listened).fg(LISTENED), separator()]);
+    }
+    left.extend([
         Span::raw(format_rate(f64::from(app.source.sample_rate))),
         separator(),
         state,
-    ];
+    ]);
     if app.notice.is_none() && app.done.is_none() {
         left.extend(health(app));
     }
@@ -457,6 +468,25 @@ mod tests {
         app.spectrum.cursor = Some(0.305);
         app.spectrum.paused = true;
         insta::assert_snapshot!(render(&app, 160, 45).backend());
+    }
+
+    #[test]
+    fn the_channel_listened_to_is_marked_under_the_spectrum_and_told_below() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let mut app = app_with_signal();
+        app.spectrum.cursor = Some(0.305);
+        app.spectrum.paused = true;
+        app.on_key(KeyEvent::from(KeyCode::Char('l')));
+        let text = render_text(&app, 80, 24);
+        assert!(text.contains("433.920 MHz │ ♪ NFM 433.720 MHz │"), "{text}");
+        insta::assert_snapshot!(render(&app, 160, 45).backend());
+        // On the density too, and the sound goes on elsewhere.
+        app.on_key(KeyEvent::from(KeyCode::Char('4')));
+        let text = render_text(&app, 160, 45);
+        assert!(text.contains('━'), "{text}");
+        app.on_key(KeyEvent::from(KeyCode::Char('5')));
+        let text = render_text(&app, 80, 24);
+        assert!(text.contains("♪ NFM 433.720 MHz"), "{text}");
     }
 
     #[test]

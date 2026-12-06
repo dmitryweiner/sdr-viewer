@@ -9,6 +9,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use sdr_core::SpectrumFrame;
 use sdr_core::units::format_hz;
+use sdr_decode::listen::Listen;
 use sdr_detect::DensityMap;
 
 use crate::density::{brightness, busy, pixels};
@@ -22,6 +23,7 @@ pub(crate) fn draw(
     view: &SpectrumView,
     map: Option<&DensityMap>,
     input: Option<&str>,
+    listened: Option<Listen>,
     area: Rect,
 ) {
     let latest = view.latest().zip(view.range());
@@ -58,7 +60,7 @@ pub(crate) fn draw(
     }
     draw_scale(frame, range, body);
     draw_map(frame, view, map, range, cursor, plot(body));
-    draw_axis(frame, view, latest, cursor, plot(axis));
+    draw_axis(frame, view, latest, (cursor, listened), plot(axis));
 }
 
 fn draw_header(

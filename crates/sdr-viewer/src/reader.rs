@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use sdr_core::rate::RateMeter;
 use sdr_core::{Hop, Iq, IqRing, Source, SourceInfo, SpectrumFrame};
 use sdr_decode::bridge::{DecoderUpdate, Feed};
+use sdr_decode::listen::Listen;
 use sdr_detect::novelty::Listening;
 use sdr_detect::{Alert, DensityMap, Event, Levels};
 use sdr_tui::fragment::Fragment;
@@ -17,6 +18,7 @@ use sdr_tui::{Command, SourceState, SourceStatus};
 use crate::judge::Judge;
 use crate::pipeline::{Output, Pipeline};
 use crate::record::{self, Recorder, Step};
+use crate::sound::SoundFeed;
 use crate::sweep::{Sweep, SweepClock};
 
 /// Samples per read: ~7 ms at 2.4 MS/s.
@@ -157,6 +159,9 @@ pub struct Sinks {
     pub judge: Option<Judge>,
     /// Gets the samples read, for `rtl_433`: not while sweeping.
     pub decode: Option<Feed>,
+    /// Gets the samples read while a channel is listened to, and whether
+    /// its squelch is open: not while sweeping.
+    pub sound: Option<SoundFeed>,
 }
 
 /// Reads until the source ends or fails, or `stop` is set, sending spectrum
@@ -177,9 +182,12 @@ pub fn run(
         jobs,
         mut judge,
         mut decode,
+        mut sound,
     } = sinks;
     // Where `rtl_433` hears, when not where it would by itself.
     let mut chosen: Option<f64> = None;
+    // The channel listened to.
+    let mut listening: Option<Listen> = None;
     let started = Instant::now();
     let mut meter = RateMeter::new(REPORT_EVERY);
     let mut buf = vec![Iq::new(0.0, 0.0); CHUNK];
@@ -317,6 +325,12 @@ pub fn run(
                     chosen = Some(hz);
                     Ok(None)
                 }
+                Command::Listen(listen) => {
+                    listening = listen;
+                    let squelched = listen.filter(|listen| listen.mode.squelched());
+                    pipeline.listen(squelched.map(|listen| listen.band()));
+                    Ok(None)
+                }
                 Command::Sweep(Some((low_hz, high_hz))) => {
                     let next_rate = source.info().sample_rate;
                     let next = Sweep::new(low_hz, high_hz, next_rate);
@@ -449,6 +463,12 @@ pub fn run(
                         }
                         Output::Alert(alert) => fresh_alerts.push(alert),
                     });
+                    if let (Some(feed), Some(listen)) = (&mut sound, listening)
+                        && listen.heard_in(info.center_hz, info.sample_rate)
+                        && !feed.hand(&buf[..n], &info, listen, pipeline.squelch_open())
+                    {
+                        sound = None;
+                    }
                     let recording = ring.capacity() > 0 && jobs.is_some();
                     for alert in &fresh_alerts {
                         if recording {
@@ -899,6 +919,69 @@ mod tests {
     fn while_it_sweeps_the_bridge_is_handed_nothing() {
         let pieces = handed(5, &[Command::Sweep(Some((430e6, 440e6)))]);
         assert_eq!(pieces, []);
+    }
+
+    /// What the sound's thread was handed when `commands` were waiting at
+    /// the start, `reads` of the demo later.
+    fn heard(reads: usize, commands: &[Command]) -> Vec<crate::sound::Piece> {
+        let (tx, _rx) = sync_channel(1024);
+        let (command_tx, command_rx) = channel();
+        for command in commands {
+            command_tx.send(command.clone()).unwrap();
+        }
+        let (feed, inlet) = crate::sound::channel_of(reads);
+        let sinks = Sinks {
+            sound: Some(feed),
+            ..Sinks::default()
+        };
+        let source = Brief(Generator::new(GeneratorConfig::demo()), reads);
+        run(
+            source,
+            tx,
+            command_rx,
+            Arc::new(AtomicBool::new(false)),
+            sinks,
+        );
+        inlet.waiting().collect()
+    }
+
+    fn listen(hz: f64, mode: sdr_decode::listen::Mode) -> Command {
+        Command::Listen(Some(sdr_decode::listen::Listen { hz, mode }))
+    }
+
+    #[test]
+    fn listening_hands_every_read_with_its_channel_and_the_squelch_s_word() {
+        use sdr_decode::listen::Mode;
+        assert_eq!(heard(5, &[]), []);
+        // The demo's burst at 434.2 MHz: on from the start for 0.3 s.
+        let pieces = heard(10, &[listen(434.2e6, Mode::Nfm)]);
+        assert_eq!(pieces.len(), 10);
+        for piece in &pieces {
+            assert_eq!((piece.center_hz, piece.rate), (433.92e6, 2_400_000));
+            assert_eq!(piece.listen.hz, 434.2e6);
+            assert_eq!(piece.samples.len(), CHUNK);
+        }
+        // Closed until the detector's first frame, then open.
+        let open: Vec<bool> = pieces.iter().map(|piece| piece.open).collect();
+        assert_eq!(open[..3], [false, true, true]);
+        assert!(open.iter().skip(1).all(|&open| open));
+        // Nothing beside it.
+        let pieces = heard(10, &[listen(434.25e6, Mode::Nfm)]);
+        assert!(pieces.iter().all(|piece| !piece.open));
+        // Broadcast FM has no squelch.
+        let pieces = heard(2, &[listen(434.25e6, Mode::Wfm)]);
+        assert!(pieces.iter().all(|piece| piece.open));
+        // And silence is nothing handed.
+        let stop = Command::Listen(None);
+        assert_eq!(heard(5, &[listen(434.2e6, Mode::Nfm), stop]), []);
+    }
+
+    #[test]
+    fn a_channel_beyond_the_band_or_a_sweep_is_handed_nothing() {
+        use sdr_decode::listen::Mode;
+        assert_eq!(heard(5, &[listen(436e6, Mode::Nfm)]), []);
+        let sweep = Command::Sweep(Some((430e6, 440e6)));
+        assert_eq!(heard(5, &[listen(434.2e6, Mode::Nfm), sweep]), []);
     }
 
     #[test]
