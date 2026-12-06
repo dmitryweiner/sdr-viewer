@@ -147,9 +147,11 @@ request gets no run: open a draft one to get a binary.
   receiver's samples with `rtl_sdr`, 2.4 MS/s `cu8`, the hub at 480M
   meanwhile (the keyboard dead); refuses while `meshtasticd` runs.
   Record beside a signal, not centred on it (the receiver's spike).
-- `scripts/listen-aprs.sh FREQ GAIN SECS OUT` — on the device: `rtl_fm`
-  into direwolf for SECS, the hub at 480M meanwhile; every packet's
-  monitored and log lines to OUT.
+- `scripts/listen-aprs.sh [--pocsag] FREQ GAIN SECS OUT` — on the
+  device: `rtl_fm` into direwolf for SECS, the hub at 480M meanwhile;
+  every packet's monitored and log lines to OUT. With `--pocsag`,
+  `rtl_fm` at 22 050 S/s into multimon-ng (POCSAG 512, 1200, 2400,
+  FLEX), each page's line with its time.
 - `scripts/lora.sh on|off|status` — on the device (root for on and off;
   without it the script refuses): LoRa power (GPIO 16), the SPI1 overlay
   if missing (fails if `spidev1.0` does not come), systemd's give-up of
