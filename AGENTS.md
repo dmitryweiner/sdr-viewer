@@ -24,19 +24,12 @@ Phases of the plan (its section 14 has the detail):
 | 7 Decoders | started (2026-12-03): the user's decisions are in the plan's section 12 ("The decoders") — the `rtl_433` bridge on a 250 kHz window, screen 8 as devices with their ticks and a feed, the messages in `events.db` for 7 days, the log's mark; then ADS-B. The first pull request, the bridge with screen 8 in memory and `d`, is merged (PR #47). The user heard nothing decoded on the air (2026-12-04); on the same 150 s the bridge read tyres' sensors where `rtl_433` on the whole band read nothing (the recording `air-433-150s.cu8`; PR #48, merged). The messages in `events.db` (layout 5): PR #49; the log's mark: PR #50, branched from #49's — merged; ADS-B: PR #51, merged. A car's tyres as one row and a transmission two decoders read as one message, as the user decided after a morning on the air (2026-12-04): PR #52. AIS through AIS-catcher, as the user decided: PR #53, with #52 — both merged; the user tried AIS live on the device: "ships decode excellently" (2026-12-04). APRS through direwolf, as the user decided: PR #54, merged; nothing on the air at 144.800 MHz in 32 minutes, checked on the generator's station. `X` twice on screen 8, the user's ask (2026-12-04): PR #55, merged. RDS and the pagers both, in parallel, as the user decided (2026-12-04): the air searched for pagers — the panorama's snapshot lists its peaks with how busy each was, and `scripts/find-pagers.py` hands every channel of a recording to multimon-ng — PR #56, merged; RDS through redsea, every station of the band in turn — PR #57, merged (2026-12-06); the air at 101 MHz read five of Haifa's stations through the app, and six live on the device. POCSAG as the user decided (2026-12-06): a longer listen at 166.350 MHz first, then multimon-ng through the bridge on by the band, its texts kept |
 | 8 | not started |
 
-Next: the 30-minute listen at 166.350 MHz (`listen-aprs.sh --pocsag
-166.35M 30 1800 pocsag-30min.txt` on the device, from 2026-12-06
-10:16): its first 8 minutes brought 3 pages to 2 addresses, and many
-empty "addresses" 0–7 (zero codewords read as pages: multimon-ng's
-`-e` hides them). Then POCSAG as the user decided (the plan's section
-12, "POCSAG"). RDS (PR #57) is for the user to try on the device,
-`--center 101M --gain 1` (Haifa's stations overload the receiver above
-some 5 dB). AIS (PR #53, with #52's cars, merged) works live on the
-device, by the user's word (2026-12-04). ADS-B (PR #51) heard nothing
-at 1090 MHz with the antenna there, APRS (PR #54) nothing at 144.800
-MHz in 32 minutes (2026-12-04): they are checked on the generator's
-aircraft and its `N0CALL-9` until an antenna for 1090 MHz and a
-station in reach. `rtl_433` is installed on the
+Next: the user tries POCSAG (PR #58) on the device: `--center
+166.35M --gain 30` (the listen of 2026-12-06 brought 21 pages in 30
+minutes to some seven addresses, one every 3 minutes). With it every
+decoder of the plan's section 7.1 is built (rtl_433, ADS-B, AIS,
+APRS, POCSAG, RDS): ask the user what comes next — phase 8 or more
+of phase 7. RDS (PR #57) wants `--gain 1` in Haifa. `rtl_433` is installed on the
 device (25.02) and on the Mac (25.12); AIS-catcher on the device (0.70,
 its `.deb`) and on the Mac (built from source in
 `~/.local/src/AIS-catcher`, the binary in `~/.local/bin`, linked from
@@ -95,15 +88,18 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   not; at `--center 144.8M` direwolf APRS (the generator's `N0CALL-9`
   every 10 s from 2.5 s); in 87.5–108 MHz redsea RDS, the band's
   stations in turn (the generator's `SDR DEMO` at 99.6 MHz and `SDR
-  NEWS` at 100.4: `--center 100M`); at `--center 1090M` the app's own ADS-B. `--snapshot 160x45
+  NEWS` at 100.4: `--center 100M`); with the pager's channel in the
+  band (`--pocsag FREQ`, 166.35M by default) multimon-ng POCSAG (the
+  generator pages `1234567` every 10 s from 1.5 s: `--center
+  166.35M`); at `--center 1090M` the app's own ADS-B. `--snapshot 160x45
   --screen 8 --secs 12` waits for it and lists what it decoded (the
   generator's remote: at 3.5 and 10.5 s).
 - `cargo test -p sdr-decode -- --ignored --nocapture live_` — the demo
   through the bridge to the `rtl_433` installed (one message a press),
   and `testdata/tpms433.cu8`, a tyre's sensor from the air, and
   `testdata/ais162.cu8` through AIS-catcher, four ships, the
-  generator's APRS station through direwolf, and its two broadcast
-  stations through redsea; `cargo test -p sdr-core -- --ignored
+  generator's APRS station through direwolf, its two broadcast
+  stations through redsea, and its pager through multimon-ng; `cargo test -p sdr-core -- --ignored
   live_` — the generator's RDS bits through `redsea -i bits`;
   `cargo test --release -p sdr-decode -- --ignored --nocapture bench_` —
   the bridge's cost a sample (`cat` in place of `rtl_433`).
@@ -207,7 +203,15 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-04 (evening) `sdr-viewer` there is PR #57's build
+  Since 2026-12-06 `sdr-viewer` there is PR #58's build (POCSAG:
+  the generator's page there through Debian's multimon-ng 1.3.1, the
+  page of `vhf-167.cu8` through the app, and live with the receiver,
+  `sdr-viewer-rx.sh --gain 30 --center 166.35M --snapshot 120x24
+  --screen 8 --secs 180`, a page to 2000043 at 147.6 s — one read of
+  65 536 samples lost, 0.33% of them at full scale); PR #57's is
+  `sdr-viewer.before-pocsag`. `pocsag-30min.txt` there is the listen
+  of 2026-12-06 (people's pages: the user's, keep it there).
+  Before, since 2026-12-04 (evening) `sdr-viewer` there was PR #57's build
   (RDS: live with the receiver, `sdr-viewer-rx.sh --gain 1 --center
   101M --snapshot 150x24 --screen 8 --secs 30`, it read six stations,
   none of the samples at full scale); PR #56's (the panorama's peaks)
@@ -365,7 +369,7 @@ A Cargo workspace under `crates/` (the plan's section 4 lists all eight;
 a crate is added in the phase that needs it):
 
 - `sdr-core` — `Source` trait (`read`, `tune`, `set_gain`,
-  `lost_samples`) and `Iq` samples; `clip` (samples at full scale); `generator` (seeded tones, gated bursts, noise; `Code`s: carriers keyed pulse by pulse with 20 µs edges, `Code::ev1527` a remote — the demo presses one at 433.95 MHz every 7 s from 3.5 s; `Code::mode_s` Mode S frames, keyed hard — the demo's aircraft at 1090 MHz, 738DE0 `DEMO1`, four frames a second; a code's pulses come round its period; `Fm`: a carrier frequency-modulated by a sound, `Fm::aprs_demo` the demo's APRS station `N0CALL-9` at 144.8 MHz, every 10 s from 2.5 s — `aprs-demo.s16`, a packet's sound from direwolf's `gen_packets`; `Fm::rds` a broadcast station, ±75 kHz, its MPX looped — `DEMO_STATIONS`, `SDR DEMO` at 99.6 MHz with a RadioText and `SDR NEWS` at 100.4 MHz without, their MPX worked out once a process (`DEMO_MPX`); a tone beyond its band is not heard, as a receiver's filters keep it out), `rds` (the generator's RDS: `block` with its checkword and offset, `groups` — a cycle of 19, so it loops whole at 2.4 MS/s: the name in 0A, 60 characters of RadioText in 2A — `bits`, `mpx`: programme tones, the pilot and the data, differential biphase on 57 kHz), `file` (raw IQ
+  `lost_samples`) and `Iq` samples; `clip` (samples at full scale); `generator` (seeded tones, gated bursts, noise; `Code`s: carriers keyed pulse by pulse with 20 µs edges, `Code::ev1527` a remote — the demo presses one at 433.95 MHz every 7 s from 3.5 s; `Code::mode_s` Mode S frames, keyed hard — the demo's aircraft at 1090 MHz, 738DE0 `DEMO1`, four frames a second; a code's pulses come round its period; `Fm`: a carrier frequency-modulated by a sound, `Fm::aprs_demo` the demo's APRS station `N0CALL-9` at 144.8 MHz, every 10 s from 2.5 s — `aprs-demo.s16`, a packet's sound from direwolf's `gen_packets`; `Fm::pocsag_demo` the demo's pager at 166.35 MHz, `DEMO_PAGER` (`1234567`, "sdr-viewer demo page") every 10 s from 1.5 s, ±4.5 kHz, a sample of sound a bit; `Fm::rds` a broadcast station, ±75 kHz, its MPX looped — `DEMO_STATIONS`, `SDR DEMO` at 99.6 MHz with a RadioText and `SDR NEWS` at 100.4 MHz without, their MPX worked out once a process (`DEMO_MPX`); a tone beyond its band is not heard, as a receiver's filters keep it out), `rds` (the generator's RDS: `block` with its checkword and offset, `groups` — a cycle of 19, so it loops whole at 2.4 MS/s: the name in 0A, 60 characters of RadioText in 2A — `bits`, `mpx`: programme tones, the pilot and the data, differential biphase on 57 kHz), `pocsag` (the generator's pager: `codeword`, BCH(31,21) and parity; `page`: idle up to the address's frame, the address, the 7-bit text, sync words a batch; `bits` after the 576-bit preamble; `sound`, a 1 the lower frequency), `file` (raw IQ
   formats, looping), `pace` (real-time playback, `Clock` trait), `rate`
   (`RateMeter`), `units` (parse/format Hz), `bands` (`band_at`: the name of the band a
   frequency is in, from a table compiled in), `frame` (`SpectrumFrame`: dBFS
@@ -376,8 +380,8 @@ a crate is added in the phase that needs it):
 - `sdr-dsp` — `ddc` (`Downconverter`: a signal moved to zero and
   narrowed — a third-order CIC's taps, then a Blackman sinc for the last
   factor of up to 4, each sum in eight lanes; `exactly` a decimation
-  asked for (AIS-catcher's 96 kS/s, direwolf's 24 kS/s, redsea's
-  171.4); `decimation_for` a width,
+  asked for (AIS-catcher's 96 kS/s, direwolf's and the pager's 24 kS/s,
+  redsea's 171.4); `decimation_for` a width,
   `decimation_to` and `to_rate` a least rate), `analyzer`: Hann window, FFT, power averaged over a number
   of blocks into one `SpectrumFrame` (2048 bins); `average`:
   `FrameAverager`, fast frames into slow ones (`clear`); the analyser's
@@ -447,7 +451,8 @@ a crate is added in the phase that needs it):
   stream, and whether that start is its place in the samples, `placed`
   — AIS-catcher's, direwolf's and redsea's are of when they came), `fm` (`Fm`: the
   receiver's offset let go, the phase's step as 16-bit sound, a
-  deviation full scale — direwolf's and redsea's), `rtl433` (`args`: 16-bit samples from stdin, the window given
+  deviation full scale — direwolf's and redsea's; `frequency`, a
+  sample's), `rtl433` (`args`: 16-bit samples from stdin, the window given
   as a file's name, JSON with the level, least level −50 dB; `parse`),
   `window` (`WIDTH_HZ`, `holds`, `center`: 433.92 MHz, a window chosen,
   or the band's middle), `timeline` (`Timeline`: the decoder's positions
@@ -463,7 +468,8 @@ a crate is added in the phase that needs it):
   of `MODEL` "ADS-B", their JSON rtl_433's kind), `bridge` (`Feed`: the
   reader's end, `hand` without waiting, counting what is left out,
   `hand_waiting` for snapshots, nothing handed that no decoder hears;
-  `decoder_of` a band; `run`: ADS-B in the thread itself for the band
+  `decoder_of` a band and the pager's channel (`channel(depth,
+  pager_hz)`); `run`: ADS-B in the thread itself for the band
   of 1090 MHz, else narrows each `Piece` to its window — AIS-catcher's
   around 162 MHz (`Downconverter::exactly`, to 96 kS/s), in the FM
   band the station the `rds::Tour` is at, `rtl_433`'s elsewhere — and
@@ -472,6 +478,7 @@ a crate is added in the phase that needs it):
   (redsea's into the shared `Visit`, its message when it ends, through
   the shared `Told`); `Decoder` (`name`, `program`, `slot`: its place
   among the processes that may be missing), `DecoderUpdate` — `Off`
+  (the session's sound: FM, or the pager's)
   without `rtl_433`; a new window or band starts it afresh; `Launch`
   (decoder, window, rate, arguments) to a `Spawn`, `spawn_decoders`;
   `MISSING` leaves ADS-B going; `Launch::dir`, where a decoder is
@@ -499,7 +506,13 @@ a crate is added in the phase that needs it):
   `MODEL` "RDS", the frequency its channel (`channel`, "101.3"), the PI
   its id, `ps`, `prog_type`, `radiotext` — whole, or as far as they
   came, a text with "…"; `Told`: a visit told when it says something
-  new, a minute after its station's last, or as its first).
+  new, a minute after its station's last, or as its first), `pocsag`
+  (`hears`: the pager's channel in the band at a multiple of 24 kS/s;
+  `FREQ_HZ` 166.35 MHz; `args`: raw sound from stdin, POCSAG 512, 1200
+  and 2400; `Sound`: FM, the channel's offset let go over 0.1 s, to
+  22 050 S/s by straight lines; `parse`: a page of `MODEL` "POCSAG",
+  its address the id, `message` or `kind` "tone", `function`, `baud`;
+  an address under 8 is a codeword of zeros, no page).
 - `sdr-tui` — `app` (state, keys and the `Command`s they ask of the
   source; no drawing), `ui` (frame of the interface, `render_text`),
   `axis` (`TimeAxis`: the wall clock's columns on round times, their
@@ -726,6 +739,9 @@ a crate is added in the phase that needs it):
 - The help shows the open screen's keys and the global ones: all keys at
   once do not fit 80×24 (a test renders every screen's help there).
 - `unsafe_code = "forbid"` across the workspace.
+- What users see — the interface's texts, `--help`, README — names no
+  place: people elsewhere use the app (the user's word, 2026-12-06).
+  Where things were heard and measured is told here and in the plan.
 - The decoders' bridge never holds reception up: the reader hands it a
   copy of each read with `try_send` and leaves out what it has no room
   for (counted, and told as `Behind`); the narrowing is the bridge's
@@ -734,11 +750,12 @@ a crate is added in the phase that needs it):
   Nothing is handed while the panorama sweeps. The band chooses the
   decoder: centred on 1090 MHz, ADS-B in the bridge's thread, and
   `rtl_433` is ended; holding 162 MHz's two channels, AIS-catcher;
-  holding 144.800 MHz, direwolf; centred in 87.5–108 MHz, redsea, a
+  holding 144.800 MHz, direwolf; holding the pager's channel
+  (`--pocsag`, 166.35 MHz), multimon-ng; centred in 87.5–108 MHz, redsea, a
   process of its own for each station's visit, the stations in turn as
   the bridge's own spectrum of the band shows them (`rds::Tour`), the
   band looked at again after each round, no station heard meanwhile
-  (AIS-catcher's, direwolf's and redsea's messages, as they tell no
+  (AIS-catcher's, direwolf's, multimon-ng's and redsea's messages, as they tell no
   position in what they were given, are of when they came — a visit's
   when it ended); elsewhere `rtl_433`'s window. `rtl_433` is told its window once, as it starts;
   another window or band starts a new one. A message's start is placed
@@ -836,6 +853,7 @@ Measured on the dev Mac (Apple Silicon), release build:
 | The decoders' bridge on the CM4 (`bench-on-device.sh`, at full clock) | the bridge (narrowing, 16-bit pairs, the pipe) **39 ns a sample = 9.4%** of a core at 2.4 MS/s with the window off the band's middle; the downconverter alone 35.4 ns for it, **27.9 with the window in the middle** (nothing turned: the usual `--center 433.92M`), 57.8 for a 200 kHz band (86 before the filters' eight lanes), 17.9 for a narrow one (23.5). Tried and not taken, as they gained nothing there: the samples' parts apart with fused multiply-adds in vectors, four phasors, one pass for both parts. `rtl_433` itself on the window some 3% of a core. Live on the CM4, 160×45, 15 s, PR #46's build and PR #47's side by side, twice: `capture-433.cu8` looped, screen 8 (`--keys 8`) **41–42%** of a core against 24% with `--no-rtl433` and 24% before; the spectrum (`--keys 1`) 55% against 37 and 37–38%. The generator: screen 8 52% against 34 (30 before: its remote costs some 4), the spectrum 64 against 46 (43). By thread, live: the reader 22–23 → 25% (the copy it hands over), the bridge's 14%, `rtl_433` 3% — a light load runs at the governor's lower clock. `rtl_433` over `capture-433.cu8` at the whole 2.4 MS/s: 0.98 s of a core for its 10 s. On the Mac the bridge is 7 ns a sample |
 | APRS on the CM4 (generator at `--center 144.8M`, 160×45, 15 s, PR #53's build and PR #54's side by side, twice) | screen 8 (`--keys 8`) **42–43%** of a core with direwolf, against 48–50% for #53's, which ran `rtl_433`'s window at 144.8 MHz; the spectrum (`--keys 1`) 55% against 61–62%. direwolf 1.7 alone over 120 s of sound at 24 kS/s, unpaced: 3.0 s of a core, 2.5%. On the Mac the app played at 144.8 MHz, screen 8: 21% |
 | RDS on the CM4 (`fm-101-g1.cu8` looped at `--center 101M`, 160×45, 15 s, PR #56's build and PR #57's side by side, twice) | screen 8 (`--keys 8`) **39–40%** of a core with the stations in turn, against 42–44% for #56's, which ran `rtl_433`'s window at 101 MHz; the spectrum (`--keys 1`) 51% against 54%. redsea alone over 19.7 s of a station's MPX: 1.08 s at the app's 171 429 S/s (5.5%, it resamples), 0.69 s at its own 171 000 — on the air it read as many groups at either |
+| POCSAG on the CM4 (generator at `--center 166.35M`, 160×45, 15 s, PR #57's build and PR #58's side by side, twice) | screen 8 (`--keys 8`) **44–48%** of a core with multimon-ng, against 54–55% for #57's, which ran `rtl_433`'s window at 166.35 MHz; the spectrum (`--keys 1`) 53–61% against 65–66%. multimon-ng alone over 60 s of noise at 22 050 S/s, every POCSAG rate searching: 1.57 s, 2.6% of a core |
 | AIS on the CM4 (`air-162-60s.cu8` looped at `--center 162M`, 160×45, 15 s, PR #52's build and PR #53's side by side, twice) | screen 8 (`--keys 8`) **31%** of a core with AIS-catcher, against 41–43% for #52's, which ran `rtl_433`'s window at 162 MHz; the spectrum (`--keys 1`) 38–39% against 54–55%. AIS-catcher alone over the minute at 96 kS/s, unpaced: 1.8 s of a core for 60 s, 3%. The snapshot of the minute: 1.3 s on the Mac |
 | The ADS-B decoder on the CM4 (`bench-on-device.sh sdr-decode bench_adsb`, the demo at 1090 MHz, full clock) | **7.3 ns a sample = 1.7%** of a core at 2.4 MS/s: 45 at first, 23.6 with the first pulse looked at alone, 7.3 with powers instead of magnitudes in the search. On the Mac 1.4 ns. Live on the CM4 (generator, 160×45, 15 s, screen 8, twice): at `--center 1090M` **39%** of a core with ADS-B, against 50–51% for PR #50's build there, which ran `rtl_433`'s window at 1090 MHz and turned the phasors of carriers beyond the band; at 433.92 MHz 53–55% |
 | Static aarch64 binary from CI | 6.7 MB with ADS-B, AIS and APRS (and the generator's APRS sound, 38 kB); 6.4 MB with the `rtl_433` bridge; 6.0 MB with the novelty detector; 5.9 MB with the mesh's database; 5.7 MB with the mesh client; 5.3 MB with periodicity; 5.1 MB before (4.8 before the `toml` crate, 2.4 before SQLite) |

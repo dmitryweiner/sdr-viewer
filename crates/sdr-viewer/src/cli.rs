@@ -133,6 +133,12 @@ pub struct Args {
     /// ADS-B is decoded anyway, tuned to 1090 MHz.
     #[arg(long)]
     pub no_rtl433: bool,
+
+    /// The pager's channel: while the band holds it, multimon-ng (when
+    /// installed) decodes POCSAG there. A network's channel is local: the
+    /// panorama (screen 7) shows what comes and goes.
+    #[arg(long, value_name = "FREQ", value_parser = parse_hz_arg, default_value = "166.35M")]
+    pub pocsag: f64,
 }
 
 /// Whether there is to be a source of samples: not for the mesh alone.
@@ -604,6 +610,9 @@ mod tests {
         let decoders = args(&["--snapshot", "80x24", "--screen", "8", "--no-rtl433"]);
         assert_eq!(decoders.screen, Screen::Decoders);
         assert!(decoders.no_rtl433);
+        assert_eq!(decoders.pocsag, 166.35e6);
+        assert_eq!(args(&["--pocsag", "153.275M"]).pocsag, 153.275e6);
+        assert!(parse(&["--pocsag", "x"]).is_err());
         assert!(parse(&["--rtlsdr", "x.cu8"]).is_err());
         assert!(parse(&["--gain", "30"]).is_err());
         assert_eq!(args(&["--rtlsdr", "--gain", "29.7"]).gain, Some(29.7));

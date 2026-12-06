@@ -5,9 +5,9 @@ use std::sync::LazyLock;
 
 use num_complex::Complex64;
 
-use crate::rds;
 use crate::rng::SplitMix64;
 use crate::source::{Iq, Source, SourceError, SourceInfo};
+use crate::{pocsag, rds};
 
 /// A carrier at an absolute frequency, optionally switched on and off.
 #[derive(Debug, Clone, PartialEq)]
@@ -79,6 +79,20 @@ impl Fm {
         }
     }
 
+    /// The demo's pager: an alphanumeric page to `DEMO_PAGER`, at 1200
+    /// baud, ±4.5 kHz, as the network heard in Haifa sends.
+    pub fn pocsag_demo(freq_hz: f64, level_dbfs: f32, first_s: f64, period_s: f64) -> Self {
+        Fm {
+            freq_hz,
+            level_dbfs,
+            first_s,
+            period_s,
+            sound: pocsag::sound(DEMO_PAGER.0, DEMO_PAGER.1),
+            sound_rate: pocsag::BAUD,
+            deviation_hz: 4_500.0,
+        }
+    }
+
     /// A broadcast station sending RDS, all the time: ±75 kHz, its MPX
     /// one cycle of its groups, looped.
     pub fn rds(freq_hz: f64, level_dbfs: f32, mpx: Vec<f32>) -> Self {
@@ -93,6 +107,9 @@ impl Fm {
         }
     }
 }
+
+/// The demo pager's address and text.
+pub const DEMO_PAGER: (u32, &str) = (1_234_567, "sdr-viewer demo page");
 
 /// The rate of a station's MPX: a tenth of 2.4 MS/s.
 pub const MPX_RATE: u32 = 240_000;
@@ -245,8 +262,9 @@ impl GeneratorConfig {
     /// a burst repeating every 2.04 s (the plan's periodicity example), a
     /// remote pressed every 7 s within the window `rtl_433` hears; tuned
     /// to 1090 MHz, an aircraft; tuned to 144.8 MHz, an APRS station
-    /// beaconing every 10 s; tuned to 100 MHz, two broadcast stations
-    /// sending RDS.
+    /// beaconing every 10 s; tuned to 166.35 MHz, a pager paged every
+    /// 10 s from 1.5 s; tuned to 100 MHz, two broadcast stations sending
+    /// RDS.
     pub fn demo() -> Self {
         GeneratorConfig {
             sample_rate: 2_400_000,
@@ -271,15 +289,18 @@ impl GeneratorConfig {
                 Code::ev1527(433_950_000.0, -45.0, DEMO_REMOTE, 3.5, 7.0),
                 Code::mode_s(1090e6, -30.0, &DEMO_AIRCRAFT, 0.6, 1.0),
             ],
-            fm: [Fm::aprs_demo(144.8e6, -40.0, 2.5, 10.0)]
-                .into_iter()
-                .chain(
-                    DEMO_STATIONS
-                        .iter()
-                        .zip(DEMO_MPX.iter())
-                        .map(|((freq_hz, _), mpx)| Fm::rds(*freq_hz, -30.0, mpx.clone())),
-                )
-                .collect(),
+            fm: [
+                Fm::aprs_demo(144.8e6, -40.0, 2.5, 10.0),
+                Fm::pocsag_demo(166.35e6, -40.0, 1.5, 10.0),
+            ]
+            .into_iter()
+            .chain(
+                DEMO_STATIONS
+                    .iter()
+                    .zip(DEMO_MPX.iter())
+                    .map(|((freq_hz, _), mpx)| Fm::rds(*freq_hz, -30.0, mpx.clone())),
+            )
+            .collect(),
             seed: 1,
         }
     }
@@ -644,6 +665,15 @@ mod tests {
         let peak = beacon.sound.iter().fold(0f32, |peak, s| peak.max(s.abs()));
         assert!((0.99..=1.0).contains(&peak), "{peak}");
         assert!(GeneratorConfig::demo().fm.contains(&beacon));
+    }
+
+    #[test]
+    fn the_demo_pager_is_paged_at_166_35_mhz_every_10_s() {
+        let pager = Fm::pocsag_demo(166.35e6, -40.0, 1.5, 10.0);
+        assert_eq!(pager.sound_rate, 1200);
+        // Two batches after the preamble: 0.94 s.
+        assert_eq!(pager.sound.len(), 576 + 34 * 32);
+        assert!(GeneratorConfig::demo().fm.contains(&pager));
     }
 
     #[test]

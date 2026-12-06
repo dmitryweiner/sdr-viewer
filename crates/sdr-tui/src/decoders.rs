@@ -418,7 +418,7 @@ pub fn summary(fields: &[(String, String)]) -> String {
     });
     let parts = fields.into_iter().filter_map(|(name, value)| {
         // In the feed alone: how it came, and what sent it.
-        if ["mic", "path", "system"].contains(&name.as_str()) {
+        if ["mic", "path", "system", "function", "baud"].contains(&name.as_str()) {
             return None;
         }
         if name == "battery_ok" {
@@ -435,6 +435,7 @@ pub fn summary(fields: &[(String, String)]) -> String {
             "ps",
             "prog_type",
             "radiotext",
+            "message",
         ]
         .contains(&name.as_str())
         {
@@ -890,6 +891,24 @@ pub(crate) mod tests {
         let mut view = view(NOON);
         told(&mut view, station);
         assert_eq!(view.rows()[0].name(), "101.25");
+    }
+
+    #[test]
+    fn a_page_is_summed_up_by_its_text() {
+        let fields = [
+            ("message", "test page"),
+            ("function", "3"),
+            ("baud", "1200"),
+        ];
+        let page = message("POCSAG", "1234567", 1.0, &fields);
+        assert_eq!(summary(&page.fields), "test page");
+        let tone = message(
+            "POCSAG",
+            "1234567",
+            1.0,
+            &[("kind", "tone"), ("function", "2")],
+        );
+        assert_eq!(summary(&tone.fields), "kind tone");
     }
 
     #[test]

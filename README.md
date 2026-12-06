@@ -19,8 +19,9 @@ busy each frequency was, the passes. The decoders' screen shows what
 `rtl_433` decodes in a window of the band — ISM sensors and remotes, a
 car's tyres as one row — and, tuned to their bands, aircraft (ADS-B,
 the app's own decoder), ships (AIS, through AIS-catcher), radio
-amateurs' packets (APRS, through direwolf) and the broadcast stations'
-names and texts (RDS, through redsea). See
+amateurs' packets (APRS, through direwolf), pagers (POCSAG, through
+multimon-ng) and the broadcast stations' names and texts (RDS, through
+redsea). See
 [plans/PLAN.md](plans/PLAN.md) for what comes next.
 
 ## Run
@@ -398,8 +399,8 @@ A row a ship, by its MMSI: its name, speed, course, heading, status and
 position as last told. AIS-catcher decodes blocks of 1.4 s, so a ship
 shows up to 1.4 s after it called, and its messages have no place in
 the samples: they are of when they came, and mark no event of the log.
-Kept like `rtl_433`'s. In Haifa a minute at 162 MHz (gain 40 dB) brought
-214 messages of 44 ships:
+Kept like `rtl_433`'s. Within reach of a port a minute at 162 MHz (gain
+40 dB) brought 214 messages of 44 ships:
 
 ```sh
 sdr-viewer air-162.cu8 --rate 2.4M --center 162M --snapshot 160x45 --screen 8 --secs 60
@@ -421,6 +422,26 @@ every 10 s from 2.5 s:
 sdr-viewer --center 144.8M --snapshot 160x45 --screen 8 --secs 15
 ```
 
+**POCSAG.** With the pager's channel in the band — 166.350 MHz, or
+another named with `--pocsag FREQ` — the screen hears its pages through
+[multimon-ng](https://github.com/EliasOenal/multimon-ng) (`sudo apt
+install multimon-ng`). The app narrows the channel to 24 kS/s,
+demodulates FM, lets the channel's own offset go and hands multimon-ng
+the sound at its 22 050 S/s; every rate, 512, 1200 and 2400 baud, is
+listened for. A row a pager's address: its last page's text (a page
+with none is a tone). Pages are of when they came. multimon-ng reads a
+codeword of zeros as a page to an address under 8: those are left out.
+Pages are people's messages; receiving them is subject to the law of
+where you are. A network's channel is local: the panorama's peaks with
+how busy each was (`--snapshot --screen 7`) show what comes and goes,
+and `scripts/find-pagers.py` tells which of them are pagers. On one
+network 30 minutes brought 21 pages to some seven addresses. The
+generator pages `1234567` every 10 s from 1.5 s:
+
+```sh
+sdr-viewer --center 166.35M --snapshot 160x45 --screen 8 --secs 12
+```
+
 **RDS.** Tuned to the FM broadcast band (87.5–108 MHz, `f 101M`,
 `--center 101M`), the screen hears what its stations send beside their
 programme through [redsea](https://github.com/windytan/redsea), which
@@ -436,8 +457,9 @@ until its name and RadioText are read: 4 s for a station with no RDS,
 looked at again. A row a transmitter, by its frequency (its PI is its
 id): its name, programme type and RadioText. A visit is one message,
 kept when it says something new or a minute after the station's last.
-Haifa's stations are strong: at gain 15 a third of the samples were at
-full scale; at `--gain 1` none, and 20 s at 101 MHz read five of them:
+Broadcast transmitters near by are strong: there, at gain 15 a third of
+the samples were at full scale; at `--gain 1` none, and 20 s at 101 MHz
+read five stations:
 
 ```sh
 sdr-viewer fm-101.cu8 --rate 2.4M --center 101M --snapshot 160x45 --screen 8 --secs 20
