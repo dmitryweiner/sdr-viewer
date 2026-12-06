@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use sdr_core::rate::RateMeter;
 use sdr_core::{Hop, Iq, IqRing, Source, SourceInfo, SpectrumFrame};
 use sdr_decode::bridge::{DecoderUpdate, Feed};
-use sdr_decode::window;
 use sdr_detect::novelty::Listening;
 use sdr_detect::{Alert, DensityMap, Event, Levels};
 use sdr_tui::fragment::Fragment;
@@ -434,7 +433,7 @@ pub fn run(
                     ring.push(&buf[..n]);
                     let info = source.info();
                     if let Some(feed) = &mut decode {
-                        let window_hz = window::center(info.center_hz, info.sample_rate, chosen);
+                        let window_hz = feed.window(&info, chosen);
                         let first = samples - n as u64;
                         if !feed.hand(&buf[..n], first, &info, window_hz) {
                             decode = None;
@@ -856,7 +855,8 @@ mod tests {
         for command in commands {
             command_tx.send(command.clone()).unwrap();
         }
-        let (feed, inlet) = sdr_decode::bridge::channel(reads, sdr_decode::pocsag::FREQ_HZ);
+        let frequencies = sdr_decode::bridge::Frequencies::default();
+        let (feed, inlet) = sdr_decode::bridge::channel(reads, frequencies);
         let sinks = Sinks {
             decode: Some(feed),
             ..Sinks::default()

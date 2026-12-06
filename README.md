@@ -331,7 +331,9 @@ app hands [`rtl_433`](https://github.com/merbanan/rtl_433) — which knows
 hundreds of sensors, remotes and meters — the samples it receives: only
 one program can open the RTL-SDR. `rtl_433` hears a window of 250 kHz,
 the width it takes by itself, cut out of the band and narrowed: around
-433.92 MHz while the band holds it, otherwise around the band's middle;
+433.92 MHz while the band holds it (`--rtl433 FREQ` names another: 315M
+or 915M for North America's sensors), otherwise around the band's
+middle;
 `d` on the spectrum, the density or the channel strip moves it to the
 cursor or the selected channel (as long as the band holds it there). It
 runs whenever the app receives, unless `--no-rtl433`, and needs
@@ -406,8 +408,10 @@ Kept like `rtl_433`'s. Within reach of a port a minute at 162 MHz (gain
 sdr-viewer air-162.cu8 --rate 2.4M --center 162M --snapshot 160x45 --screen 8 --secs 60
 ```
 
-**APRS.** With 144.800 MHz in the band (`f 144.8M`, `--center 144.8M`;
-at a multiple of 24 kS/s, as 2.4 MS/s is), the screen hears radio
+**APRS.** With the APRS channel in the band — 144.800 MHz, Europe's,
+Africa's and the Middle East's, or another named with `--aprs FREQ`
+(`--aprs 144.39M` in North America) — at a multiple of 24 kS/s, as 2.4
+MS/s is, the screen hears radio
 amateurs' packets through [direwolf](https://github.com/wb2osz/direwolf)
 (`sudo apt install direwolf`). The app narrows the channel to 24 kS/s,
 takes the receiver's own offset out, demodulates FM and hands direwolf

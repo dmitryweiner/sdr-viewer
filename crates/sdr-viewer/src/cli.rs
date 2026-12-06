@@ -10,6 +10,7 @@ use sdr_core::generator::{Generator, GeneratorConfig};
 use sdr_core::pace::{Paced, SystemClock};
 use sdr_core::units::parse_hz;
 use sdr_core::{Source, SourceInfo};
+use sdr_decode::bridge::Frequencies;
 use sdr_rtl::{RtlConfig, RtlSource};
 use sdr_tui::Screen;
 
@@ -139,6 +140,33 @@ pub struct Args {
     /// panorama (screen 7) shows what comes and goes.
     #[arg(long, value_name = "FREQ", value_parser = parse_hz_arg, default_value = "166.35M")]
     pub pocsag: f64,
+
+    /// The APRS channel: while the band holds it, direwolf (when
+    /// installed) decodes APRS there. 144.8M in Europe, Africa and the
+    /// Middle East; 144.39M in North America.
+    #[arg(long, value_name = "FREQ", value_parser = parse_hz_arg, default_value = "144.8M")]
+    pub aprs: f64,
+
+    /// Where rtl_433's window is while the band holds it, until d moves
+    /// it; elsewhere in the band's middle. 433.92M in Europe; 315M or
+    /// 915M for North America's sensors.
+    #[arg(
+        long,
+        value_name = "FREQ",
+        value_parser = parse_hz_arg,
+        default_value = "433.92M",
+        conflicts_with = "no_rtl433"
+    )]
+    pub rtl433: f64,
+}
+
+/// Where the decoders of one channel hear, and rtl_433's window.
+pub fn frequencies(args: &Args) -> Frequencies {
+    Frequencies {
+        aprs_hz: args.aprs,
+        pager_hz: args.pocsag,
+        window_hz: args.rtl433,
+    }
 }
 
 /// Whether there is to be a source of samples: not for the mesh alone.
@@ -613,6 +641,11 @@ mod tests {
         assert_eq!(decoders.pocsag, 166.35e6);
         assert_eq!(args(&["--pocsag", "153.275M"]).pocsag, 153.275e6);
         assert!(parse(&["--pocsag", "x"]).is_err());
+        assert_eq!(frequencies(&args(&[])), Frequencies::default());
+        let american = args(&["--aprs", "144.39M", "--rtl433", "315M"]);
+        let named = frequencies(&american);
+        assert_eq!((named.aprs_hz, named.window_hz), (144.39e6, 315e6));
+        assert!(parse(&["--rtl433", "315M", "--no-rtl433"]).is_err());
         assert!(parse(&["--rtlsdr", "x.cu8"]).is_err());
         assert!(parse(&["--gain", "30"]).is_err());
         assert_eq!(args(&["--rtlsdr", "--gain", "29.7"]).gain, Some(29.7));

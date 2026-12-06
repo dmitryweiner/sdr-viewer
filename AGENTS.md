@@ -83,9 +83,11 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   `--sweep`, or the band around `--center`), and its max hold's peaks
   with how busy each was (a station 100%, a pager now and then).
 - With any source `rtl_433` (when installed) decodes a 250 kHz window of
-  the band for screen 8; `--no-rtl433` runs none. At `--center 162M`
+  the band for screen 8, around `--rtl433 FREQ` (433.92M by default)
+  while the band holds it; `--no-rtl433` runs none. At `--center 162M`
   AIS-catcher (when installed) decodes AIS instead, `--no-rtl433` or
-  not; at `--center 144.8M` direwolf APRS (the generator's `N0CALL-9`
+  not; with the APRS channel in the band (`--aprs FREQ`, 144.8M by
+  default; North America's is 144.39M) direwolf APRS (the generator's `N0CALL-9`
   every 10 s from 2.5 s); in 87.5–108 MHz redsea RDS, the band's
   stations in turn (the generator's `SDR DEMO` at 99.6 MHz and `SDR
   NEWS` at 100.4: `--center 100M`); with the pager's channel in the
@@ -454,8 +456,8 @@ a crate is added in the phase that needs it):
   deviation full scale — direwolf's and redsea's; `frequency`, a
   sample's), `rtl433` (`args`: 16-bit samples from stdin, the window given
   as a file's name, JSON with the level, least level −50 dB; `parse`),
-  `window` (`WIDTH_HZ`, `holds`, `center`: 433.92 MHz, a window chosen,
-  or the band's middle), `timeline` (`Timeline`: the decoder's positions
+  `window` (`WIDTH_HZ`, `holds`, `center`: a window chosen, the one
+  named (`DEFAULT_HZ`, 433.92 MHz), or the band's middle), `timeline` (`Timeline`: the decoder's positions
   against the stream's samples, through gaps), `repeats` (`Repeats`: a
   transmission's copies within 1 s are one message, and its reading by
   a second decoder, another model within 5 ms and 5 kHz, none), `adsb` (`hears`:
@@ -468,8 +470,9 @@ a crate is added in the phase that needs it):
   of `MODEL` "ADS-B", their JSON rtl_433's kind), `bridge` (`Feed`: the
   reader's end, `hand` without waiting, counting what is left out,
   `hand_waiting` for snapshots, nothing handed that no decoder hears;
-  `decoder_of` a band and the pager's channel (`channel(depth,
-  pager_hz)`); `run`: ADS-B in the thread itself for the band
+  `decoder_of` a band; `Frequencies`: the APRS and the pager's
+  channels and `rtl_433`'s window, the region's or the user's
+  (`channel(depth, frequencies)`, `Feed::window`); `run`: ADS-B in the thread itself for the band
   of 1090 MHz, else narrows each `Piece` to its window — AIS-catcher's
   around 162 MHz (`Downconverter::exactly`, to 96 kS/s), in the FM
   band the station the `rds::Tour` is at, `rtl_433`'s elsewhere — and

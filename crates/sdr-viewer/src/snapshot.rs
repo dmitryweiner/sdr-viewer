@@ -9,8 +9,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sdr_core::units::format_hz;
 use sdr_core::{Iq, Source, SourceInfo, SpectrumFrame};
-use sdr_decode::bridge::{self, DecoderUpdate, Feed, Spawn};
-use sdr_decode::{Message, window};
+use sdr_decode::Message;
+use sdr_decode::bridge::{self, DecoderUpdate, Feed, Frequencies, Spawn};
 use sdr_detect::{Alert, Channel, Event, Rule};
 use sdr_tui::alerts::AlertsView;
 use sdr_tui::channels::ChannelsView;
@@ -41,7 +41,7 @@ pub fn run(
     screen: Screen,
     (channels, rules): (Vec<Channel>, Vec<Rule>),
     sweep: Option<(f64, f64)>,
-    decoders: (Spawn, f64),
+    decoders: (Spawn, Frequencies),
 ) -> Result<String, String> {
     let info = source.info();
     let mut app = App::new(info.clone());
@@ -177,10 +177,10 @@ struct Decoding {
 }
 
 impl Decoding {
-    /// The bridge, with the decoders `spawn` starts, and ADS-B; the
-    /// pager on its channel at `pager_hz`.
-    fn start((spawn, pager_hz): (Spawn, f64)) -> Self {
-        let (feed, inlet) = bridge::channel(DECODER_DEPTH, pager_hz);
+    /// The bridge, with the decoders `spawn` starts, and ADS-B, hearing
+    /// at `frequencies`.
+    fn start((spawn, frequencies): (Spawn, Frequencies)) -> Self {
+        let (feed, inlet) = bridge::channel(DECODER_DEPTH, frequencies);
         let (tell, told) = mpsc::channel();
         let thread = std::thread::spawn(move || {
             bridge::run(inlet, spawn, move |update| {
@@ -191,7 +191,7 @@ impl Decoding {
     }
 
     fn hand(&mut self, samples: &[Iq], first: u64, info: &SourceInfo) {
-        let window_hz = window::center(info.center_hz, info.sample_rate, None);
+        let window_hz = self.feed.window(info, None);
         self.feed.hand_waiting(samples, first, info, window_hz);
     }
 
@@ -748,15 +748,15 @@ mod tests {
     }
 
     /// No `rtl_433`, no AIS-catcher: ADS-B alone.
-    fn no_decoders() -> (Spawn, f64) {
-        (Box::new(|_| None), sdr_decode::pocsag::FREQ_HZ)
+    fn no_decoders() -> (Spawn, Frequencies) {
+        (Box::new(|_| None), Frequencies::default())
     }
 
     /// A decoder of its own: reads what it is given and tells one
     /// message, half a second into it.
-    fn fake_rtl433() -> (Spawn, f64) {
+    fn fake_rtl433() -> (Spawn, Frequencies) {
         let line = r#"{\"time\" : \"@0.5s\", \"model\" : \"Generic-Remote\", \"id\" : 23100, \"cmd\" : 97, \"freq\" : 433.951, \"rssi\" : -48.3}"#;
-        (fake_decoder(line), sdr_decode::pocsag::FREQ_HZ)
+        (fake_decoder(line), Frequencies::default())
     }
 
     /// The same telling `line`, quoted for `sh`.
@@ -787,7 +787,7 @@ mod tests {
             Screen::Decoders,
             (Vec::new(), Vec::new()),
             None,
-            (fake_decoder(line), sdr_decode::pocsag::FREQ_HZ),
+            (fake_decoder(line), Frequencies::default()),
         )
         .unwrap();
         assert!(

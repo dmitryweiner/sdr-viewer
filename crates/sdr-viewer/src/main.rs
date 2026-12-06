@@ -99,7 +99,10 @@ fn run(args: &cli::Args) -> Result<ExitCode, String> {
             args.screen,
             (listed, alerts_file.rules),
             args.sweep,
-            (bridge::spawn_decoders(!args.no_rtl433), args.pocsag),
+            (
+                bridge::spawn_decoders(!args.no_rtl433),
+                cli::frequencies(args),
+            ),
         )
         .map_err(|err| err.to_string())?;
         print!("{text}");
@@ -407,10 +410,10 @@ impl Reception {
             })
         };
         // The decoders by a thread of their own: rtl_433 hears a window of
-        // the band, ADS-B the band of 1090 MHz, multimon-ng the pager's
-        // channel.
+        // the band, ADS-B the band of 1090 MHz, direwolf and multimon-ng
+        // their channels.
         let store = store_tx.clone();
-        let decoders = (!args.no_rtl433, args.pocsag);
+        let decoders = (!args.no_rtl433, cli::frequencies(args));
         let (feed, decoder) = decode::start(DECODER_DEPTH, decoders, updates_tx.clone(), store);
         let (decode, decoder) = (Some(feed), Some(decoder));
         let sinks = Sinks {

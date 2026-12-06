@@ -19,7 +19,8 @@ pub const MISSING: &str = "direwolf is not installed: sudo apt install direwolf"
 /// The model its messages are of.
 pub const MODEL: &str = "APRS";
 
-/// The channel.
+/// The channel of Europe, Africa and the Middle East (IARU region 1),
+/// unless `--aprs` names another: North America's is 144.390 MHz.
 pub const FREQ_HZ: f64 = 144.8e6;
 
 /// The rate of the sound it is handed.
@@ -36,11 +37,12 @@ const HEARD: f64 = 0.4;
 /// station's ±3 kHz is half of it.
 pub const DEVIATION_HZ: f32 = 6_000.0;
 
-/// Whether a band holds the channel at a rate the sound's is a part of.
-pub fn hears(center_hz: f64, rate: u32) -> bool {
+/// Whether a band holds the channel at `freq_hz` at a rate the sound's
+/// is a part of.
+pub fn hears(center_hz: f64, rate: u32, freq_hz: f64) -> bool {
     rate >= RATE
         && rate.is_multiple_of(RATE)
-        && (FREQ_HZ - center_hz).abs() + HALF_WIDTH_HZ <= HEARD * f64::from(rate)
+        && (freq_hz - center_hz).abs() + HALF_WIDTH_HZ <= HEARD * f64::from(rate)
 }
 
 /// How many of the band's samples make one of the sound's.
@@ -99,8 +101,9 @@ const COLUMNS: [&str; 22] = [
 ];
 
 impl Lines {
-    /// The message a line completes, if it does.
-    pub fn read(&mut self, line: &str) -> Option<Message> {
+    /// The message a line completes, if it does, its packet heard on the
+    /// channel at `freq_hz`.
+    pub fn read(&mut self, line: &str, freq_hz: f64) -> Option<Message> {
         let line = line.trim_end();
         if let Some(monitored) = monitored(line) {
             self.monitored = Some(monitored);
@@ -173,7 +176,7 @@ impl Lines {
                 said.insert(name.into(), value);
             }
         }
-        said.insert("freq".into(), Value::from(FREQ_HZ / 1e6));
+        said.insert("freq".into(), Value::from(freq_hz / 1e6));
         rtl433::parse(&Value::Object(said).to_string()).map(|(_, message)| message)
     }
 }
@@ -228,12 +231,14 @@ mod tests {
 
     #[test]
     fn a_band_hears_the_channel_with_room_at_a_part_of_its_rate() {
-        assert!(hears(144.8e6, 2_400_000));
-        assert!(hears(145.5e6, 2_400_000));
-        assert!(!hears(145.8e6, 2_400_000));
-        assert!(!hears(144.8e6, 2_048_000));
-        assert!(hears(144.8e6, 1_008_000));
+        assert!(hears(144.8e6, 2_400_000, FREQ_HZ));
+        assert!(hears(145.5e6, 2_400_000, FREQ_HZ));
+        assert!(!hears(145.8e6, 2_400_000, FREQ_HZ));
+        assert!(!hears(144.8e6, 2_048_000, FREQ_HZ));
+        assert!(hears(144.8e6, 1_008_000, FREQ_HZ));
         assert_eq!(decimation(2_400_000), 100);
+        // North America's channel, named.
+        assert!(hears(144.39e6, 2_400_000, 144.39e6));
     }
 
     #[test]
@@ -250,9 +255,9 @@ mod tests {
     #[test]
     fn a_packet_monitored_and_logged_is_a_message() {
         let mut lines = Lines::default();
-        assert!(lines.read(MONITORED).is_none());
-        assert!(lines.read(HEADER).is_none());
-        let message = lines.read(LOGGED).unwrap();
+        assert!(lines.read(MONITORED, FREQ_HZ).is_none());
+        assert!(lines.read(HEADER, FREQ_HZ).is_none());
+        let message = lines.read(LOGGED, FREQ_HZ).unwrap();
         assert_eq!(message.device.model, "APRS");
         assert_eq!(message.device.id.as_deref(), Some("4X1TST-9"));
         assert_eq!(message.freq_hz, Some(144.8e6));
@@ -274,7 +279,7 @@ mod tests {
     fn an_object_is_known_by_its_name_and_a_relayed_packet_by_its_relay() {
         let mut lines = Lines::default();
         let object = r#"0,1796392400,2026-12-04T13:53:20Z,4X4ABC,4X4DIG-1,30(10/9),0,;,HAIFA-RPT,/r,32.8,35.0,,,,145.3000,-600,T091,"Internal error - UNKNOWN vendor/model",,,R-12A"#;
-        let message = lines.read(object).unwrap();
+        let message = lines.read(object, FREQ_HZ).unwrap();
         assert_eq!(message.device.id.as_deref(), Some("HAIFA-RPT"));
         assert_eq!(field(&message, "from"), Some("4X4ABC"));
         assert_eq!(field(&message, "relayed_by"), Some("4X4DIG-1"));
@@ -286,9 +291,9 @@ mod tests {
     #[test]
     fn a_status_report_has_no_place() {
         let mut lines = Lines::default();
-        lines.read("[0.2] 4X1TST-9>APRS,WIDE1-1:>on the road<0x0a>");
+        lines.read("[0.2] 4X1TST-9>APRS,WIDE1-1:>on the road<0x0a>", FREQ_HZ);
         let status = r#"0,1796392400,2026-12-04T13:53:20Z,4X1TST-9,4X1TST-9,50(14/14),0,>,4X1TST-9,/ ,,,,,,,,,"DireWolf, WB2OSZ",,,on the road"#;
-        let message = lines.read(status).unwrap();
+        let message = lines.read(status, FREQ_HZ).unwrap();
         assert_eq!(field(&message, "comment"), Some("on the road"));
         assert_eq!(field(&message, "path"), Some("WIDE1-1"));
         assert_eq!(field(&message, "latitude"), None);

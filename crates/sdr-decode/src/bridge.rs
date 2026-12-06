@@ -134,8 +134,7 @@ pub struct Feed {
     /// The decoder of the last piece's band: coming to a band nobody
     /// hears is told with an empty piece, so the screen learns why.
     last: Option<Decoder>,
-    /// The pager's channel.
-    pager_hz: f64,
+    frequencies: Frequencies,
 }
 
 /// The bridge's end.
@@ -143,15 +142,35 @@ pub struct Inlet {
     pieces: Receiver<Piece>,
     spare: Sender<Vec<Iq>>,
     heard: Arc<[AtomicBool; DECODERS]>,
-    pager_hz: f64,
+    frequencies: Frequencies,
 }
 
 /// The decoders run as processes, which may be missing.
 const DECODERS: usize = 5;
 
-/// A feed and its inlet, room for `depth` pieces between them; the
-/// pager's channel at `pager_hz`.
-pub fn channel(depth: usize, pager_hz: f64) -> (Feed, Inlet) {
+/// Where the decoders of one channel hear, and where `rtl_433`'s window
+/// is while the band holds it: their region's, or what the user named
+/// (`--aprs`, `--pocsag`, `--rtl433`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Frequencies {
+    pub aprs_hz: f64,
+    pub pager_hz: f64,
+    pub window_hz: f64,
+}
+
+impl Default for Frequencies {
+    fn default() -> Self {
+        Frequencies {
+            aprs_hz: aprs::FREQ_HZ,
+            pager_hz: pocsag::FREQ_HZ,
+            window_hz: window::DEFAULT_HZ,
+        }
+    }
+}
+
+/// A feed and its inlet, room for `depth` pieces between them, the
+/// decoders hearing at `frequencies`.
+pub fn channel(depth: usize, frequencies: Frequencies) -> (Feed, Inlet) {
     let (pieces_tx, pieces) = sync_channel(depth);
     let (spare, spare_rx) = std::sync::mpsc::channel();
     let heard = Arc::new([const { AtomicBool::new(true) }; DECODERS]);
@@ -162,7 +181,7 @@ pub fn channel(depth: usize, pager_hz: f64) -> (Feed, Inlet) {
         dropped: 0,
         heard: Arc::clone(&heard),
         last: None,
-        pager_hz,
+        frequencies,
     };
     (
         feed,
@@ -170,7 +189,7 @@ pub fn channel(depth: usize, pager_hz: f64) -> (Feed, Inlet) {
             pieces,
             spare,
             heard,
-            pager_hz,
+            frequencies,
         },
     )
 }
@@ -183,6 +202,14 @@ impl Inlet {
 }
 
 impl Feed {
+    /// Where `rtl_433`'s window is in the band `info`: `chosen` when the
+    /// band holds it, otherwise the window named, otherwise the band's
+    /// middle.
+    pub fn window(&self, info: &SourceInfo, chosen: Option<f64>) -> f64 {
+        let named = self.frequencies.window_hz;
+        window::center(info.center_hz, info.sample_rate, chosen, named)
+    }
+
     /// Hands over `samples`, the first of them the stream's number
     /// `first`, of the band `info`, for the window around `window_hz`;
     /// or leaves them out when the bridge has no room. False once the
@@ -228,7 +255,7 @@ impl Feed {
         info: &SourceInfo,
         window_hz: f64,
     ) -> Option<Piece> {
-        let decoder = decoder_of(info.center_hz, info.sample_rate, self.pager_hz);
+        let decoder = decoder_of(info.center_hz, info.sample_rate, &self.frequencies);
         let wanted = match decoder.slot() {
             Some(slot) => self.heard[slot].load(Ordering::Relaxed),
             None => true,
@@ -257,17 +284,16 @@ impl Feed {
 }
 
 /// Which decoder a band is for: ADS-B while it is centred on 1090 MHz,
-/// AIS on 162 MHz, APRS on 144.800 MHz, POCSAG on the pager's channel at
-/// `pager_hz`, RDS in the FM broadcast band, otherwise `rtl_433`'s
-/// window.
-pub fn decoder_of(center_hz: f64, rate: u32, pager_hz: f64) -> Decoder {
+/// AIS on 162 MHz, APRS and POCSAG on their channels at `frequencies`,
+/// RDS in the FM broadcast band, otherwise `rtl_433`'s window.
+pub fn decoder_of(center_hz: f64, rate: u32, frequencies: &Frequencies) -> Decoder {
     if adsb::hears(center_hz, rate) {
         Decoder::Adsb
     } else if ais::hears(center_hz, rate) {
         Decoder::Ais
-    } else if aprs::hears(center_hz, rate) {
+    } else if aprs::hears(center_hz, rate, frequencies.aprs_hz) {
         Decoder::Aprs
-    } else if pocsag::hears(center_hz, rate, pager_hz) {
+    } else if pocsag::hears(center_hz, rate, frequencies.pager_hz) {
         Decoder::Pocsag
     } else if rds::hears(center_hz, rate) {
         Decoder::Rds
@@ -287,16 +313,16 @@ struct Setup {
 }
 
 impl Setup {
-    fn of(piece: &Piece, pager_hz: f64) -> Self {
-        let decoder = decoder_of(piece.center_hz, piece.rate, pager_hz);
+    fn of(piece: &Piece, frequencies: &Frequencies) -> Self {
+        let decoder = decoder_of(piece.center_hz, piece.rate, frequencies);
         Setup {
             decoder,
             center_hz: piece.center_hz,
             rate: piece.rate,
             window_hz: match decoder {
                 Decoder::Ais => ais::CENTER_HZ,
-                Decoder::Aprs => aprs::FREQ_HZ,
-                Decoder::Pocsag => pager_hz,
+                Decoder::Aprs => frequencies.aprs_hz,
+                Decoder::Pocsag => frequencies.pager_hz,
                 _ => piece.window_hz,
             },
         }
@@ -398,7 +424,7 @@ where
             told_lost_s = lost_s;
             tell(DecoderUpdate::Behind { lost_s });
         }
-        let mut setup = Setup::of(&piece, inlet.pager_hz);
+        let mut setup = Setup::of(&piece, &inlet.frequencies);
         if current != Some(setup.decoder) {
             current = Some(setup.decoder);
             told_quiet = false;
@@ -850,7 +876,7 @@ fn read<T>(
         }
         let parsed = match decoder {
             Decoder::Ais => ais::parse(line).map(|message| (None, message)),
-            Decoder::Aprs => packets.read(line).map(|message| (None, message)),
+            Decoder::Aprs => packets.read(line, freq_hz).map(|message| (None, message)),
             Decoder::Pocsag => pocsag::parse(line, freq_hz).map(|message| (None, message)),
             _ => rtl433::parse(line),
         };
@@ -979,7 +1005,7 @@ mod tests {
     /// Runs the bridge over `pieces`, handed as the reader would, with a
     /// decoder running `script`: what it told, and the windows it started.
     fn bridge(script: &str, pieces: &[(u64, f64, usize)]) -> (Vec<DecoderUpdate>, Vec<(f64, f64)>) {
-        let (mut feed, inlet) = channel(pieces.len(), pocsag::FREQ_HZ);
+        let (mut feed, inlet) = channel(pieces.len(), Frequencies::default());
         for &(first, window_hz, count) in pieces {
             assert!(feed.hand(&samples(count), first, &band(433.92e6), window_hz));
         }
@@ -1096,7 +1122,7 @@ mod tests {
     where
         S: FnMut(&Launch) -> Option<io::Result<Child>> + Send + 'static,
     {
-        let (feed, inlet) = channel(64, pocsag::FREQ_HZ);
+        let (feed, inlet) = channel(64, Frequencies::default());
         let (told, updates) = mpsc::channel();
         let thread = std::thread::spawn(move || {
             run(inlet, spawn, move |update| {
@@ -1117,21 +1143,60 @@ mod tests {
 
     #[test]
     fn the_band_chooses_the_decoder() {
-        assert_eq!(decoder_of(1090e6, RATE, pocsag::FREQ_HZ), Decoder::Adsb);
-        assert_eq!(decoder_of(162e6, RATE, pocsag::FREQ_HZ), Decoder::Ais);
-        assert_eq!(decoder_of(161.5e6, RATE, pocsag::FREQ_HZ), Decoder::Ais);
-        assert_eq!(decoder_of(144.8e6, RATE, pocsag::FREQ_HZ), Decoder::Aprs);
-        assert_eq!(decoder_of(145.5e6, RATE, pocsag::FREQ_HZ), Decoder::Aprs);
-        assert_eq!(decoder_of(433.92e6, RATE, pocsag::FREQ_HZ), Decoder::Rtl433);
-        assert_eq!(decoder_of(101e6, RATE, pocsag::FREQ_HZ), Decoder::Rds);
-        assert_eq!(decoder_of(87.5e6, RATE, pocsag::FREQ_HZ), Decoder::Rds);
-        assert_eq!(decoder_of(166.35e6, RATE, pocsag::FREQ_HZ), Decoder::Pocsag);
-        // A pager named elsewhere is heard there.
-        assert_eq!(decoder_of(166.35e6, RATE, 153e6), Decoder::Rtl433);
-        assert_eq!(decoder_of(153e6, RATE, 153e6), Decoder::Pocsag);
+        assert_eq!(
+            decoder_of(1090e6, RATE, &Frequencies::default()),
+            Decoder::Adsb
+        );
+        assert_eq!(
+            decoder_of(162e6, RATE, &Frequencies::default()),
+            Decoder::Ais
+        );
+        assert_eq!(
+            decoder_of(161.5e6, RATE, &Frequencies::default()),
+            Decoder::Ais
+        );
+        assert_eq!(
+            decoder_of(144.8e6, RATE, &Frequencies::default()),
+            Decoder::Aprs
+        );
+        assert_eq!(
+            decoder_of(145.5e6, RATE, &Frequencies::default()),
+            Decoder::Aprs
+        );
+        assert_eq!(
+            decoder_of(433.92e6, RATE, &Frequencies::default()),
+            Decoder::Rtl433
+        );
+        assert_eq!(
+            decoder_of(101e6, RATE, &Frequencies::default()),
+            Decoder::Rds
+        );
+        assert_eq!(
+            decoder_of(87.5e6, RATE, &Frequencies::default()),
+            Decoder::Rds
+        );
+        assert_eq!(
+            decoder_of(166.35e6, RATE, &Frequencies::default()),
+            Decoder::Pocsag
+        );
+        // A pager or an APRS channel named elsewhere is heard there.
+        let named = Frequencies {
+            aprs_hz: 144.39e6,
+            pager_hz: 153e6,
+            window_hz: 315e6,
+        };
+        assert_eq!(decoder_of(166.35e6, RATE, &named), Decoder::Rtl433);
+        assert_eq!(decoder_of(153e6, RATE, &named), Decoder::Pocsag);
+        assert_eq!(decoder_of(144.39e6, RATE, &named), Decoder::Aprs);
+        assert_eq!(decoder_of(145.5e6, RATE, &named), Decoder::Rtl433);
+        // And rtl_433's window, while the band holds it.
+        let (feed, _inlet) = channel(1, named);
+        assert_eq!(feed.window(&band(315.2e6), None), 315e6);
+        assert_eq!(feed.window(&band(315.2e6), Some(315.5e6)), 315.5e6);
+        assert_eq!(feed.window(&band(433.92e6), None), 433.92e6);
         // AIS-catcher takes a multiple of its 96 kS/s.
         assert_eq!(
-            decoder_of(162e6, 2_048_000, pocsag::FREQ_HZ),
+            decoder_of(162e6, 2_048_000, &Frequencies::default()),
             Decoder::Rtl433
         );
     }
@@ -1185,7 +1250,7 @@ mod tests {
         let (started, launches) = mpsc::channel();
         // 0.1 s at 96 kS/s, four bytes a sample.
         let spawn = fake_ais(38_400, started);
-        let (mut feed, inlet) = channel(4, pocsag::FREQ_HZ);
+        let (mut feed, inlet) = channel(4, Frequencies::default());
         // The window asked for is `rtl_433`'s: AIS-catcher's is 162 MHz.
         assert!(feed.hand(&samples(240_000), 0, &band(162e6), 433.92e6));
         drop(feed);
@@ -1238,7 +1303,7 @@ echo "0,1796392400,2026-12-04T13:53:20Z,N0CALL-9,N0CALL-9,50(14/14),0,!,N0CALL-9
                 .spawn();
             Some(child)
         };
-        let (mut feed, inlet) = channel(4, pocsag::FREQ_HZ);
+        let (mut feed, inlet) = channel(4, Frequencies::default());
         assert!(feed.hand(&samples(240_000), 0, &band(144.8e6), 433.92e6));
         drop(feed);
         let (told, updates) = mpsc::channel();
@@ -1290,7 +1355,11 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
                 .spawn();
             Some(child)
         };
-        let (mut feed, inlet) = channel(4, 166.4e6);
+        let pager = Frequencies {
+            pager_hz: 166.4e6,
+            ..Frequencies::default()
+        };
+        let (mut feed, inlet) = channel(4, pager);
         assert!(feed.hand(&samples(240_000), 0, &band(166e6), 433.92e6));
         drop(feed);
         let (told, updates) = mpsc::channel();
@@ -1382,7 +1451,7 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
     where
         S: FnMut(&Launch) -> Option<io::Result<Child>>,
     {
-        let (mut feed, inlet) = channel(pieces.len(), pocsag::FREQ_HZ);
+        let (mut feed, inlet) = channel(pieces.len(), Frequencies::default());
         let mut first = 0;
         for piece in pieces {
             assert!(feed.hand(piece, first, info, 433.92e6));
@@ -1566,7 +1635,7 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
 
     #[test]
     fn with_no_room_the_feed_leaves_samples_out_and_the_next_piece_says_how_many() {
-        let (mut feed, inlet) = channel(1, pocsag::FREQ_HZ);
+        let (mut feed, inlet) = channel(1, Frequencies::default());
         let info = band(433.92e6);
         assert!(feed.hand(&samples(100), 0, &info, 433.92e6));
         assert!(feed.hand(&samples(50), 100, &info, 433.92e6));
@@ -1604,8 +1673,8 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
 
         let mut generator = Generator::new(GeneratorConfig::demo());
         let info = generator.info();
-        let window_hz = window::center(info.center_hz, info.sample_rate, None);
-        let (mut feed, inlet) = channel(1_000, pocsag::FREQ_HZ);
+        let (mut feed, inlet) = channel(1_000, Frequencies::default());
+        let window_hz = feed.window(&info, None);
         let mut buf = vec![Iq::new(0.0, 0.0); 16 * 1024];
         let mut first = 0;
         // Pressed at 3.5 s for 0.3 s.
@@ -1645,7 +1714,7 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
         let mut generator = Generator::new(GeneratorConfig::demo());
         generator.tune(144.8e6).unwrap();
         let info = generator.info();
-        let (mut feed, inlet) = channel(1_000, pocsag::FREQ_HZ);
+        let (mut feed, inlet) = channel(1_000, Frequencies::default());
         let mut buf = vec![Iq::new(0.0, 0.0); 16 * 1024];
         let mut first = 0;
         // From 2.5 s for 0.79 s, its sound's length.
@@ -1682,7 +1751,7 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
         let mut generator = Generator::new(GeneratorConfig::demo());
         generator.tune(166.35e6).unwrap();
         let info = generator.info();
-        let (mut feed, inlet) = channel(1_000, pocsag::FREQ_HZ);
+        let (mut feed, inlet) = channel(1_000, Frequencies::default());
         let mut buf = vec![Iq::new(0.0, 0.0); 16 * 1024];
         let mut first = 0;
         // From 1.5 s for 0.94 s.
@@ -1735,7 +1804,7 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
 
     #[test]
     fn a_feed_that_waits_leaves_nothing_out() {
-        let (mut feed, inlet) = channel(1, pocsag::FREQ_HZ);
+        let (mut feed, inlet) = channel(1, Frequencies::default());
         let info = band(433.92e6);
         let taker = std::thread::spawn(move || {
             let pieces: Vec<Piece> = inlet.pieces.iter().collect();
@@ -1766,7 +1835,7 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
         // fills one.
         samples.resize(samples.len() + 36 * 100_000, Iq::new(0.0, 0.0));
         let info = band(162e6);
-        let (mut feed, inlet) = channel(samples.len() / (16 * 1024) + 1, pocsag::FREQ_HZ);
+        let (mut feed, inlet) = channel(samples.len() / (16 * 1024) + 1, Frequencies::default());
         for (at, piece) in samples.chunks(16 * 1024).enumerate() {
             let first = (at * 16 * 1024) as u64;
             assert!(feed.hand(piece, first, &info, 433.92e6));
@@ -1804,7 +1873,7 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
         let mut samples = vec![Iq::new(0.0, 0.0); bytes.len() / 2];
         sdr_core::file::SampleFormat::Cu8.decode(&bytes, &mut samples);
         let info = band(433.92e6);
-        let (mut feed, inlet) = channel(samples.len() / (16 * 1024) + 1, pocsag::FREQ_HZ);
+        let (mut feed, inlet) = channel(samples.len() / (16 * 1024) + 1, Frequencies::default());
         for (at, piece) in samples.chunks(16 * 1024).enumerate() {
             let first = (at * 16 * 1024) as u64;
             assert!(feed.hand(piece, first, &info, 433.92e6));
@@ -1841,7 +1910,7 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
         let info = generator.info();
         let seconds = 10;
         let reads = seconds * info.sample_rate as usize / (16 * 1024);
-        let (mut feed, inlet) = channel(reads, pocsag::FREQ_HZ);
+        let (mut feed, inlet) = channel(reads, Frequencies::default());
         let mut buf = vec![Iq::new(0.0, 0.0); 16 * 1024];
         let mut first = 0;
         for _ in 0..reads {
@@ -1863,7 +1932,7 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
 
     #[test]
     fn a_bridge_behind_tells_each_whole_second_left_out() {
-        let (feed, inlet) = channel(4, pocsag::FREQ_HZ);
+        let (feed, inlet) = channel(4, Frequencies::default());
         let piece = |first: u64, dropped: u64| Piece {
             first,
             center_hz: 433.92e6,
