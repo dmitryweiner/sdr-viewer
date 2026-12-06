@@ -24,19 +24,12 @@ Phases of the plan (its section 14 has the detail):
 | 7 Decoders | started (2026-12-03): the user's decisions are in the plan's section 12 ("The decoders") — the `rtl_433` bridge on a 250 kHz window, screen 8 as devices with their ticks and a feed, the messages in `events.db` for 7 days, the log's mark; then ADS-B. The first pull request, the bridge with screen 8 in memory and `d`, is merged (PR #47). The user heard nothing decoded on the air (2026-12-04); on the same 150 s the bridge read tyres' sensors where `rtl_433` on the whole band read nothing (the recording `air-433-150s.cu8`; PR #48, merged). The messages in `events.db` (layout 5): PR #49; the log's mark: PR #50, branched from #49's — merged; ADS-B: PR #51, merged. A car's tyres as one row and a transmission two decoders read as one message, as the user decided after a morning on the air (2026-12-04): PR #52. AIS through AIS-catcher, as the user decided: PR #53, with #52 — both merged; the user tried AIS live on the device: "ships decode excellently" (2026-12-04). APRS through direwolf, as the user decided: PR #54, merged; nothing on the air at 144.800 MHz in 32 minutes, checked on the generator's station. `X` twice on screen 8, the user's ask (2026-12-04): PR #55, merged. RDS and the pagers both, in parallel, as the user decided (2026-12-04): the air searched for pagers — the panorama's snapshot lists its peaks with how busy each was, and `scripts/find-pagers.py` hands every channel of a recording to multimon-ng — PR #56, merged; RDS through redsea, every station of the band in turn — PR #57, merged (2026-12-06); the air at 101 MHz read five of Haifa's stations through the app, and six live on the device. POCSAG as the user decided (2026-12-06): a longer listen at 166.350 MHz first, then multimon-ng through the bridge on by the band, its texts kept |
 | 8 | not started |
 
-Next: the 30-minute listen at 166.350 MHz (`listen-aprs.sh --pocsag
-166.35M 30 1800 pocsag-30min.txt` on the device, from 2026-12-06
-10:16): its first 8 minutes brought 3 pages to 2 addresses, and many
-empty "addresses" 0–7 (zero codewords read as pages: multimon-ng's
-`-e` hides them). Then POCSAG as the user decided (the plan's section
-12, "POCSAG"). RDS (PR #57) is for the user to try on the device,
-`--center 101M --gain 1` (Haifa's stations overload the receiver above
-some 5 dB). AIS (PR #53, with #52's cars, merged) works live on the
-device, by the user's word (2026-12-04). ADS-B (PR #51) heard nothing
-at 1090 MHz with the antenna there, APRS (PR #54) nothing at 144.800
-MHz in 32 minutes (2026-12-04): they are checked on the generator's
-aircraft and its `N0CALL-9` until an antenna for 1090 MHz and a
-station in reach. `rtl_433` is installed on the
+Next: the user tries POCSAG (PR #58) on the device: `--center
+166.35M --gain 30` (the listen of 2026-12-06 brought 21 pages in 30
+minutes to some seven addresses, one every 3 minutes). With it every
+decoder of the plan's section 7.1 is built (rtl_433, ADS-B, AIS,
+APRS, POCSAG, RDS): ask the user what comes next — phase 8 or more
+of phase 7. RDS (PR #57) wants `--gain 1` in Haifa. `rtl_433` is installed on the
 device (25.02) and on the Mac (25.12); AIS-catcher on the device (0.70,
 its `.deb`) and on the Mac (built from source in
 `~/.local/src/AIS-catcher`, the binary in `~/.local/bin`, linked from
