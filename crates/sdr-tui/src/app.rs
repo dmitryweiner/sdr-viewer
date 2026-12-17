@@ -11,14 +11,14 @@ use sdr_decode::window;
 use sdr_detect::alert::DEFAULT_MIN_ABOVE_DB;
 use sdr_detect::channel::MIN_WIDTH_HZ;
 use sdr_detect::{Alert, DensityMap, Event, Levels, Rule};
-use sdr_gps::GpsUpdate;
+use sdr_gps::{GpsUpdate, clock};
 use sdr_mesh::update::MeshUpdate;
 
 use crate::alerts::AlertsView;
 use crate::channels::ChannelsView;
 use crate::decoders::{self, DecodersView};
 use crate::fragment::{Fragment, Picture};
-use crate::gps::GpsView;
+use crate::gps::{GpsView, format_span};
 use crate::log::LogView;
 use crate::mesh::{Link, MeshView};
 use crate::panorama::{PanoramaView, parse_range, step_range};
@@ -170,6 +170,11 @@ pub enum Command {
     DecodeAt(f64),
     /// Listen to this channel, while the band holds it; with none, stop.
     Listen(Option<Listen>),
+    /// The session's start was this many milliseconds off by the GPS's
+    /// time: what is timed by the wall clock from now on — the store's,
+    /// the novelty detector's, the saved samples' — is timed from it put
+    /// right, and what the store kept of the session is moved.
+    Clock(i64),
 }
 
 pub struct App {
@@ -212,6 +217,9 @@ pub struct App {
     armed: Option<(Screen, char)>,
     /// What `l` listens to, while it does.
     listening: Option<Listening>,
+    /// How far this session's times were put right by the GPS's time,
+    /// milliseconds, after its first fix: 0 when they were not.
+    clock: Option<i64>,
 }
 
 /// The channel listened to: where the spectrum's cursor was put, or where
@@ -268,6 +276,7 @@ impl App {
             picture: None,
             armed: None,
             listening: None,
+            clock: None,
             source,
         }
     }
@@ -352,21 +361,59 @@ impl App {
 
     /// The time of day, Unix seconds: the mesh's packets are on it, and
     /// the decoders' messages.
+    /// This machine's clock, Unix seconds. The decoders' screen is on it
+    /// as the GPS put it right; the pulse is on the node's.
     pub fn set_wall_clock(&mut self, unix_s: u64) {
         self.mesh.set_now(unix_s);
-        self.decoders.set_now(unix_s);
+        let put_right = self.clock.unwrap_or(0) / 1_000;
+        self.decoders
+            .set_now(unix_s.saturating_add_signed(put_right));
         self.gps.set_now(unix_s);
         self.spread_here();
     }
 
-    /// What `gpsd` told: where we are, for the distances. Whether it
+    /// What `gpsd` told, read when this machine's clock said `system_ms`:
+    /// where we are, for the distances, and the satellites' time, which
+    /// the session's first fix holds the clock against. Whether it
     /// changed what is shown: `gpsd` tells the same fix several times a
     /// second.
-    pub fn on_gps(&mut self, update: GpsUpdate) -> bool {
+    pub fn on_gps(&mut self, update: GpsUpdate, system_ms: i64) -> bool {
         let before = (self.gps.state(), self.gps.here());
+        let mut told = false;
+        if let (None, GpsUpdate::Fix(fix)) = (self.clock, &update)
+            && let Some(offset_ms) = clock::offset_ms(fix, system_ms)
+        {
+            told = self.hold_clock(offset_ms);
+        }
         self.gps.on_update(update);
         self.spread_here();
-        (self.gps.state(), self.gps.here()) != before
+        told || (self.gps.state(), self.gps.here()) != before
+    }
+
+    /// The session's first fix found this machine's clock `offset_ms`
+    /// behind the GPS's time (ahead when it is less than 0): beyond the
+    /// tolerance it is told, and with a receiver the session's times are
+    /// put right — the reader's, the store's, the log's and the decoders'.
+    /// Whether anything was told.
+    fn hold_clock(&mut self, offset_ms: i64) -> bool {
+        if offset_ms.abs() <= clock::TOLERANCE_MS {
+            self.clock = Some(0);
+            return false;
+        }
+        let span = format_span(offset_ms.unsigned_abs());
+        let way = if offset_ms > 0 { "behind" } else { "ahead of" };
+        let mut notice = format!("this machine's clock is {span} {way} the GPS");
+        if self.status.state == SourceState::Off {
+            self.clock = Some(0);
+        } else {
+            self.clock = Some(offset_ms);
+            self.commands.push(Command::Clock(offset_ms));
+            self.log.shift_clock(offset_ms);
+            self.decoders.shift_clock(offset_ms);
+            notice.push_str(": the session's times are the GPS's");
+        }
+        self.notice = Some(notice);
+        true
     }
 
     /// The distances are from where the GPS last put us, while it is fresh.
@@ -1096,17 +1143,74 @@ mod tests {
     }
 
     #[test]
+    fn a_clock_far_from_the_gps_s_is_put_right_once_a_session() {
+        use crate::gps::tests::{GPS_MS, NOW, fix};
+        use sdr_gps::Mode;
+        let mut app = app();
+        app.set_wall_clock(NOW);
+        let behind = 8 * 86_400_000 + 2 * 3_600_000;
+        // Without a fix, the time is not the satellites' for sure.
+        app.on_gps(fix(Mode::NoFix), GPS_MS - behind);
+        assert!(app.commands.is_empty());
+        assert!(app.on_gps(fix(Mode::ThreeD), GPS_MS - behind));
+        assert_eq!(app.commands, [Command::Clock(behind)]);
+        assert_eq!(
+            app.notice.as_deref(),
+            Some(
+                "this machine's clock is 8 d 2 h behind the GPS: the session's times are the GPS's"
+            )
+        );
+        // The decoders' screen is on the clock put right; the pulse, on
+        // the node's, is not.
+        app.set_wall_clock(NOW);
+        let behind_s = (behind / 1_000) as u64;
+        assert_eq!(app.decoders.now(), NOW + behind_s);
+        assert_eq!(app.mesh.now(), NOW);
+        // Once a session.
+        app.commands.clear();
+        app.on_gps(fix(Mode::ThreeD), GPS_MS - 2 * behind);
+        assert!(app.commands.is_empty());
+    }
+
+    #[test]
+    fn a_clock_near_the_gps_s_is_left_as_it_is_for_the_session() {
+        use crate::gps::tests::{GPS_MS, fix};
+        use sdr_gps::Mode;
+        let mut app = app();
+        // gpsd's sentences come late.
+        app.on_gps(fix(Mode::ThreeD), GPS_MS + 900);
+        let far = sdr_gps::clock::TOLERANCE_MS + 1;
+        app.on_gps(fix(Mode::ThreeD), GPS_MS + far);
+        assert!(app.commands.is_empty());
+        assert_eq!(app.notice, None);
+    }
+
+    #[test]
+    fn without_a_receiver_the_clock_is_told_not_put_right() {
+        use crate::gps::tests::{GPS_MS, fix};
+        use sdr_gps::Mode;
+        let mut app = app();
+        app.status.state = SourceState::Off;
+        app.on_gps(fix(Mode::TwoD), GPS_MS + 3 * 60_000);
+        assert!(app.commands.is_empty());
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("this machine's clock is 3 min ahead of the GPS")
+        );
+    }
+
+    #[test]
     fn a_report_of_the_gps_that_changes_nothing_shown_asks_for_no_drawing() {
-        use crate::gps::tests::{NOW, fix};
+        use crate::gps::tests::{GPS_MS, NOW, fix};
         use sdr_gps::{GpsUpdate, Mode, Place, Sky};
         let mut app = app();
         app.set_wall_clock(NOW);
-        assert!(app.on_gps(fix(Mode::ThreeD)));
+        assert!(app.on_gps(fix(Mode::ThreeD), GPS_MS));
         // gpsd tells a fix several times a second.
-        assert!(!app.on_gps(fix(Mode::ThreeD)));
-        assert!(app.on_gps(GpsUpdate::Sky(Sky { used: 7, seen: 11 })));
-        assert!(!app.on_gps(GpsUpdate::Sky(Sky { used: 7, seen: 12 })));
-        assert!(!app.on_gps(GpsUpdate::Connecting("localhost:2947".into())));
+        assert!(!app.on_gps(fix(Mode::ThreeD), GPS_MS));
+        assert!(app.on_gps(GpsUpdate::Sky(Sky { used: 7, seen: 11 }), GPS_MS));
+        assert!(!app.on_gps(GpsUpdate::Sky(Sky { used: 7, seen: 12 }), GPS_MS));
+        assert!(!app.on_gps(GpsUpdate::Connecting("localhost:2947".into()), GPS_MS));
         // Moved: the distances change.
         let moved = GpsUpdate::Fix(sdr_gps::Fix {
             mode: Mode::ThreeD,
@@ -1117,8 +1221,8 @@ mod tests {
             altitude_m: Some(107.8),
             time_unix_ms: None,
         });
-        assert!(app.on_gps(moved));
-        assert!(app.on_gps(fix(Mode::NoFix)));
+        assert!(app.on_gps(moved, GPS_MS));
+        assert!(app.on_gps(fix(Mode::NoFix), GPS_MS));
     }
 
     fn app_on_the_log() -> App {

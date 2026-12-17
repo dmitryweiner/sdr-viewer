@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sdr_decode::Message;
 use sdr_detect::{Event, Verdict};
+use sdr_gps::clock::shifted;
 
 use crate::decoders::id_of;
 
@@ -42,6 +43,8 @@ struct Decoded {
     freq_hz: f64,
     /// Who sent it: "Toyota d78481b0".
     name: String,
+    /// Of this run's stream, not an earlier run's.
+    this_run: bool,
 }
 
 /// The level filter as the log starts, and how far the keys move it.
@@ -158,6 +161,29 @@ impl LogView {
         self.clock
     }
 
+    /// This run's start by the wall clock was `delta_ms` off: it is put
+    /// right, and so are the times of this run's events and messages;
+    /// earlier runs' stay.
+    pub fn shift_clock(&mut self, delta_ms: i64) {
+        let Some(clock) = &mut self.clock else {
+            return;
+        };
+        clock.stream_start = shifted(clock.stream_start, delta_ms);
+        let logged = self.ended.iter_mut().chain(&mut self.open);
+        for logged in logged.filter(|logged| logged.this_run) {
+            logged.at = logged.at.map(|at| shifted(at, delta_ms));
+        }
+        let by = Duration::from_millis(delta_ms.unsigned_abs());
+        for decoded in self.decoded.iter_mut().filter(|decoded| decoded.this_run) {
+            decoded.when = match delta_ms >= 0 {
+                true => decoded.when + by,
+                false => decoded.when.saturating_sub(by),
+            };
+        }
+        // In the order they began, which the marks are looked for by.
+        (self.decoded.make_contiguous()).sort_by_key(|decoded| decoded.when);
+    }
+
     /// Puts events of earlier runs, each with when it began, before those
     /// of this run.
     pub fn load_history(&mut self, history: impl IntoIterator<Item = (SystemTime, Event)>) {
@@ -182,7 +208,7 @@ impl LogView {
             Some(clock) => since_1970(clock.stream_start + message.start),
             None => message.start,
         };
-        self.keep_decoded(when, message);
+        self.keep_decoded(when, message, true);
     }
 
     /// Takes in messages of earlier runs, each with when it began: only
@@ -190,12 +216,12 @@ impl LogView {
     pub fn load_decoded(&mut self, history: impl IntoIterator<Item = (SystemTime, Message)>) {
         if self.clock.is_some() {
             for (start, message) in history {
-                self.keep_decoded(since_1970(start), &message);
+                self.keep_decoded(since_1970(start), &message, false);
             }
         }
     }
 
-    fn keep_decoded(&mut self, when: Duration, message: &Message) {
+    fn keep_decoded(&mut self, when: Duration, message: &Message, this_run: bool) {
         // Without its place in the samples it could be another's event.
         let (Some(freq_hz), true) = (message.freq_hz, message.placed) else {
             return;
@@ -209,6 +235,7 @@ impl LogView {
                 when,
                 freq_hz,
                 name,
+                this_run,
             },
         );
         if self.decoded.len() > MAX_DECODED {
@@ -872,6 +899,46 @@ pub(crate) mod tests {
             at,
             [Some(noon() + ms(2_000)), Some(noon() + ms(1_500)), None]
         );
+    }
+
+    #[test]
+    fn this_run_s_times_move_with_the_clock_and_earlier_runs_stay() {
+        let mut log = LogView::default();
+        let hour = Duration::from_secs(3600);
+        // This run began by a clock an hour behind.
+        log.set_clock(WallClock {
+            stream_start: noon() - hour,
+            utc_offset_s: 0,
+        });
+        log.load_history([(noon() - 2 * hour, event(0, 200, 300.0, 20.0))]);
+        log.load_decoded([(noon() - 2 * hour, decoded("Remote", 0, 300.0))]);
+        log.on_events([event(1_000, 300, 100.0, 20.0)]);
+        log.on_decoded(&decoded("Toyota", 1_009, 100.0));
+        log.set_open(vec![event(5_000, 300, 400.0, 20.0)]);
+        log.shift_clock(3_600_000);
+        let rows = log.rows();
+        let at: Vec<Option<SystemTime>> = rows.iter().map(|row| row.at).collect();
+        let second = Duration::from_secs(1);
+        assert_eq!(
+            at,
+            [
+                Some(noon() + 5 * second),
+                Some(noon() + second),
+                Some(noon() - 2 * hour)
+            ]
+        );
+        // The marks go with them.
+        assert_eq!(
+            names(&log),
+            [
+                None,
+                Some("Toyota d78481b0".into()),
+                Some("Remote d78481b0".into())
+            ]
+        );
+        // And what comes is on the clock put right.
+        log.on_events([event(7_000, 300, 100.0, 20.0)]);
+        assert_eq!(log.rows()[0].at, Some(noon() + 7 * second));
     }
 
     #[test]

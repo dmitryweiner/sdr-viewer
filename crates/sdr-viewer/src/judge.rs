@@ -30,6 +30,8 @@ pub struct Judge {
     band_before: Option<Band>,
     /// It listens to the band; not while a sweep goes over others.
     listening: bool,
+    /// `usual`'s listenings from this one on are this run's.
+    own: usize,
 }
 
 impl Judge {
@@ -37,12 +39,14 @@ impl Judge {
     /// stream's time zero, which was `stream_start` by the wall clock.
     pub fn new(usual: Novelty, stream_start: SystemTime, source: &SourceInfo) -> Self {
         let since = stream_start.duration_since(UNIX_EPOCH).unwrap_or_default();
+        let own = usual.listenings();
         let mut judge = Judge {
             usual,
             stream_start_ms: since.as_millis() as u64,
             band: band(source, Duration::ZERO),
             band_before: None,
             listening: true,
+            own,
         };
         judge.usual.listen(judge.listening());
         judge
@@ -110,6 +114,7 @@ impl Judge {
     /// goes with it, and the app listens afresh from then.
     pub fn erase(&mut self, at: Duration) -> Listening {
         self.usual.clear();
+        self.own = 0;
         self.band.since = at;
         self.band_before = None;
         let listening = self.listening();
@@ -123,6 +128,14 @@ impl Judge {
             _ => self.band,
         };
         event.is_spike_of(band.center_hz, band.sample_rate)
+    }
+
+    /// The session's start was `delta_ms` off by the GPS's time: from now
+    /// on the wall clock is the one put right, and so is what this run
+    /// listened to. What it judged and learnt before stays as it was.
+    pub fn shift(&mut self, delta_ms: i64) {
+        self.stream_start_ms = self.stream_start_ms.saturating_add_signed(delta_ms);
+        self.usual.shift_listenings(self.own, delta_ms);
     }
 
     fn wall_ms(&self, stream: Duration) -> u64 {
@@ -282,6 +295,37 @@ mod tests {
         let tomorrow = AT_MS + 40 * 60_000 + DAY_MS;
         // 10 minutes before the sweep, 10 after it, within the hour around.
         assert_eq!(judge.usual.listened_ms(433.92e6, tomorrow), 1_200_000);
+    }
+
+    #[test]
+    fn with_its_clock_put_right_it_judges_by_the_right_time() {
+        // The session began by a clock a day behind.
+        let day = Duration::from_millis(DAY_MS);
+        let mut judge = Judge::new(yesterday(), at() - day, &source(433.92e6));
+        let mut before = [event(1_000, 433.425e6, 9e3)];
+        judge.judge(&mut before);
+        assert_eq!(before[0].novelty, Some(Verdict::Learning));
+        judge.shift(i64::try_from(DAY_MS).unwrap());
+        assert_eq!(judge.listening().from_ms, AT_MS);
+        // Heard yesterday at this time: usual.
+        let mut after = [event(2_000, 433.425e6, 9e3)];
+        judge.judge(&mut after);
+        assert_eq!(after[0].novelty, Some(Verdict::Usual));
+    }
+
+    #[test]
+    fn this_run_s_listening_moves_with_the_clock_and_no_more() {
+        let day = Duration::from_millis(DAY_MS);
+        let mut judge = Judge::new(yesterday(), at() - day, &source(433.92e6));
+        judge.until(ms(600_000));
+        judge.shift(i64::try_from(DAY_MS).unwrap());
+        judge.until(ms(1_200_000));
+        // From the time put right on for 20 minutes, not from a day
+        // before: before tomorrow, yesterday's hour and today's 20
+        // minutes (stretched over the day, 200 minutes would count).
+        let tomorrow = AT_MS + DAY_MS;
+        assert_eq!(judge.usual.listened_ms(433.92e6, tomorrow), 4_800_000);
+        assert_eq!(judge.usual.listened_ms(433.92e6, AT_MS), 3_600_000);
     }
 
     #[test]

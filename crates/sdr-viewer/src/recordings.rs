@@ -88,6 +88,12 @@ impl Recordings {
         }
     }
 
+    /// The stream's start was `delta_ms` off: the recordings begun after
+    /// are timed from it put right.
+    pub fn shift(&mut self, delta_ms: i64) {
+        self.started = (self.started).map(|started| sdr_gps::clock::shifted(started, delta_ms));
+    }
+
     /// Begins recording `id`: the stream from sample `first` on, of a
     /// band `width_hz` wide around `center_hz`, for `alert`.
     pub fn start(
@@ -368,6 +374,25 @@ mod tests {
         ] {
             assert!(meta.contains(part), "{part} is not in {meta}");
         }
+    }
+
+    #[test]
+    fn a_recording_begun_after_the_clock_was_put_right_is_named_by_it() {
+        let dir = TempDir::new("shifted");
+        // Begun by a clock an hour behind.
+        let behind = noon() - Duration::from_secs(3_600);
+        let mut recordings = Recordings::new(dir.0.clone(), Some(behind), 1_000_000);
+        recordings.shift(3_600_000);
+        recordings.start((0, 1_200_000), (434.2e6, 10e3), &alert(), &source());
+        recordings.samples(0, &tone(24_000));
+        let told = recordings.end(0);
+        let name = "20261112T120000.500Z_434.200MHz";
+        assert_eq!(
+            told,
+            Some(Told::Done(format!(
+                "alert recorded: {name} (0.0 s at 50.000 kS/s)"
+            )))
+        );
     }
 
     #[test]

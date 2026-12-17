@@ -102,6 +102,11 @@ pub fn keep_events(
                             store.band_until(band, wall(*until)).map_err(failed)?;
                         }
                     }
+                    // What is added after is timed from the session's
+                    // start put right, whenever it was detected.
+                    Told::Clock(delta_ms) => {
+                        store.shift_session(session, *delta_ms).map_err(failed)?;
+                    }
                 }
             }
             store.add_decoded(session, &decoded).map_err(failed)?;
@@ -377,6 +382,34 @@ mod tests {
         let starts: Vec<SystemTime> = kept.decoded.iter().map(|stored| stored.start).collect();
         assert_eq!(starts, [noon() - DAY / 24 + Duration::from_secs(1)]);
         assert_eq!(kept.decoded[0].message, tyre(1_000));
+        drop(kept.events);
+        kept.writer.join().unwrap();
+        assert!(notices.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_session_begun_by_a_clock_behind_is_put_right_with_what_it_kept() {
+        let dir = TempDir::new("clock");
+        let path = dir.0.join("events.db");
+        let (updates, notices) = sync_channel(8);
+        let behind = 8 * DAY;
+        let kept = keep_events(&path, &source(), noon() - behind, updates.clone()).unwrap();
+        let behind_ms = i64::try_from(behind.as_millis()).unwrap();
+        // What the GPS's time put right comes in order with the events.
+        let told = vec![
+            Told::Event(event(1_000, 20.0)),
+            Told::Decoded(tyre(1_500)),
+            Told::Clock(behind_ms),
+            Told::Event(event(3_000, 21.0)),
+        ];
+        kept.events.send(told).unwrap();
+        drop(kept.events);
+        kept.writer.join().unwrap();
+        let kept = keep_events(&path, &source(), noon() + DAY / 24, updates.clone()).unwrap();
+        let starts: Vec<SystemTime> = kept.history.iter().map(|stored| stored.start).collect();
+        let at = |ms| noon() + Duration::from_millis(ms);
+        assert_eq!(starts, [at(3_000), at(1_000)]);
+        assert_eq!(kept.decoded[0].start, at(1_500));
         drop(kept.events);
         kept.writer.join().unwrap();
         assert!(notices.try_recv().is_err());

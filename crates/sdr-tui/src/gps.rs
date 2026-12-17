@@ -81,12 +81,38 @@ pub fn format_metres(metres: f64) -> String {
     }
 }
 
+/// A span of time as long as it matters, rounded to its smaller unit:
+/// "8 d 2 h", "3 h 12 min", "4 min 10 s", "45 s".
+pub fn format_span(ms: u64) -> String {
+    let units = [
+        (86_400_000, "d"),
+        (3_600_000, "h"),
+        (60_000, "min"),
+        (1_000, "s"),
+    ];
+    let largest = units.iter().position(|&(unit, _)| ms >= unit).unwrap_or(3);
+    let (unit, name) = units[largest];
+    let Some(&(next, next_name)) = units.get(largest + 1) else {
+        return format!("{} {name}", (ms + unit / 2) / unit);
+    };
+    let rounded = (ms + next / 2) / next;
+    let (whole, more) = (rounded / (unit / next), rounded % (unit / next));
+    match more {
+        0 => format!("{whole} {name}"),
+        more => format!("{whole} {name} {more} {next_name}"),
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
 
     /// 2026-12-06 14:23:20 UTC.
     pub(crate) const NOW: u64 = 1_796_567_000;
+
+    /// The satellites' time of a `fix`, Unix milliseconds: a clock read
+    /// as it came that is right.
+    pub(crate) const GPS_MS: i64 = 1_796_567_000_000;
 
     pub(crate) const HERE: Place = Place {
         latitude: 32.81,
@@ -168,6 +194,19 @@ pub(crate) mod tests {
         assert_eq!(view.state(), Some(GpsState::Silent));
         view.on_update(fix(Mode::TwoD));
         assert_eq!(view.here(), Some(HERE));
+    }
+
+    #[test]
+    fn a_span_is_told_in_its_two_largest_units() {
+        let (minute, hour, day) = (60_000, 3_600_000, 86_400_000);
+        assert_eq!(format_span(8 * day + 2 * hour + 5 * minute), "8 d 2 h");
+        assert_eq!(format_span(2 * day), "2 d");
+        assert_eq!(format_span(3 * hour + 12 * minute + 9_000), "3 h 12 min");
+        assert_eq!(format_span(4 * minute + 10_400), "4 min 10 s");
+        assert_eq!(format_span(45_900), "46 s");
+        // gpsd's lag is no part of it: rounded to what is told.
+        assert_eq!(format_span(8 * day - 300), "8 d");
+        assert_eq!(format_span(2 * hour - 25_000), "2 h");
     }
 
     #[test]

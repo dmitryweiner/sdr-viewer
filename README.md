@@ -520,7 +520,16 @@ told nothing for 5 s; before that it says nothing. While there is a
 fix, the Meshtastic card measures a node's distance from it, and the
 decoders' screen tells how far an aircraft, a ship or an APRS station
 is right after its name (`DEMO1  1.1 km away  12000 ft …`). Without
-`gpsd` the app works as it does without a GPS. A snapshot asks `gpsd`
+`gpsd` the app works as it does without a GPS.
+
+A machine without a clock of its own, or a network, may start with the
+wrong time. The session's first fix holds the clock against the GPS's
+time: when they are more than 10 s apart the status line says so
+("this machine's clock is 8 d behind the GPS: the session's times are
+the GPS's"), and the session's times — its events and messages in the
+database, the log, the decoders' screen, saved samples — are the GPS's
+from then on, those before moved with them. The system's clock is not
+changed, and the Meshtastic pulse keeps the node's times. A snapshot asks `gpsd`
 only when given `--gps`, and waits up to 3 s for its fix:
 
 ```sh

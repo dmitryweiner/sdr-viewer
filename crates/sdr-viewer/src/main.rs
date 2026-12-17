@@ -243,7 +243,7 @@ fn interface(
                     Update::Sweep(range) => app.on_sweep(range),
                     Update::Decoder(update) => app.on_decoder(update),
                     Update::Gps(update) => {
-                        if !app.on_gps(update) {
+                        if !app.on_gps(update, mesh::unix_now_ms()) {
                             continue;
                         }
                     }
