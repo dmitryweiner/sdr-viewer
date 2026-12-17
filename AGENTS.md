@@ -244,7 +244,12 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-06 (afternoon) `sdr-viewer` there is PR #60's build
+  Since 2026-12-17 `sdr-viewer` there is PR #62's build (GPS: its
+  snapshots with `--gps localhost` told the AIS recording's ships'
+  distances and the generator's aircraft's, the status line `GPS 3D`);
+  PR #60's (`main` then) is `sdr-viewer.before-gps`. The GPS was
+  switched off after (`gps.sh off`).
+  Since 2026-12-06 (afternoon) `sdr-viewer` there was PR #60's build
   (sound: `heard.py` there heard the generator's station at 99.6 MHz —
   its tones at the Mac's levels — its pager at 166.35 MHz between
   silences, and `fm-101-g1.cu8`'s station, 7.5 s of sound in 7.5 s; the
@@ -965,6 +970,7 @@ Measured on the dev Mac (Apple Silicon), release build:
 | POCSAG on the CM4 (generator at `--center 166.35M`, 160×45, 15 s, PR #57's build and PR #58's side by side, twice) | screen 8 (`--keys 8`) **44–48%** of a core with multimon-ng, against 54–55% for #57's, which ran `rtl_433`'s window at 166.35 MHz; the spectrum (`--keys 1`) 53–61% against 65–66%. multimon-ng alone over 60 s of noise at 22 050 S/s, every POCSAG rate searching: 1.57 s, 2.6% of a core |
 | AIS on the CM4 (`air-162-60s.cu8` looped at `--center 162M`, 160×45, 15 s, PR #52's build and PR #53's side by side, twice) | screen 8 (`--keys 8`) **31%** of a core with AIS-catcher, against 41–43% for #52's, which ran `rtl_433`'s window at 162 MHz; the spectrum (`--keys 1`) 38–39% against 54–55%. AIS-catcher alone over the minute at 96 kS/s, unpaced: 1.8 s of a core for 60 s, 3%. The snapshot of the minute: 1.3 s on the Mac |
 | The ADS-B decoder on the CM4 (`bench-on-device.sh sdr-decode bench_adsb`, the demo at 1090 MHz, full clock) | **7.3 ns a sample = 1.7%** of a core at 2.4 MS/s: 45 at first, 23.6 with the first pulse looked at alone, 7.3 with powers instead of magnitudes in the search. On the Mac 1.4 ns. Live on the CM4 (generator, 160×45, 15 s, screen 8, twice): at `--center 1090M` **39%** of a core with ADS-B, against 50–51% for PR #50's build there, which ran `rtl_433`'s window at 1090 MHz and turned the phasors of carriers beyond the band; at 433.92 MHz 53–55% |
+| GPS on the CM4 (generator, 160×45, 15 s, PR #62's build with and without `--no-gps`, twice, the module's 3D fix through `gpsd`) | nothing measurable: the spectrum (`--keys 1`) 58–59% of a core against 58%, screen 8 (`--keys 8`) 50% against 50%. A snapshot of `air-162-60s.cu8` at `--center 162M --screen 8 --secs 60 --gps localhost` there told 25 ships' distances, the same as worked out apart from the app |
 | Static aarch64 binary from CI | 6.7 MB with ADS-B, AIS and APRS (and the generator's APRS sound, 38 kB); 6.4 MB with the `rtl_433` bridge; 6.0 MB with the novelty detector; 5.9 MB with the mesh's database; 5.7 MB with the mesh client; 5.3 MB with periodicity; 5.1 MB before (4.8 before the `toml` crate, 2.4 before SQLite) |
 
 Before phasors and the noise table the generator took 70% of a CM4 core:
