@@ -11,8 +11,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use sdr_decode::bridge::{Decoder, DecoderUpdate};
 use sdr_decode::{Device, Message, rds};
+use sdr_gps::Place;
 
 use crate::axis::TimeAxis;
+use crate::gps::format_metres;
 
 /// How far back each device's messages are kept.
 pub const HISTORY_S: u64 = 24 * 3600;
@@ -83,6 +85,8 @@ pub struct DecodersView {
     /// When the user erased the devices, Unix seconds: what began before
     /// and is told only now is let go.
     erased_at: u64,
+    /// Where we are, by the GPS: the distances are from here.
+    here: Option<Place>,
 }
 
 impl Default for DecodersView {
@@ -103,6 +107,7 @@ impl DecodersView {
             selected: None,
             kept: false,
             erased_at: 0,
+            here: None,
         }
     }
 
@@ -235,6 +240,15 @@ impl DecodersView {
     /// The wall clock, Unix seconds: where the right end of the ticks is.
     pub fn set_now(&mut self, now: u64) {
         self.axis.set_now(now);
+    }
+
+    /// Where we are, by the GPS, while it has a fix.
+    pub fn set_here(&mut self, here: Option<Place>) {
+        self.here = here;
+    }
+
+    pub fn here(&self) -> Option<Place> {
+        self.here
     }
 
     pub fn now(&self) -> u64 {
@@ -408,6 +422,16 @@ pub fn id_of(device: &Device) -> String {
 /// the check of its integrity left out. An aircraft's callsign, altitude
 /// and speed first, its place last.
 pub fn summary(fields: &[(String, String)]) -> String {
+    summary_from(fields, None)
+}
+
+/// The same, and with `here`, where the GPS puts us, how far the device
+/// is ("1.1 km away") before its place, when it told a whole one.
+pub fn summary_from(fields: &[(String, String)], here: Option<Place>) -> String {
+    let mut distance = here.zip(place_of(fields)).map(|(here, there)| {
+        let metres = sdr_gps::distance_m(here, there);
+        format!("{} away", format_metres(metres))
+    });
     let mut fields: Vec<&(String, String)> = fields.iter().collect();
     fields.sort_by_key(|(name, _)| {
         FIRST
@@ -416,44 +440,67 @@ pub fn summary(fields: &[(String, String)]) -> String {
             .unwrap_or(FIRST.len())
             + usize::from(PLACE.contains(&name.as_str())) * (FIRST.len() + 1)
     });
-    let parts = fields.into_iter().filter_map(|(name, value)| {
-        // In the feed alone: how it came, and what sent it.
-        if ["mic", "path", "system", "function", "baud"].contains(&name.as_str()) {
-            return None;
-        }
-        if name == "battery_ok" {
-            let state = if value == "0" { "low" } else { "ok" };
-            return Some(format!("batt {state}"));
-        }
-        if name == "humidity" {
-            return Some(format!("{value}%"));
-        }
-        if [
-            "flight",
-            "shipname",
-            "comment",
-            "ps",
-            "prog_type",
-            "radiotext",
-            "message",
-        ]
-        .contains(&name.as_str())
+    let mut parts = Vec::new();
+    for (name, value) in fields {
+        if PLACE.contains(&name.as_str())
+            && let Some(distance) = distance.take()
         {
-            return Some(value.clone());
+            parts.push(distance);
         }
-        if PLACE.contains(&name.as_str()) {
-            return Some(format!("{value}°"));
-        }
-        let unit = UNITS
-            .iter()
-            .find(|(suffix, _)| name.ends_with(suffix))
-            .map(|(_, unit)| *unit);
-        Some(match unit {
-            Some(unit) => format!("{value}{unit}"),
-            None => format!("{name} {value}"),
-        })
-    });
-    parts.collect::<Vec<_>>().join("  ")
+        parts.extend(part(name, value));
+    }
+    parts.join("  ")
+}
+
+/// Where a device's fields put it: both a latitude and a longitude.
+fn place_of(fields: &[(String, String)]) -> Option<Place> {
+    let degrees = |wanted: &str| {
+        let (_, value) = fields.iter().find(|(name, _)| name == wanted)?;
+        value.parse().ok()
+    };
+    Some(Place {
+        latitude: degrees("latitude")?,
+        longitude: degrees("longitude")?,
+    })
+}
+
+/// A field as a summary tells it; None for one it leaves out.
+fn part(name: &str, value: &str) -> Option<String> {
+    // In the feed alone: how it came, and what sent it.
+    if ["mic", "path", "system", "function", "baud"].contains(&name) {
+        return None;
+    }
+    if name == "battery_ok" {
+        let state = if value == "0" { "low" } else { "ok" };
+        return Some(format!("batt {state}"));
+    }
+    if name == "humidity" {
+        return Some(format!("{value}%"));
+    }
+    if [
+        "flight",
+        "shipname",
+        "comment",
+        "ps",
+        "prog_type",
+        "radiotext",
+        "message",
+    ]
+    .contains(&name)
+    {
+        return Some(value.to_string());
+    }
+    if PLACE.contains(&name) {
+        return Some(format!("{value}°"));
+    }
+    let unit = UNITS
+        .iter()
+        .find(|(suffix, _)| name.ends_with(suffix))
+        .map(|(_, unit)| *unit);
+    Some(match unit {
+        Some(unit) => format!("{value}{unit}"),
+        None => format!("{name} {value}"),
+    })
 }
 
 /// An aircraft's, a ship's and an APRS station's fields that lead a
@@ -872,6 +919,36 @@ pub(crate) mod tests {
             summary(&said),
             "ILAN I  12.5 kt  68.2°  70°  callsign 4XJA  status Under way using engine  32.82791°  34.99827°"
         );
+    }
+
+    #[test]
+    fn with_a_fix_of_our_own_a_summary_tells_how_far_before_the_place() {
+        let fields = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+            (list.iter())
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect()
+        };
+        let here = Place {
+            latitude: 32.81,
+            longitude: 34.99,
+        };
+        let ship = fields(&[
+            ("latitude", "32.82"),
+            ("shipname", "ILAN I"),
+            ("longitude", "34.99"),
+            ("speed_kt", "12.5"),
+        ]);
+        assert_eq!(
+            summary_from(&ship, Some(here)),
+            "ILAN I  12.5 kt  1.1 km away  32.82°  34.99°"
+        );
+        assert_eq!(summary_from(&ship, None), summary(&ship));
+        assert_eq!(summary(&ship), "ILAN I  12.5 kt  32.82°  34.99°");
+        // Half a place, or none, is nowhere to measure to.
+        let half = fields(&[("altitude_ft", "35000"), ("latitude", "32.82")]);
+        assert_eq!(summary_from(&half, Some(here)), "35000 ft  32.82°");
+        let remote = fields(&[("cmd", "97")]);
+        assert_eq!(summary_from(&remote, Some(here)), "cmd 97");
     }
 
     #[test]

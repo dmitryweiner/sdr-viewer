@@ -20,7 +20,7 @@ use sdr_decode::window::WIDTH_HZ;
 
 use crate::axis_ui;
 use crate::channels::format_ago;
-use crate::decoders::{DecodersView, DeviceRow, Link, id_of, summary};
+use crate::decoders::{DecodersView, DeviceRow, Link, id_of, summary_from};
 use crate::spectrum::BARS;
 
 /// Columns for the model and the id: "LaCrosse-TX141THBv2 636021575" and
@@ -264,11 +264,15 @@ fn draw_row(
     let ago = format_ago(Duration::from_secs(
         view.now().saturating_sub(row.last_heard),
     ));
-    let said: String = format!("{}{}", tyres(row).trim_start(), summary(&row.said))
-        .trim_start()
-        .chars()
-        .take(usize::from(values))
-        .collect();
+    let said: String = format!(
+        "{}{}",
+        tyres(row).trim_start(),
+        summary_from(&row.said, view.here())
+    )
+    .trim_start()
+    .chars()
+    .take(usize::from(values))
+    .collect();
     let figures = Line::from(vec![
         Span::raw(format!(" {ago:>6} {:>5} ", view.messages(row))),
         Span::raw(said),

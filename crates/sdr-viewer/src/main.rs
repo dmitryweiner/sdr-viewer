@@ -5,6 +5,7 @@ mod channels;
 mod cli;
 mod decode;
 mod fragment;
+mod gps;
 mod jobs;
 mod judge;
 mod keep;
@@ -161,6 +162,10 @@ fn run(args: &cli::Args) -> Result<ExitCode, String> {
         // The client keeps nothing itself: it is not waited for at the end.
         mesh::start(addr, updates_tx.clone(), Arc::clone(&stop));
     }
+    // Where we are, for the distances; nor is the GPS's client.
+    if let Some(addr) = cli::gps_addr(args) {
+        gps::start(addr, updates_tx.clone(), Arc::clone(&stop));
+    }
     drop(updates_tx);
 
     let result = interface(
@@ -236,6 +241,7 @@ fn interface(
                     Update::Hops(hops) => app.on_hops(hops),
                     Update::Sweep(range) => app.on_sweep(range),
                     Update::Decoder(update) => app.on_decoder(update),
+                    Update::Gps(update) => app.on_gps(update),
                     Update::Mesh(update) => {
                         if kept_mesh.is_some() {
                             told.push(MeshKept::told(mesh::unix_now(), update.clone()));

@@ -11,12 +11,14 @@ use sdr_decode::window;
 use sdr_detect::alert::DEFAULT_MIN_ABOVE_DB;
 use sdr_detect::channel::MIN_WIDTH_HZ;
 use sdr_detect::{Alert, DensityMap, Event, Levels, Rule};
+use sdr_gps::GpsUpdate;
 use sdr_mesh::update::MeshUpdate;
 
 use crate::alerts::AlertsView;
 use crate::channels::ChannelsView;
 use crate::decoders::{self, DecodersView};
 use crate::fragment::{Fragment, Picture};
+use crate::gps::GpsView;
 use crate::log::LogView;
 use crate::mesh::{Link, MeshView};
 use crate::panorama::{PanoramaView, parse_range, step_range};
@@ -183,6 +185,8 @@ pub struct App {
     pub mesh: MeshView,
     /// What `rtl_433` decoded; `Link::Off` without it.
     pub decoders: DecodersView,
+    /// Where we are, as `gpsd` told.
+    pub gps: GpsView,
     /// The alerts the rules gave, for the status line.
     pub alerts: AlertsView,
     /// The range of delays chosen on the periodicity screen, of
@@ -252,6 +256,7 @@ impl App {
             channels: ChannelsView::default(),
             mesh: MeshView::new(Link::Off),
             decoders: DecodersView::default(),
+            gps: GpsView::default(),
             alerts: AlertsView::default(),
             delays: None,
             density: None,
@@ -350,6 +355,21 @@ impl App {
     pub fn set_wall_clock(&mut self, unix_s: u64) {
         self.mesh.set_now(unix_s);
         self.decoders.set_now(unix_s);
+        self.gps.set_now(unix_s);
+        self.spread_here();
+    }
+
+    /// What `gpsd` told: where we are, for the distances.
+    pub fn on_gps(&mut self, update: GpsUpdate) {
+        self.gps.on_update(update);
+        self.spread_here();
+    }
+
+    /// The distances are from where the GPS last put us, while it is fresh.
+    fn spread_here(&mut self) {
+        let here = self.gps.here();
+        self.mesh.set_here(here);
+        self.decoders.set_here(here);
     }
 
     /// Takes the density as of the latest frame; like the spectrum, the

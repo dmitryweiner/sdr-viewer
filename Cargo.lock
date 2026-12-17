@@ -1879,6 +1879,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sdr-gps"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "sdr-mesh"
 version = "0.1.0"
 dependencies = [
@@ -1918,6 +1925,7 @@ dependencies = [
  "sdr-decode",
  "sdr-detect",
  "sdr-dsp",
+ "sdr-gps",
  "sdr-mesh",
 ]
 
@@ -1932,6 +1940,7 @@ dependencies = [
  "sdr-decode",
  "sdr-detect",
  "sdr-dsp",
+ "sdr-gps",
  "sdr-mesh",
  "sdr-rtl",
  "sdr-store",

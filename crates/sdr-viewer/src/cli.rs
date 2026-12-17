@@ -129,6 +129,22 @@ pub struct Args {
     )]
     pub mesh: Option<String>,
 
+    /// Where gpsd is: this machine's by default. While the GPS has a fix
+    /// the status line tells it, and the Meshtastic card and the
+    /// decoders' screen the distances from it; without gpsd or a fix the
+    /// app goes on as it is.
+    #[arg(
+        long,
+        value_name = "HOST[:PORT]",
+        default_value = "localhost",
+        conflicts_with = "no_gps"
+    )]
+    pub gps: String,
+
+    /// Ask no gpsd.
+    #[arg(long)]
+    pub no_gps: bool,
+
     /// Run no rtl_433: without it, rtl_433 (when installed) decodes a
     /// 250 kHz window of the band received, for the decoders' screen.
     /// ADS-B is decoded anyway, tuned to 1090 MHz.
@@ -167,6 +183,11 @@ pub fn frequencies(args: &Args) -> Frequencies {
         pager_hz: args.pocsag,
         window_hz: args.rtl433,
     }
+}
+
+/// Where gpsd is asked, if anywhere: not for a snapshot.
+pub fn gps_addr(args: &Args) -> Option<String> {
+    (!args.no_gps && args.snapshot.is_none()).then(|| sdr_gps::client::with_port(&args.gps))
 }
 
 /// Whether there is to be a source of samples: not for the mesh alone.
@@ -600,6 +621,24 @@ mod tests {
         let source = open_source(&args(&["--rate", "1M", "--center", "144.8M"]), true).unwrap();
         assert_eq!(source.info().sample_rate, 1_000_000);
         assert_eq!(source.info().center_hz, 144_800_000.0);
+    }
+
+    #[test]
+    fn gpsd_is_this_machine_s_unless_told_otherwise_and_none_for_a_snapshot() {
+        let addr = |list: &[&str]| gps_addr(&args(list));
+        assert_eq!(addr(&[]).as_deref(), Some("localhost:2947"));
+        assert_eq!(addr(&["--mesh"]).as_deref(), Some("localhost:2947"));
+        assert_eq!(
+            addr(&["--gps", "192.168.1.246"]).as_deref(),
+            Some("192.168.1.246:2947")
+        );
+        assert_eq!(addr(&["--gps", "gps:2948"]).as_deref(), Some("gps:2948"));
+        assert_eq!(addr(&["--no-gps"]), None);
+        assert_eq!(addr(&["--snapshot", "80x24"]), None);
+        let parse = |list: &[&str]| {
+            Args::try_parse_from(std::iter::once("sdr-viewer").chain(list.iter().copied()))
+        };
+        assert!(parse(&["--gps", "gps", "--no-gps"]).is_err());
     }
 
     #[test]
