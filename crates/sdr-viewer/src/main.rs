@@ -104,6 +104,7 @@ fn run(args: &cli::Args) -> Result<ExitCode, String> {
             (
                 bridge::spawn_decoders(!args.no_rtl433),
                 cli::frequencies(args),
+                cli::gps_addr(args),
             ),
         )
         .map_err(|err| err.to_string())?;

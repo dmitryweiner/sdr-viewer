@@ -519,8 +519,13 @@ fix of seven satellites —, `GPS no fix`, or `GPS silent` when it has
 told nothing for 5 s; before that it says nothing. While there is a
 fix, the Meshtastic card measures a node's distance from it, and the
 decoders' screen tells how far an aircraft, a ship or an APRS station
-is (`1.1 km away`) before its position. Without `gpsd` the app works as
-it does without a GPS.
+is right after its name (`DEMO1  1.1 km away  12000 ft …`). Without
+`gpsd` the app works as it does without a GPS. A snapshot asks `gpsd`
+only when given `--gps`, and waits up to 3 s for its fix:
+
+```sh
+sdr-viewer --center 1090M --snapshot 160x45 --screen 8 --secs 5 --gps localhost
+```
 
 ### Saving an event's samples
 

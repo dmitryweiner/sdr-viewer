@@ -3,6 +3,8 @@
 //! signals and the detector's events. For looking at a recording from a script or over SSH.
 
 use std::fmt::Write;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -12,6 +14,8 @@ use sdr_core::{Iq, Source, SourceInfo, SpectrumFrame};
 use sdr_decode::Message;
 use sdr_decode::bridge::{self, DecoderUpdate, Feed, Frequencies, Spawn};
 use sdr_detect::{Alert, Channel, Event, Rule};
+use sdr_gps::GpsUpdate;
+use sdr_gps::client::{self as gps_client, Timing};
 use sdr_tui::alerts::AlertsView;
 use sdr_tui::channels::ChannelsView;
 use sdr_tui::decoders::{self, DecodersView};
@@ -34,6 +38,10 @@ const MAX_MESSAGES: usize = 40;
 /// Pieces of samples between the snapshot and the decoders' bridge.
 const DECODER_DEPTH: usize = 64;
 
+/// How long from its start a snapshot waits for `gpsd`'s fix and
+/// satellites: it tells them once a second.
+const GPS_WAIT: Duration = Duration::from_secs(3);
+
 pub fn run(
     mut source: impl Source,
     (width, height): (u16, u16),
@@ -41,8 +49,11 @@ pub fn run(
     screen: Screen,
     (channels, rules): (Vec<Channel>, Vec<Rule>),
     sweep: Option<(f64, f64)>,
-    decoders: (Spawn, Frequencies),
+    (spawn, frequencies, gps): (Spawn, Frequencies, Option<String>),
 ) -> Result<String, String> {
+    let decoders = (spawn, frequencies);
+    // gpsd, when asked for, all the while the samples are read.
+    let watching = gps.map(Watching::start);
     let info = source.info();
     let mut app = App::new(info.clone());
     app.screen = screen;
@@ -120,6 +131,12 @@ pub fn run(
             .iter()
             .for_each(|update| app.on_decoder(update.clone()));
     }
+    // After the clock the decoders' screen is on: the fix is of now.
+    if let Some(watching) = watching {
+        watching.finish().into_iter().for_each(|update| {
+            app.on_gps(update);
+        });
+    }
 
     let mut text = ui::render_text(&app, width, height);
     let seconds = seen as f64 / f64::from(info.sample_rate);
@@ -167,6 +184,55 @@ pub fn run(
         write_messages(&mut text, updates, &all);
     }
     Ok(text)
+}
+
+/// `gpsd`'s client for a snapshot: what it tells, kept until the end.
+struct Watching {
+    told: Receiver<GpsUpdate>,
+    stop: Arc<AtomicBool>,
+    thread: JoinHandle<()>,
+    started: Instant,
+}
+
+impl Watching {
+    fn start(addr: String) -> Self {
+        let (tell, told) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                let sink = |update| tell.send(update).is_ok();
+                gps_client::run(&addr, gps_client::tcp, sink, &stop, &Timing::default());
+            })
+        };
+        Watching {
+            told,
+            stop,
+            thread,
+            started: Instant::now(),
+        }
+    }
+
+    /// What `gpsd` told, after a fix and the satellites came, or
+    /// `GPS_WAIT` from the start passed.
+    fn finish(self) -> Vec<GpsUpdate> {
+        let deadline = self.started + GPS_WAIT;
+        let mut told = Vec::new();
+        let (mut fix, mut sky) = (false, false);
+        while !(fix && sky) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let Ok(update) = self.told.recv_timeout(left) else {
+                break;
+            };
+            fix |= matches!(update, GpsUpdate::Fix(_));
+            sky |= matches!(update, GpsUpdate::Sky(_));
+            told.push(update);
+        }
+        self.stop.store(true, Ordering::Relaxed);
+        drop(self.told);
+        let _ = self.thread.join();
+        told
+    }
 }
 
 /// The decoders' bridge for a snapshot: every sample handed over.
@@ -748,15 +814,15 @@ mod tests {
     }
 
     /// No `rtl_433`, no AIS-catcher: ADS-B alone.
-    fn no_decoders() -> (Spawn, Frequencies) {
-        (Box::new(|_| None), Frequencies::default())
+    fn no_decoders() -> (Spawn, Frequencies, Option<String>) {
+        (Box::new(|_| None), Frequencies::default(), None)
     }
 
     /// A decoder of its own: reads what it is given and tells one
     /// message, half a second into it.
-    fn fake_rtl433() -> (Spawn, Frequencies) {
+    fn fake_rtl433() -> (Spawn, Frequencies, Option<String>) {
         let line = r#"{\"time\" : \"@0.5s\", \"model\" : \"Generic-Remote\", \"id\" : 23100, \"cmd\" : 97, \"freq\" : 433.951, \"rssi\" : -48.3}"#;
-        (fake_decoder(line), Frequencies::default())
+        (fake_decoder(line), Frequencies::default(), None)
     }
 
     /// The same telling `line`, quoted for `sh`.
@@ -787,7 +853,7 @@ mod tests {
             Screen::Decoders,
             (Vec::new(), Vec::new()),
             None,
-            (fake_decoder(line), Frequencies::default()),
+            (fake_decoder(line), Frequencies::default(), None),
         )
         .unwrap();
         assert!(
@@ -839,6 +905,46 @@ mod tests {
         .unwrap();
         assert!(text.contains("rtl_433 is off"), "{text}");
         assert!(text.contains("Decoded 0 messages."), "{text}");
+    }
+
+    #[test]
+    fn a_snapshot_asked_for_the_gps_tells_it_and_the_distances() {
+        use std::io::Write as _;
+        // A gpsd of its own, at a fix some 1.1 km from the generator's
+        // aircraft; each connection gets the reports and is closed.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        std::thread::spawn(move || {
+            for mut client in listener.incoming().flatten() {
+                let reports = concat!(
+                    r#"{"class":"TPV","mode":3,"lat":32.81,"lon":35.0,"altMSL":100.0}"#,
+                    "\n",
+                    r#"{"class":"SKY","nSat":11,"uSat":7}"#,
+                    "\n"
+                );
+                let _ = client.write_all(reports.as_bytes());
+            }
+        });
+        let mut generator = Generator::new(GeneratorConfig::demo());
+        generator.tune(1090e6).unwrap();
+        let (spawn, frequencies, _) = no_decoders();
+        let text = run(
+            generator,
+            (160, 30),
+            5.0,
+            Screen::Decoders,
+            (Vec::new(), Vec::new()),
+            None,
+            (spawn, frequencies, Some(addr)),
+        )
+        .unwrap();
+        let screen: Vec<&str> = text.lines().take(30).collect();
+        let row = screen
+            .iter()
+            .find(|line| line.starts_with("ADS-B"))
+            .unwrap();
+        assert!(row.contains("DEMO1  1.1 km away  12000 ft"), "{text}");
+        assert!(screen[29].contains("│ GPS 3D·7"), "{text}");
     }
 
     #[test]

@@ -1548,7 +1548,7 @@ mod tests {
         app.set_wall_clock(NOON + 200);
         app.on_gps(fix(Mode::ThreeD));
         assert!(
-            row(&app).ends_with("ILAN I  12.5 kt  1.1 km away  32."),
+            row(&app).ends_with("ILAN I  1.1 km away  12.5 kt  32."),
             "{}",
             row(&app)
         );

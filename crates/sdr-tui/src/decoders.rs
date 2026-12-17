@@ -426,7 +426,8 @@ pub fn summary(fields: &[(String, String)]) -> String {
 }
 
 /// The same, and with `here`, where the GPS puts us, how far the device
-/// is ("1.1 km away") before its place, when it told a whole one.
+/// is ("1.1 km away"), when it told a whole place: after its name, before
+/// all else, which the row may cut short.
 pub fn summary_from(fields: &[(String, String)], here: Option<Place>) -> String {
     let mut distance = here.zip(place_of(fields)).map(|(here, there)| {
         let metres = sdr_gps::distance_m(here, there);
@@ -442,13 +443,14 @@ pub fn summary_from(fields: &[(String, String)], here: Option<Place>) -> String 
     });
     let mut parts = Vec::new();
     for (name, value) in fields {
-        if PLACE.contains(&name.as_str())
+        if !NAMES.contains(&name.as_str())
             && let Some(distance) = distance.take()
         {
             parts.push(distance);
         }
         parts.extend(part(name, value));
     }
+    parts.extend(distance);
     parts.join("  ")
 }
 
@@ -517,6 +519,9 @@ const FIRST: [&str; 10] = [
     "heading_deg",
     "altitude_m",
 ];
+
+/// Of those, the names, which the distance follows.
+const NAMES: [&str; 2] = ["flight", "shipname"];
 
 /// And where it is, which ends one.
 const PLACE: [&str; 2] = ["latitude", "longitude"];
@@ -922,7 +927,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn with_a_fix_of_our_own_a_summary_tells_how_far_before_the_place() {
+    fn with_a_fix_of_our_own_a_summary_tells_how_far_after_the_name() {
         let fields = |list: &[(&str, &str)]| -> Vec<(String, String)> {
             (list.iter())
                 .map(|(name, value)| (name.to_string(), value.to_string()))
@@ -940,7 +945,17 @@ pub(crate) mod tests {
         ]);
         assert_eq!(
             summary_from(&ship, Some(here)),
-            "ILAN I  12.5 kt  1.1 km away  32.82°  34.99°"
+            "ILAN I  1.1 km away  12.5 kt  32.82°  34.99°"
+        );
+        // Without a name it leads.
+        let nameless = &ship[..1]
+            .iter()
+            .chain(&ship[2..])
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            summary_from(nameless, Some(here)),
+            "1.1 km away  12.5 kt  32.82°  34.99°"
         );
         assert_eq!(summary_from(&ship, None), summary(&ship));
         assert_eq!(summary(&ship), "ILAN I  12.5 kt  32.82°  34.99°");
