@@ -253,7 +253,8 @@ The card counts a node's packets in the last 24 hours, or since `m`, and
 tells what the node last told of itself: its battery (or "powered"),
 voltage, how busy the channel is and its own airtime; where it is (to
 the metre or, when its sender rounded it, "±365 m"), and how far that is
-from where the node itself is, when it has told that.
+from us while the GPS has a fix (see GPS below), else from where the
+node itself is, when it has told that.
 Under the list are the last texts of every channel the node reads, the
 newest last — those of the last week in the database too:
 `09:59  HG1 → all · MediumFast  the gate is open`. While a node is
@@ -411,8 +412,8 @@ S extended squitters reads the whole band, and `rtl_433` is silent
 there. A row an aircraft, by its address (`738de0`), says what its
 frames told, each as last told: the callsign, the barometric altitude,
 the speed and track over the ground (or the airspeed and heading), the
-climb, and the position, from an even and an odd frame within 10 s. No
-distance yet: the app's own position comes with GPS. The messages are
+climb, and the position, from an even and an odd frame within 10 s, and
+how far it is while the GPS has a fix (see GPS below). The messages are
 kept like `rtl_433`'s. ADS-B is decoded with `--no-rtl433` too. The
 generator has an aircraft at 1090 MHz, `DEMO1`, four frames a second:
 
@@ -507,6 +508,19 @@ sdr-viewer fm-101.cu8 --rate 2.4M --center 101M --snapshot 160x45 --screen 8 --s
 The generator has two stations: `SDR DEMO` at 99.6 MHz with a
 RadioText and `SDR NEWS` at 100.4 MHz with its name alone
 (`--center 100M`).
+
+### GPS
+
+The app asks `gpsd` on the same machine for where it is
+(`--gps HOST[:PORT]` another one, `--no-gps` none), and asks again every
+5 s while there is none: start `gpsd`, or power the GPS, whenever you
+like. Once it has told a fix, the status line says `GPS 3D·7` — a 3D
+fix of seven satellites —, `GPS no fix`, or `GPS silent` when it has
+told nothing for 5 s; before that it says nothing. While there is a
+fix, the Meshtastic card measures a node's distance from it, and the
+decoders' screen tells how far an aircraft, a ship or an APRS station
+is (`1.1 km away`) before its position. Without `gpsd` the app works as
+it does without a GPS.
 
 ### Saving an event's samples
 
