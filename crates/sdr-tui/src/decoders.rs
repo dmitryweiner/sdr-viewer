@@ -242,6 +242,28 @@ impl DecodersView {
         self.axis.set_now(now);
     }
 
+    /// The stream's start was `delta_ms` off by the wall clock: it is
+    /// put right, and so are the times of this run's messages — those
+    /// from its start on, by the clock it began with; earlier runs' were
+    /// kept before it.
+    pub fn shift_clock(&mut self, delta_ms: i64) {
+        let from = self.stream_start_s as u64;
+        let moved = |at: u64| match at >= from {
+            true => at.saturating_add_signed(delta_ms / 1_000),
+            false => at,
+        };
+        for row in &mut self.devices {
+            row.times.iter_mut().for_each(|time| *time = moved(*time));
+            row.times.make_contiguous().sort_unstable();
+            let newest = row.times.back().copied().unwrap_or(0);
+            row.last_heard = moved(row.last_heard).max(newest);
+        }
+        self.feed.iter_mut().for_each(|(at, _)| *at = moved(*at));
+        (self.feed.make_contiguous()).sort_by_key(|(at, _)| *at);
+        self.erased_at = moved(self.erased_at);
+        self.stream_start_s += delta_ms as f64 / 1_000.0;
+    }
+
     /// Where we are, by the GPS, while it has a fix.
     pub fn set_here(&mut self, here: Option<Place>) {
         self.here = here;
@@ -592,6 +614,30 @@ pub(crate) mod tests {
 
     fn told(view: &mut DecodersView, message: Message) {
         view.on_update(DecoderUpdate::Message(message));
+    }
+
+    #[test]
+    fn this_run_s_messages_move_with_the_clock_and_earlier_runs_stay() {
+        let mut view = view(0);
+        // This run began by a clock an hour behind.
+        view.set_stream_start(UNIX_EPOCH + Duration::from_secs(NOON - 3_600));
+        let earlier = UNIX_EPOCH + Duration::from_secs(NOON - 7_200);
+        view.load_history([(earlier, message("Toyota", "d7ee1819", 0.0, &[]))]);
+        told(&mut view, message("Acurite-Tower", "3821", 10.0, &[]));
+        told(&mut view, message("Toyota", "d7ee1819", 30.0, &[]));
+        view.shift_clock(3_600_000);
+        view.set_now(NOON + 60);
+        let feed = view.feed(5);
+        let times: Vec<i64> = feed
+            .iter()
+            .map(|(at, _)| *at as i64 - NOON as i64)
+            .collect();
+        assert_eq!(times, [30, 10, -7_200]);
+        let heard: Vec<u64> = view.rows().iter().map(|row| row.last_heard).collect();
+        assert_eq!(heard, [NOON + 30, NOON + 10]);
+        // What comes is on the clock put right.
+        told(&mut view, message("Acurite-Tower", "3821", 40.0, &[]));
+        assert_eq!(view.feed(1)[0].0, NOON + 40);
     }
 
     #[test]

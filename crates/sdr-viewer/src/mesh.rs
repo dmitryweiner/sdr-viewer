@@ -27,6 +27,14 @@ pub fn unix_now() -> u64 {
     since.map_or(0, |since| since.as_secs())
 }
 
+/// The same in milliseconds: the GPS's time is held against it.
+pub fn unix_now_ms() -> i64 {
+    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    since.map_or(0, |since| {
+        i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+    })
+}
+
 /// The interface's view of the node at `addr` before it has answered, its
 /// clock in the local time (`utc_offset_s`).
 pub fn view(addr: &str, utc_offset_s: i32) -> MeshView {

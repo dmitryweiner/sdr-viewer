@@ -119,6 +119,8 @@ pub fn run(
     app.status.clipped = clipped as f64 / seen.max(1) as f64;
     app.status.lost = source.lost_samples();
     let decoded = decoding.map(Decoding::finish);
+    // The decoders' screen's wall clock, Unix seconds.
+    let mut wall = None;
     if let Some(updates) = &decoded {
         app.decoders = DecodersView::new(decoders::Link::Starting);
         app.decoders
@@ -126,16 +128,22 @@ pub fn run(
         app.decoders.set_stream_start(started);
         let start_s = started.duration_since(UNIX_EPOCH).unwrap_or_default();
         let seconds = seen as f64 / f64::from(info.sample_rate);
-        app.set_wall_clock((start_s.as_secs_f64() + seconds) as u64);
+        wall = Some((start_s.as_secs_f64() + seconds) as u64);
+        app.set_wall_clock(wall.unwrap_or_default());
         updates
             .iter()
             .for_each(|update| app.on_decoder(update.clone()));
     }
     // After the clock the decoders' screen is on: the fix is of now.
     if let Some(watching) = watching {
+        let now_ms = crate::mesh::unix_now_ms();
         watching.finish().into_iter().for_each(|update| {
-            app.on_gps(update);
+            app.on_gps(update, now_ms);
         });
+        // As the GPS's time may have put it right.
+        if let Some(wall) = wall {
+            app.set_wall_clock(wall);
+        }
     }
 
     let mut text = ui::render_text(&app, width, height);

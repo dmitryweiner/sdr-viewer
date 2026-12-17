@@ -88,6 +88,10 @@ pub enum Kept {
     Decoded(sdr_decode::Message),
     /// The user erased the decoders' messages: delete those kept.
     EraseDecoded,
+    /// The session's start was this many milliseconds off by the GPS's
+    /// time: move what was kept of it, and time what comes from it put
+    /// right.
+    Clock(i64),
 }
 
 /// Work on an event's samples that is not the reader's to do.
@@ -99,6 +103,9 @@ pub enum Job {
     Picture(Cut),
     /// A step of recording on an alert.
     Record(Record),
+    /// The stream's start was this many milliseconds off by the GPS's
+    /// time: what is saved or recorded after is timed from it put right.
+    Clock(i64),
 }
 
 /// A step of recording on an alert (see `record::Step`), with the
@@ -307,6 +314,18 @@ pub fn run(
                 // the store before go, those after stay.
                 Command::EraseDecoded => {
                     tell(vec![Kept::EraseDecoded]);
+                    Ok(None)
+                }
+                // In order with the events: the store moves what it kept
+                // of the session before what comes after.
+                Command::Clock(delta_ms) => {
+                    if let Some(judge) = &mut judge {
+                        judge.shift(delta_ms);
+                    }
+                    tell(vec![Kept::Clock(delta_ms)]);
+                    if let Some(jobs) = &jobs {
+                        let _ = jobs.send(Job::Clock(delta_ms));
+                    }
                     Ok(None)
                 }
                 Command::AddRule(rule) => {
@@ -1194,6 +1213,39 @@ mod tests {
     }
 
     #[test]
+    fn a_clock_put_right_reaches_the_store_and_the_worker_in_order() {
+        const DAY: i64 = 86_400_000;
+        let (tx, _rx) = sync_channel(1024);
+        let (command_tx, command_rx) = channel();
+        let (store_tx, store_rx) = channel();
+        let (job_tx, job_rx) = channel();
+        command_tx.send(Command::Clock(DAY)).unwrap();
+        command_tx.send(Command::Tune(434.0e6)).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let sinks = Sinks {
+            judge: Some(judge()),
+            jobs: Some(job_tx),
+            ..events_to(store_tx)
+        };
+        run(Brief(demo().0, 1), tx, command_rx, stop, sinks);
+        let stored: Vec<Kept> = store_rx.iter().flatten().collect();
+        let band = |from_ms, low_hz, high_hz| {
+            Kept::Band(Listening {
+                from_ms,
+                until_ms: from_ms,
+                low_hz,
+                high_hz,
+            })
+        };
+        assert_eq!(stored[0], band(AT_MS, 432.72e6, 435.12e6));
+        assert_eq!(stored[1], Kept::Clock(DAY));
+        // The band after the retune is listened to by the clock put right.
+        let after = AT_MS + DAY as u64;
+        assert_eq!(stored[2], band(after, 432.8e6, 435.2e6));
+        assert_eq!(job_rx.try_iter().collect::<Vec<_>>(), [Job::Clock(DAY)]);
+    }
+
+    #[test]
     fn erasing_reaches_the_store_before_the_events_that_end_after_it() {
         let (tx, rx) = sync_channel(1024);
         let (command_tx, command_rx) = channel();
@@ -1511,7 +1563,7 @@ mod tests {
         let (jobs, updates) = jobs(ring_s, asks);
         let cuts = jobs.into_iter().map(|job| match job {
             Job::Save(cut) => cut,
-            Job::Picture(_) | Job::Record(_) => panic!("{job:?}"),
+            Job::Picture(_) | Job::Record(_) | Job::Clock(_) => panic!("{job:?}"),
         });
         let notices = updates.into_iter().filter_map(|update| match update {
             Update::Notice(notice) => Some(notice),
@@ -1670,7 +1722,7 @@ mod tests {
             .try_iter()
             .map(|job| match job {
                 Job::Picture(cut) | Job::Save(cut) => (cut.first_sample, cut.samples.len()),
-                Job::Record(_) => panic!("{job:?}"),
+                Job::Record(_) | Job::Clock(_) => panic!("{job:?}"),
             })
             .collect();
         assert_eq!(lengths, [(9, 30), (9, 82)]);

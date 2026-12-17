@@ -185,6 +185,26 @@ impl Store {
         Ok(())
     }
 
+    /// The `session`'s start was `delta_ms` off: its start, and the
+    /// times of what it kept — events, the decoders' messages, the bands
+    /// listened to — are moved by as much, all or none. What it keeps
+    /// after is timed from the start put right.
+    pub fn shift_session(&mut self, session: SessionId, delta_ms: i64) -> Result<(), StoreError> {
+        let transaction = self.connection.transaction()?;
+        for update in [
+            "UPDATE sessions SET started_unix_ms = started_unix_ms + ?2 WHERE id = ?1",
+            "UPDATE events SET start_unix_ms = start_unix_ms + ?2 WHERE session_id = ?1",
+            "UPDATE decoded SET start_unix_ms = start_unix_ms + ?2 WHERE session_id = ?1",
+            "UPDATE listened SET from_unix_ms = from_unix_ms + ?2,
+                                 until_unix_ms = until_unix_ms + ?2
+             WHERE session_id = ?1",
+        ] {
+            transaction.execute(update, params![session.0, delta_ms])?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// How many events there are in all.
     pub fn count(&self) -> Result<u64, StoreError> {
         let count: i64 = self
@@ -393,6 +413,56 @@ mod tests {
             .collect();
         assert_eq!(above, [20.0, 11.0]);
         assert_eq!(got[1].session, morning);
+    }
+
+    #[test]
+    fn a_session_s_start_put_right_moves_what_it_kept_and_what_comes_after() {
+        let mut store = Store::in_memory().unwrap();
+        let hour = Duration::from_secs(3600);
+        let before = store.begin_session(noon() - hour, &source()).unwrap();
+        store.add_events(before, &[event(1_000, 10.0)]).unwrap();
+        // This one began by a clock eight days behind.
+        let behind = Duration::from_secs(8 * 24 * 3600);
+        let session = store.begin_session(noon() - behind, &source()).unwrap();
+        store.add_events(session, &[event(1_000, 11.0)]).unwrap();
+        let band = (store.begin_band(session, noon() - behind, 433e6, 434e6)).unwrap();
+        (store.band_until(band, noon() - behind + Duration::from_secs(2))).unwrap();
+        let json = r#"{"time" : "@0.030000s", "model" : "Toyota", "id" : "d78481b0", "freq" : 433.935, "rssi" : -32.7}"#;
+        let (_, mut tyre) = sdr_decode::rtl433::parse(json).unwrap();
+        tyre.start = Duration::from_millis(1_500);
+        store.add_decoded(session, &[tyre]).unwrap();
+        let behind_ms = i64::try_from(behind.as_millis()).unwrap();
+        store.shift_session(session, behind_ms).unwrap();
+        store.add_events(session, &[event(3_000, 12.0)]).unwrap();
+        let starts: Vec<(f32, SystemTime)> = (store.recent(UNIX_EPOCH, 10).unwrap())
+            .iter()
+            .map(|stored| (stored.event.above_floor_db, stored.start))
+            .collect();
+        let at = |ms| noon() + Duration::from_millis(ms);
+        // The session before is as it was.
+        assert_eq!(
+            starts,
+            [
+                (12.0, at(3_000)),
+                (11.0, at(1_000)),
+                (10.0, at(1_000) - hour)
+            ]
+        );
+        let decoded = store.decoded_since(UNIX_EPOCH, 10).unwrap();
+        assert_eq!(decoded[0].start, at(1_500));
+        let listened: (i64, i64) = (store.connection)
+            .query_row(
+                "SELECT from_unix_ms, until_unix_ms FROM listened",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let noon_ms = i64::try_from(NOON_MS).unwrap();
+        assert_eq!(listened, (noon_ms, noon_ms + 2_000));
+        // A clock ahead goes back as far.
+        store.shift_session(session, -60_000).unwrap();
+        let newest = &store.recent(UNIX_EPOCH, 1).unwrap()[0];
+        assert_eq!(newest.start, at(3_000) - Duration::from_secs(60));
     }
 
     #[test]

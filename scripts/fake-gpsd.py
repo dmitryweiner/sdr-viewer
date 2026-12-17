@@ -2,10 +2,12 @@
 """A stand-in gpsd, for checks without a GPS: listens on 127.0.0.1:PORT
 and tells every client that asks (`?WATCH`) a TPV and a SKY a second, as
 gpsd 3.25 does — a 3D fix at --at LAT,LON of 7 satellites of 11, the
-time the clock's — or, with --no-fix, the time alone. Python 3 alone.
+time the clock's, or --ahead SECS ahead of it (as if this machine's
+clock were behind) — or, with --no-fix, the time alone. Python 3 alone.
 
-    scripts/fake-gpsd.py [--port 2948] [--at 32.81,34.99] [--no-fix]
+    scripts/fake-gpsd.py [--port 2948] [--at 32.81,34.99] [--ahead 0] [--no-fix]
     cargo run --release -- --gps localhost:2948 --center 1090M
+    scripts/fake-gpsd.py --ahead 691200    # a clock eight days behind
 
 The generator's aircraft (DEMO1, at 1090 MHz) is over 32.8 N 35.0 E: the
 default place is some 1.4 km from it.
@@ -15,11 +17,11 @@ import json
 import socket
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 
-def reports(place, fix):
-    now = datetime.now(timezone.utc)
+def reports(place, fix, ahead):
+    now = datetime.now(timezone.utc) + timedelta(seconds=ahead)
     tpv = {
         "class": "TPV",
         "device": "/dev/fake",
@@ -33,14 +35,14 @@ def reports(place, fix):
     return [tpv, sky]
 
 
-def serve(client, place, fix):
+def serve(client, place, fix, ahead):
     with client:
         client.sendall(b'{"class":"VERSION","release":"3.25","rev":"fake"}\n')
         client.settimeout(5)
         if b"?WATCH" not in client.recv(1024):
             return
         while True:
-            lines = "".join(json.dumps(r) + "\n" for r in reports(place, fix))
+            lines = "".join(json.dumps(r) + "\n" for r in reports(place, fix, ahead))
             client.sendall(lines.encode())
             time.sleep(1)
 
@@ -50,14 +52,17 @@ def main():
     parser.add_argument("--port", type=int, default=2948)
     parser.add_argument("--at", default="32.81,34.99", help="LAT,LON in degrees")
     parser.add_argument("--no-fix", action="store_true", help="the time alone")
+    parser.add_argument("--ahead", type=float, default=0, help="seconds the time is ahead")
     args = parser.parse_args()
     place = tuple(float(part) for part in args.at.split(","))
     with socket.create_server(("127.0.0.1", args.port)) as server:
         print(f"fake gpsd on 127.0.0.1:{args.port}", flush=True)
         while True:
             client, _ = server.accept()
+            # Its own client each, not the loop's latest.
             threading.Thread(
-                target=lambda: _quietly(serve, client, place, not args.no_fix),
+                target=_quietly,
+                args=(serve, client, place, not args.no_fix, args.ahead),
                 daemon=True,
             ).start()
 

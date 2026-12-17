@@ -22,16 +22,14 @@ Phases of the plan (its section 14 has the detail):
 | 5 Meshtastic | done (2026-11-20), every part tried and approved by the user on the device. `meshtasticd` runs on the device's LoRa radio and the node is set up (`docs/hardware.md`, section 6); the user's decisions for the app are in the plan's section 12. Built: the client (`sdr-mesh`) and the pulse (`--mesh`, screen 6), tried by the user on the device (2026-11-15); what that trial asked for is built (the plan's section 12: the reminder to start `meshtasticd`, the axis on top with the time of day, the pulse stepping at once, no dots where the app was not listening, `s` `a` `m`; PR #32, merged into #31's branch) and the user found it "working great" (2026-11-20). On `main` (PR #31). The node's own row as the user decided (2026-11-20): what the node hands the app alone is a dim mark, not heard; what it sends of its own a tick in its colour, its own count of it in the card (PR #34, seen working by the user on the device, ticks too; merged). The mesh's packets in the database, as the user decided: `events.db` layout 2, on by default with `--mesh`, the pulse starting with the last day of it (PR #35, the history seen by the user on the device; merged). Texts, telemetry and positions as the user decided: the card's battery, airtime, position and distance, the feed of texts under the list; with what the user asked after seeing it on the device: `X` twice erases every node (layout 3 keeps when), and the feed has the selected node's texts alone (PR #36, "works great"; merged) |
 | 6 Sweep and novelty | alerts and recording on an event done (2026-12-03), as the user decided (the plan's section 12), and checked by the user on the device ("functionality checked"): the rules of `alerts.toml`, the status line and the tone (PR #38); `!` on the strip and the log appends a rule (#39); recording the event's own band, narrowed, no wider than the rule's, with the limit and 4 at once (#40); `!` again removes a rule, `R` twice makes it record, `R` once stops it, the strip marks `!` and `!R` (#41) — all merged. The novelty detector as the user decided (2026-12-03): the log's marks (`✦`, "N new", `n`; layout 4 of `events.db`) — PR #42, merged, tried by the user on the device with `novelty-yesterday.py` ("works beautifully"; nothing new on the air yet: it needs a second day at the same hours); the strip's marks (`✦`, yellow columns, `n`) — PR #44, merged (2026-12-03); with #43 between them (a channel's alert rules found by its centre, after the user could not remove a rule made in the log). The panorama as the user decided (2026-12-03): the sweep and the screen — PR #45, merged, tried by the user on the device with the receiver ("works great"); the range keys (`f`, `[` `]`) — PR #46, merged ("works awesome"). **Phase 6 done** (2026-12-03) |
 | 7 Decoders | started (2026-12-03): the user's decisions are in the plan's section 12 ("The decoders") — the `rtl_433` bridge on a 250 kHz window, screen 8 as devices with their ticks and a feed, the messages in `events.db` for 7 days, the log's mark; then ADS-B. The first pull request, the bridge with screen 8 in memory and `d`, is merged (PR #47). The user heard nothing decoded on the air (2026-12-04); on the same 150 s the bridge read tyres' sensors where `rtl_433` on the whole band read nothing (the recording `air-433-150s.cu8`; PR #48, merged). The messages in `events.db` (layout 5): PR #49; the log's mark: PR #50, branched from #49's — merged; ADS-B: PR #51, merged. A car's tyres as one row and a transmission two decoders read as one message, as the user decided after a morning on the air (2026-12-04): PR #52. AIS through AIS-catcher, as the user decided: PR #53, with #52 — both merged; the user tried AIS live on the device: "ships decode excellently" (2026-12-04). APRS through direwolf, as the user decided: PR #54, merged; nothing on the air at 144.800 MHz in 32 minutes, checked on the generator's station. `X` twice on screen 8, the user's ask (2026-12-04): PR #55, merged. RDS and the pagers both, in parallel, as the user decided (2026-12-04): the air searched for pagers — the panorama's snapshot lists its peaks with how busy each was, and `scripts/find-pagers.py` hands every channel of a recording to multimon-ng — PR #56, merged; RDS through redsea, every station of the band in turn — PR #57, merged (2026-12-06); the air at 101 MHz read five of Haifa's stations through the app, and six live on the device. POCSAG as the user decided (2026-12-06): a longer listen at 166.350 MHz first, then multimon-ng through the bridge on by the band, its texts kept — PR #58, with #59 (`--aprs`, `--rtl433`), merged (2026-12-06): every decoder of the plan's section 7.1 is built, and the user went on to phase 8 |
-| 8 Polish | started (2026-12-06) with sound, as the user decided (the plan's section 12, "Sound"): the spectrum's cursor heard with `l`, the band's modulation with `M` to change it, the detector's squelch, the system's volume — PR #60, checked on the device with the generator and recordings through a stand-in `aplay` (`scripts/heard.py`), the real `aplay` started there; merged (2026-12-06). GPS next, as the user chose (2026-12-06): the device set up, `gps.sh` (PR #61); in the app as the user decided (2026-12-17; the plan's section 12, "GPS in the app"): our position and the distances — the status line's `GPS 3D·7`, the mesh card's distance from our fix, screen 8's to aircraft, ships and APRS stations, after the name — PR #62, on #61's branch; the time without a network next |
+| 8 Polish | started (2026-12-06) with sound, as the user decided (the plan's section 12, "Sound"): the spectrum's cursor heard with `l`, the band's modulation with `M` to change it, the detector's squelch, the system's volume — PR #60, checked on the device with the generator and recordings through a stand-in `aplay` (`scripts/heard.py`), the real `aplay` started there; merged (2026-12-06). GPS next, as the user chose (2026-12-06): the device set up, `gps.sh` (PR #61); in the app as the user decided (2026-12-17; the plan's section 12, "GPS in the app"): our position and the distances — the status line's `GPS 3D·7`, the mesh card's distance from our fix, screen 8's to aircraft, ships and APRS stations, after the name — PR #62; #61 and #62 merged, the interface checked by the user on the device (2026-12-17: "works"). The time without a network, in the app alone as the user decided: the session's first fix holds this machine's clock against the GPS's time and, more than 10 s off, puts the session's times right — the store's rows of it, the novelty detector's, the saved samples', the log's and screen 8's; the pulse keeps the node's — PR #63 |
 
-Next: the user tries PR #62 on the device (`sudo
-~/sdr-viewer-check/gps.sh on`, then the app: `GPS 3D·7` on the status
-line once the module has a fix — some four minutes indoors from cold —
-the distances on screen 6's card and on screen 8, say with
-`air-162-60s.cu8` at `--center 162M`); then the time without a network,
-in the app alone, as the user decided: the session's start held against
-the GPS's time. After GPS: bookmarks and the frequency plan, occupancy
-by time of day, the `.deb`.
+Next: the user tries PR #63 — the device's clock is right while it has
+a network, so the check is `scripts/fake-gpsd.py --ahead 691200` (a
+clock eight days behind) with `--gps localhost:2948` and a `--db` of its
+own, or the device without a network after a reboot; then asks which
+part of phase 8 comes next: bookmarks and the frequency plan,
+occupancy by time of day, the `.deb`.
 POCSAG (PR #58) wants
 `--center 166.35M --gain 30` (21 pages in 30 minutes to some seven
 addresses on 2026-12-06). RDS (PR #57) wants `--gain 1` in Haifa. `rtl_433` is installed on the
@@ -127,7 +125,11 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   5 s while there is none. Once it has told a fix the
   status line tells `GPS 3D·7` (the satellites used), `GPS no fix`, or
   `GPS silent` after 5 s without a report; with a fix the mesh card's
-  distance is from it and screen 8's rows tell theirs.
+  distance is from it and screen 8's rows tell theirs. The session's
+  first fix holds this machine's clock against the GPS's time: more
+  than 10 s off (`sdr_gps::clock::TOLERANCE_MS`), the status line tells
+  it ("this machine's clock is 8 d behind the GPS: the session's times
+  are the GPS's") and the session's times are put right.
   `SDR_GPS_ADDR=localhost cargo test -p sdr-gps -- --ignored --nocapture
   live_` — what 10 s of a real `gpsd` bring; on the device the test
   binary is built as `bench-on-device.sh` builds one, the GPS on.
@@ -207,11 +209,13 @@ request gets no run: open a draft one to get a binary.
   400,1100,2900,7300 -- --center 99.6M` (WFM; 0.17, 0.13, 0.075, 0.022);
   its pager: `--secs 6 -- --center 166.35M` (NFM: silence, 1.7 s of the
   page from 1.5 s, silence).
-- `scripts/fake-gpsd.py [--port 2948] [--at LAT,LON] [--no-fix]` — a
-  stand-in `gpsd` for checks without a GPS: a TPV and a SKY a second to
-  every client, a 3D fix of 7 satellites at the place (by default some
-  1.1 km from the generator's aircraft), the clock's time; `--gps
-  localhost:2948`. Python 3 alone.
+- `scripts/fake-gpsd.py [--port 2948] [--at LAT,LON] [--ahead SECS]
+  [--no-fix]` — a stand-in `gpsd` for checks without a GPS: a TPV and a
+  SKY a second to every client, a 3D fix of 7 satellites at the place
+  (by default some 1.1 km from the generator's aircraft), the clock's
+  time, or `--ahead` of it (`691200`: a clock eight days behind); `--gps
+  localhost:2948`. Python 3 alone. With `--ahead 691200` and a `--db` of
+  its own, the app's session and events in it are eight days on.
 - `scripts/novelty-yesterday.py DB [--days 1] [--listened-min 40]` —
   moves what a check's database holds back by whole days and makes every
   band listened to 40 minutes long, so the next run within an hour of
@@ -244,7 +248,14 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-17 `sdr-viewer` there is PR #62's build (GPS: its
+  Since 2026-12-17 (later) `sdr-viewer` there is PR #63's build (the
+  clock: with `fake-gpsd.py --ahead 691200` beside it, on port 2948,
+  and `--db test-clock.db` — removed after — the session and its events
+  were eight days on and the status line said "this machine's clock is
+  8 d behind the GPS"; with the real GPS and the NTP-set clock, nothing
+  was told, the fix 0.87 s late); PR #62's is `sdr-viewer.before-clock`,
+  and `fake-gpsd.py` is there too. The GPS was switched off after.
+  Before, `sdr-viewer` there was PR #62's build (GPS: its
   snapshots with `--gps localhost` told the AIS recording's ships'
   distances and the generator's aircraft's, the status line `GPS 3D`);
   PR #60's (`main` then) is `sdr-viewer.before-gps`. The GPS was
@@ -462,7 +473,8 @@ a crate is added in the phase that needs it):
   buckets, and the bands listened to (`Listening`); `judge`: an event
   against the same time of day (±1 h) of the 7 days before — `Verdict`
   `Learning` below 30 minutes listened there, `Usual`, `New`; `counts`:
-  ≥ 10 dB and longer than a frame). An `Event` carries its `novelty`
+  ≥ 10 dB and longer than a frame; `listenings` and `shift_listenings`,
+  those told by a clock put right later). An `Event` carries its `novelty`
   (none until judged) and tells whether it is the receiver's spike of a
   band (`is_spike_of`). `squelch` (`Squelch`: the channel listened to,
   open while `Detector::hears` a signal in it — a bin of the latest
@@ -473,7 +485,9 @@ a crate is added in the phase that needs it):
 - `sdr-store` — `Store`: the SQLite event database (`rusqlite`, SQLite
   compiled in), `sessions` and `events`, the layout's version in
   `user_version` (`LAYOUTS`: what each adds; an older file is brought
-  up to date); `novelty`: layout 4 — an event's verdict, `heard` (the
+  up to date), `shift_session` (a session's start put right, and its
+  events', messages' and bands' times with it; what is added after is
+  timed from its row); `novelty`: layout 4 — an event's verdict, `heard` (the
   judged events as cells and buckets, kept beside them by `add_events`,
   so `usual` reads a week in a moment), `listened` (`begin_band`,
   `band_until`); `mesh`: the mesh's tables (`mesh_listened`,
@@ -515,7 +529,8 @@ a crate is added in the phase that needs it):
   satellites a `Sky`; `GpsUpdate`), `client` (`run`: `?WATCH` for JSON,
   whole lines, a line over 64 KiB let go, connect again after 5 s;
   `tcp`, `with_port`: 2947), `place` (`Place`, `distance_m`: the
-  haversine).
+  haversine), `clock` (`offset_ms`: a fix's time against this machine's
+  clock, with a fix only; `TOLERANCE_MS`, 10 s; `shifted`).
 - `sdr-decode` — `Message` (a device — model, channel, id — its fields
   as text, frequency, level, the decoder's JSON line, its start in the
   stream, and whether that start is its place in the samples, `placed`
@@ -606,7 +621,8 @@ a crate is added in the phase that needs it):
   `summary_from`: with our fix (`set_here`), how far a device that told
   its place is, right after its name (`NAMES`): the row cuts its end), `decoders_ui`, `gps` (`GpsView`: the latest
   fix and when it came, the satellites; `here` while it is fresh,
-  `STALE_S`; `state` for the status line; `format_metres`), and in
+  `STALE_S`; `state` for the status line; `format_metres`,
+  `format_span`), and in
   `log` the decoders' messages as marks of its events (`on_decoded`,
   `load_decoded`, `decoded_of`; `decoded_in`: begun within 100 ms of
   when the event began — not anywhere in a longer one — and within 10
@@ -661,7 +677,8 @@ a crate is added in the phase that needs it):
   (`Cut`, as a `Job`) to the worker — its `Sinks`), `judge` (`Judge`:
   the reader's side of the novelty detector — the usual picture, the
   stream's wall clock, the band for the spike; judges ended events and
-  learns them, follows the bands listened to), `jobs` (the worker
+  learns them, follows the bands listened to; `shift`: the clock put
+  right, this run's listening with it), `jobs` (the worker
   thread: saves a cut, or makes its picture; of pictures that piled up
   only the last), `save` (a `Cut` to a SigMF pair), `fragment` (a `Cut`
   to a `Fragment`), `keep` (open the database, read the
@@ -769,6 +786,23 @@ a crate is added in the phase that needs it):
   number N of the ring is stream time N / rate, the same count the
   analyser's frame times come from. A retune clears the ring.
 - An event's wall-clock time is its session's start plus its stream time.
+  The store works it out from the session's row (`started_unix_ms`), so
+  a start put right by the GPS's time is one `UPDATE` of the row and of
+  the session's rows kept before (`Store::shift_session`).
+- The GPS's time is held against this machine's clock once a session,
+  at its first fix (`App::on_gps`, `sdr_gps::clock::offset_ms`): a fix's
+  time alone — before one a receiver may tell a time of its own — and
+  only more than 10 s off, past `gpsd`'s lag and a leap second's error.
+  The system's clock is never touched. Put right, it is
+  `Command::Clock` to the reader, which shifts the judge (`Judge::shift`)
+  and hands `Kept::Clock` to the store in order with the events and
+  `Job::Clock` to the worker; the interface shifts this run's times in
+  the log and on screen 8 (`shift_clock`; earlier runs' stay — they
+  were kept before the session's start by the clock it began with) and
+  puts screen 8's "now" right. The pulse keeps the node's times and
+  this machine's clock: a node here runs on that clock. What the
+  novelty detector judged and learnt before it (`heard`'s cells of the
+  first second or so) stays as it was.
   The log shows wall-clock time only when there is a database (`WallClock`
   with the local UTC offset, taken once at the start through `chrono` —
   the only place the time zone is asked for).

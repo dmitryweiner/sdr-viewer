@@ -173,6 +173,21 @@ impl Novelty {
         if usual { Verdict::Usual } else { Verdict::New }
     }
 
+    /// How many times it was told of listening: those told after this
+    /// many are told later.
+    pub fn listenings(&self) -> usize {
+        self.listened.len()
+    }
+
+    /// The listenings told from the `from`th on were timed by a clock
+    /// `delta_ms` off: moves them.
+    pub fn shift_listenings(&mut self, from: usize, delta_ms: i64) {
+        for span in self.listened.iter_mut().skip(from) {
+            span.from_ms = span.from_ms.saturating_add_signed(delta_ms);
+            span.until_ms = span.until_ms.saturating_add_signed(delta_ms);
+        }
+    }
+
     /// Forgets everything.
     pub fn clear(&mut self) {
         *self = Novelty::default();
@@ -211,6 +226,18 @@ mod tests {
         let mut novelty = Novelty::default();
         novelty.listen(band(AT - DAY_MS - 30 * MINUTE, AT - DAY_MS + 30 * MINUTE));
         novelty
+    }
+
+    #[test]
+    fn listenings_timed_by_a_wrong_clock_are_moved_and_those_before_are_not() {
+        let mut novelty = listened_yesterday();
+        assert_eq!(novelty.listenings(), 1);
+        // Today's hour, told by a clock a day behind: yesterday's again.
+        novelty.listen(band(AT - DAY_MS - 30 * MINUTE, AT - DAY_MS + 30 * MINUTE));
+        novelty.shift_listenings(1, DAY_MS as i64);
+        // Both hours are before tomorrow; only yesterday's before today.
+        assert_eq!(novelty.listened_ms(433.92e6, AT + DAY_MS), 2 * HOUR);
+        assert_eq!(novelty.listened_ms(433.92e6, AT), HOUR);
     }
 
     #[test]

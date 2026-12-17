@@ -23,6 +23,7 @@ pub fn run(
     started: Option<SystemTime>,
     mut tell: impl FnMut(Update),
 ) {
+    let mut started = started;
     let mut recordings = dir.map(|dir| Recordings::new(dir.join("alerts"), started, record_limit));
     let mut nowhere_told = false;
     while let Ok(first) = jobs.recv() {
@@ -45,6 +46,12 @@ pub fn run(
                     tell(Update::Picture(cut.event, Some(fragment)));
                 }
                 Job::Picture(_) => {}
+                Job::Clock(delta_ms) => {
+                    started = started.map(|started| sdr_gps::clock::shifted(started, delta_ms));
+                    if let Some(recordings) = recordings.as_mut() {
+                        recordings.shift(delta_ms);
+                    }
+                }
                 Job::Record(step) => {
                     let Some(recordings) = recordings.as_mut() else {
                         if !nowhere_told {
@@ -150,6 +157,30 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn what_is_saved_after_the_clock_was_put_right_is_named_by_it() {
+        let dir =
+            std::env::temp_dir().join(format!("sdr-viewer-jobs-clock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // 2026-11-12 12:00:00 UTC by a clock an hour behind.
+        let behind = SystemTime::UNIX_EPOCH + Duration::from_secs(1_794_484_800 - 3_600);
+        let (tx, rx) = channel();
+        tx.send(Job::Clock(3_600_000)).unwrap();
+        tx.send(Job::Save(cut(2))).unwrap();
+        drop(tx);
+        let mut told = Vec::new();
+        run(rx, (Some(&dir), 1_000_000), Some(behind), |update| {
+            told.push(update);
+        });
+        assert_eq!(
+            told,
+            [Update::Done(
+                "IQ saved: 20261112T120000.002Z_100.015MHz (0.00 s)".into()
+            )]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

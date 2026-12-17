@@ -2,6 +2,7 @@
 //! is and the satellites' time, and the distances from it.
 
 pub mod client;
+pub mod clock;
 pub mod place;
 pub mod report;
 

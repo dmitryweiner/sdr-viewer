@@ -1520,7 +1520,7 @@ mod tests {
     #[test]
     fn with_a_fix_a_ship_s_row_tells_how_far_it_is() {
         use crate::decoders::tests::{NOON, message, view};
-        use crate::gps::tests::fix;
+        use crate::gps::tests::{GPS_MS, fix};
         use sdr_decode::bridge::DecoderUpdate;
         use sdr_gps::Mode;
         let mut app = app();
@@ -1546,7 +1546,7 @@ mod tests {
         );
         // The place is the first to be cut short, not the distance.
         app.set_wall_clock(NOON + 200);
-        app.on_gps(fix(Mode::ThreeD));
+        app.on_gps(fix(Mode::ThreeD), GPS_MS);
         assert!(
             row(&app).ends_with("ILAN I  1.1 km away  12.5 kt  32."),
             "{}",
@@ -1815,17 +1815,17 @@ mod tests {
 
     #[test]
     fn the_status_line_tells_the_gps_once_gpsd_has_told_a_fix() {
-        use crate::gps::tests::{NOW, fix};
+        use crate::gps::tests::{GPS_MS, NOW, fix};
         use sdr_gps::{GpsUpdate, Mode, Sky};
         let mut app = app();
         app.set_wall_clock(NOW);
         let text = render_text(&app, 160, 45);
         assert!(!text.contains("GPS"), "{text}");
-        app.on_gps(fix(Mode::ThreeD));
-        app.on_gps(GpsUpdate::Sky(Sky { used: 7, seen: 11 }));
+        app.on_gps(fix(Mode::ThreeD), GPS_MS);
+        app.on_gps(GpsUpdate::Sky(Sky { used: 7, seen: 11 }), GPS_MS);
         let text = render_text(&app, 160, 45);
         assert!(text.contains("rx 2.398 MS/s │ GPS 3D·7"), "{text}");
-        app.on_gps(fix(Mode::NoFix));
+        app.on_gps(fix(Mode::NoFix), GPS_MS);
         let text = render_text(&app, 160, 45);
         assert!(text.contains("│ GPS no fix"), "{text}");
         app.set_wall_clock(NOW + 6);
@@ -1835,7 +1835,7 @@ mod tests {
         let mut app = mesh_app();
         app.status.state = SourceState::Off;
         app.set_wall_clock(NOW);
-        app.on_gps(fix(Mode::TwoD));
+        app.on_gps(fix(Mode::TwoD), GPS_MS);
         let text = render_text(&app, 160, 45);
         assert!(text.contains("meshtasticd connected │ GPS 2D"), "{text}");
     }
