@@ -153,7 +153,8 @@ the GitHub release with both packages (`deb.sh` refuses a tag that is
 not the crate's version). Then raise the version on `main` at once
 (0.1.0 → 0.1.1): the builds between are `X.Y.Z~git<commit time>.<sha>`,
 below the release they lead to. A tag is pushed only at the user's
-word.
+word. No test names the version as text (`env!("CARGO_PKG_VERSION")`):
+the SigMF test did, and the raise to 0.1.1 broke it.
 
 ## Scripts
 

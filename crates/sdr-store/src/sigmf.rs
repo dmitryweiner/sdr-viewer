@@ -183,7 +183,7 @@ mod tests {
     "core:datatype": "cu8",
     "core:sample_rate": 2400000,
     "core:version": "1.0.0",
-    "core:recorder": "sdr-viewer 0.1.0",
+    "core:recorder": "sdr-viewer VERSION",
     "core:description": "rtl-sdr"
   },
   "captures": [
@@ -204,6 +204,8 @@ mod tests {
   ]
 }
 "#
+            // The build's own version: a release raises it.
+            .replace("VERSION", env!("CARGO_PKG_VERSION"))
         );
     }
 
