@@ -298,6 +298,9 @@ Set up the same day at the user's word:
   the time from them (gpsd's `TPV` `time`, within the second of the
   NTP-set clock); **a 3D fix in about four minutes**, 7 satellites used
   of 11 heard.
+- **gpsd's fix comes 0.86–0.88 s after its time** by the NTP-set clock
+  (2026-12-17, 12 fixes: the module's sentences at 9600 baud): the app
+  takes the GPS's time for the clock's only more than 10 s off.
 - **PPS is on GPIO 6**: with the fix, a 100 ms pulse high once a second,
   low between (`pinctrl get 6` read every 3 ms; no other pin keeps that
   beat). The pin is in its SPI4 function (`SPI4_MOSI`, alt 3, like

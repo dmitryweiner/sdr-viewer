@@ -248,7 +248,14 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-17 `sdr-viewer` there is PR #62's build (GPS: its
+  Since 2026-12-17 (later) `sdr-viewer` there is PR #63's build (the
+  clock: with `fake-gpsd.py --ahead 691200` beside it, on port 2948,
+  and `--db test-clock.db` — removed after — the session and its events
+  were eight days on and the status line said "this machine's clock is
+  8 d behind the GPS"; with the real GPS and the NTP-set clock, nothing
+  was told, the fix 0.87 s late); PR #62's is `sdr-viewer.before-clock`,
+  and `fake-gpsd.py` is there too. The GPS was switched off after.
+  Before, `sdr-viewer` there was PR #62's build (GPS: its
   snapshots with `--gps localhost` told the AIS recording's ships'
   distances and the generator's aircraft's, the status line `GPS 3D`);
   PR #60's (`main` then) is `sdr-viewer.before-gps`. The GPS was
