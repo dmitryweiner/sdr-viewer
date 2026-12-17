@@ -1,9 +1,10 @@
 [package]
 name = "sdr-viewer"
-description = "Watches the air with an RTL-SDR and shows what a person would miss."
+description = "Watches the air with an RTL-SDR and shows what a person would miss"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 sdr-core = { workspace = true }
@@ -21,3 +22,30 @@ chrono = { workspace = true }
 
 [lints]
 workspace = true
+
+# The .deb, made by cargo-deb through scripts/deb.sh: the static binary
+# needs no library; the decoders and the player it runs when they are
+# there are recommended, those Debian does not have only suggested.
+[package.metadata.deb]
+maintainer = "Dmitry Weiner <dmitry.weiner@gmail.com>"
+copyright = "2026 Dmitry Weiner"
+section = "hamradio"
+priority = "optional"
+extended-description = """\
+A terminal app that watches the air through an RTL-SDR receiver and shows \
+what a person would miss: the spectrum and waterfall, the channels' \
+occupancy over time, periodicity, a log of every signal kept in a \
+database, what is new at this time of day, a panorama wider than the \
+receiver's band, alerts and recordings. It decodes ISM devices, ADS-B, \
+AIS, APRS, pagers and RDS (through rtl_433, AIS-catcher, direwolf, \
+multimon-ng and redsea when installed), listens to a channel, shows a \
+Meshtastic node's traffic and its position from gpsd. Without a receiver \
+it plays IQ recordings or its own signal generator."""
+recommends = "alsa-utils | sox, rtl-433, direwolf, multimon-ng"
+suggests = "gpsd, redsea, ais-catcher, meshtasticd"
+assets = [
+    ["target/release/sdr-viewer", "usr/bin/", "755"],
+    ["deb/60-sdr-viewer.rules", "usr/lib/udev/rules.d/", "644"],
+    ["deb/sdr-viewer.conf", "usr/lib/modprobe.d/", "644"],
+    ["../../README.md", "usr/share/doc/sdr-viewer/", "644"],
+]
