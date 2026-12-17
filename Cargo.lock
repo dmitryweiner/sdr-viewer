@@ -1848,14 +1848,14 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "sdr-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "num-complex",
 ]
 
 [[package]]
 name = "sdr-decode"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "sdr-core",
  "sdr-dsp",
@@ -1864,7 +1864,7 @@ dependencies = [
 
 [[package]]
 name = "sdr-detect"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "sdr-core",
  "sdr-dsp",
@@ -1872,7 +1872,7 @@ dependencies = [
 
 [[package]]
 name = "sdr-dsp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustfft",
  "sdr-core",
@@ -1880,14 +1880,14 @@ dependencies = [
 
 [[package]]
 name = "sdr-gps"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "sdr-mesh"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "prost",
  "prost-build",
@@ -1896,7 +1896,7 @@ dependencies = [
 
 [[package]]
 name = "sdr-rtl"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rtl-sdr-rs",
  "sdr-core",
@@ -1904,7 +1904,7 @@ dependencies = [
 
 [[package]]
 name = "sdr-store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "rusqlite",
@@ -1917,7 +1917,7 @@ dependencies = [
 
 [[package]]
 name = "sdr-tui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "insta",
  "ratatui",
@@ -1931,7 +1931,7 @@ dependencies = [
 
 [[package]]
 name = "sdr-viewer"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "clap",
