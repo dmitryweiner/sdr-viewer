@@ -265,7 +265,9 @@ changed):
   n/a"; the AIO V2 has an RTC, not set up), no `fake-hwclock`. At the
   boot of 2026-12-06 the journal began at 13:10 and NTP set the clock at
   15:16: the time was some two hours behind until the network came.
-  Offline the events' wall-clock times would be as wrong.
+  Offline the events' wall-clock times would be as wrong. At the boot
+  of 2026-12-17 the clock began at 2026-12-09 12:33, eight days
+  behind, until NTP at 09:19.
 
 Set up the same day at the user's word:
 
@@ -273,6 +275,8 @@ Set up the same day at the user's word:
   (the file before is `cmdline.txt.before-gps` beside it), and
   `serial-getty@ttyS0` stopped; after a reboot neither comes back. Until
   the first reboot the running kernel still has its console there.
+  After the user's reboot (2026-12-17): `console=tty1` alone, no getty
+  on `ttyS0`, the port `root:dialout 0660` and held by none.
   Stopped, `agetty` had left the port `root:tty 0600`; it was set back
   to `root:dialout 0660` by hand, as udev makes it at boot.
 - **The module**: NMEA 0183 at 9600 baud, once a second, GPS, GLONASS

@@ -25,9 +25,9 @@ Phases of the plan (its section 14 has the detail):
 | 8 Polish | started (2026-12-06) with sound, as the user decided (the plan's section 12, "Sound"): the spectrum's cursor heard with `l`, the band's modulation with `M` to change it, the detector's squelch, the system's volume — PR #60, checked on the device with the generator and recordings through a stand-in `aplay` (`scripts/heard.py`), the real `aplay` started there; merged (2026-12-06). GPS next, as the user chose (2026-12-06): the device set up, `gps.sh` (PR #61) |
 
 Next: GPS, the user's choice (2026-12-06). The device is set up
-(`docs/hardware.md`, section 7; `gps.sh`, PR #61): the
-user reboots it once to see that the console stays off `ttyS0`, then
-the app's part as the user decides (the plan's section 6, idea 9; the
+(`docs/hardware.md`, section 7; `gps.sh`, PR #61; after the
+user's reboot of 2026-12-17 the console stays off `ttyS0`, and the user
+found it "working great"), then the app's part as the user decides (the plan's section 6, idea 9; the
 mesh's and ADS-B's distances; the time without a network). After it:
 bookmarks and the frequency plan, occupancy by time of day, the `.deb`.
 POCSAG (PR #58) wants
