@@ -40,8 +40,9 @@ an RTL-SDR, and a blacklist of the kernel's DVB driver, which would hold
 the receiver as a TV tuner: it takes effect at the next boot, or at once
 with `sudo modprobe -r dvb_usb_rtl28xxu`. Along with it apt installs what
 it recommends — `rtl-433`, `direwolf` and `multimon-ng` for the decoders'
-screen, `alsa-utils` for the sound (`--no-install-recommends`: none of
-them); `gpsd`, `redsea`, AIS-catcher and `meshtasticd` are yours to add.
+screen, `alsa-utils` for the sound: some 60 MB on a fresh Ubuntu, as
+`rtl-433` brings other receivers' libraries (`--no-install-recommends`:
+none of them); `gpsd`, `redsea`, AIS-catcher and `meshtasticd` are yours to add.
 The binary is static: it runs on any Linux of its architecture as it is.
 
 Every CI run builds both packages too (the artifacts
