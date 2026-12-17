@@ -11,6 +11,7 @@ use std::collections::{HashMap, VecDeque};
 
 use crate::axis::TimeAxis;
 
+use sdr_gps::Place;
 use sdr_mesh::update::{
     Content, DeviceMetrics, LocalStats, MeshUpdate, Node, NodeUser, Packet, Position, Ready,
 };
@@ -31,9 +32,6 @@ const MAX_TICKS: usize = 10_000;
 
 /// The texts the feed keeps, the newest.
 pub const MAX_TEXTS: usize = 200;
-
-/// The mean radius of the Earth, metres.
-const EARTH_M: f64 = 6_371_000.0;
 
 /// The numbers of the node's last packets sent, so that one told twice
 /// (queued, then its copy) is one.
@@ -205,6 +203,8 @@ pub struct MeshView {
     since: Option<u64>,
     selected: Option<u32>,
     axis: TimeAxis,
+    /// Where we are, by the GPS: the distances are from here.
+    here: Option<Place>,
 }
 
 impl MeshView {
@@ -226,6 +226,7 @@ impl MeshView {
             since: None,
             selected: None,
             axis: TimeAxis::new(FIRST_SCALE),
+            here: None,
         }
     }
 
@@ -426,17 +427,23 @@ impl MeshView {
         self.erased
     }
 
-    /// How far `row` is from the node itself, when both told where.
+    /// Where we are, by the GPS, while it has a fix.
+    pub fn set_here(&mut self, here: Option<Place>) {
+        self.here = here;
+    }
+
+    /// How far `row` is from us when the GPS has a fix, else from the
+    /// node itself when it told where; the node itself is here.
     pub fn distance_m(&self, row: &NodeRow) -> Option<f64> {
         let me = self.me.filter(|&me| me != row.num)?;
-        let here = &self
-            .nodes
-            .iter()
-            .find(|node| node.num == me)?
-            .position
-            .as_ref()?
-            .0;
-        Some(distance_m(here, &row.position.as_ref()?.0))
+        let here = match self.here {
+            Some(here) => here,
+            None => {
+                let node = self.nodes.iter().find(|node| node.num == me)?;
+                place(&node.position.as_ref()?.0)
+            }
+        };
+        Some(sdr_gps::distance_m(here, place(&row.position.as_ref()?.0)))
     }
 
     fn row_mut(&mut self, num: u32) -> &mut NodeRow {
@@ -721,13 +728,12 @@ fn newest<T: Clone>(kept: &mut Option<(T, Option<u64>)>, told: &T, at: u64) {
     }
 }
 
-/// Metres between two places along the Earth's surface (the haversine).
-pub fn distance_m(a: &Position, b: &Position) -> f64 {
-    let (lat_a, lat_b) = (a.latitude.to_radians(), b.latitude.to_radians());
-    let half_lat = (lat_b - lat_a) / 2.0;
-    let half_lon = (b.longitude - a.longitude).to_radians() / 2.0;
-    let h = half_lat.sin().powi(2) + lat_a.cos() * lat_b.cos() * half_lon.sin().powi(2);
-    2.0 * EARTH_M * h.sqrt().asin()
+/// Where a position is.
+fn place(position: &Position) -> Place {
+    Place {
+        latitude: position.latitude,
+        longitude: position.longitude,
+    }
 }
 
 /// Adds `time` to a row's times, and lets go of what is older than the
@@ -1325,12 +1331,6 @@ pub(crate) mod tests {
 
     #[test]
     fn the_distance_to_a_node_is_from_where_the_node_itself_is() {
-        // A degree along the equator.
-        let east = Position {
-            longitude: 35.99,
-            ..place(0.0)
-        };
-        assert!((distance_m(&place(0.0), &east) - 111_195.0).abs() < 1.0);
         let mut view = view();
         view.on_update(MeshUpdate::Packet(packet(
             GATE,
@@ -1346,6 +1346,32 @@ pub(crate) mod tests {
         let distance = view.distance_m(&gate).unwrap();
         assert!((distance - 1_112.0).abs() < 1.0, "{distance}");
         assert_eq!(view.distance_m(view.rows()[0]), None);
+    }
+
+    #[test]
+    fn with_a_fix_of_our_own_the_distance_is_from_where_we_are() {
+        let mut view = view();
+        view.on_update(MeshUpdate::Packet(packet(
+            GATE,
+            35_960,
+            Content::Position(place(32.82)),
+        )));
+        let mut own = packet(ME, 35_970, Content::Position(place(32.70)));
+        own.hop_start = 3;
+        view.on_update(MeshUpdate::Packet(own));
+        view.set_here(Some(Place {
+            latitude: 32.81,
+            longitude: 34.99,
+        }));
+        let gate = view.rows()[1].clone();
+        let distance = view.distance_m(&gate).unwrap();
+        assert!((distance - 1_112.0).abs() < 1.0, "{distance}");
+        // The node itself is where we are.
+        assert_eq!(view.distance_m(view.rows()[0]), None);
+        // Without one, from where the node told it is.
+        view.set_here(None);
+        let distance = view.distance_m(&gate).unwrap();
+        assert!((distance - 13_343.0).abs() < 1.0, "{distance}");
     }
 
     #[test]

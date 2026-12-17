@@ -7,8 +7,10 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 use sdr_core::units::{format_hz, format_rate};
+use sdr_gps::Mode as GpsMode;
 
 use crate::app::{App, Screen, SourceState};
+use crate::gps::GpsState;
 use crate::mesh::Link;
 use crate::spectrum_ui::LISTENED;
 
@@ -235,8 +237,9 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
             Link::Connected => Span::raw("meshtasticd connected"),
             Link::Lost(why) => Span::raw(format!("meshtasticd: {why}")).red(),
         };
-        let left = Line::from(vec![Span::raw("mesh only").bold(), separator(), link]);
-        frame.render_widget(left, area);
+        let mut left = vec![Span::raw("mesh only").bold(), separator(), link];
+        left.extend(gps(app).into_iter().flat_map(|gps| [separator(), gps]));
+        frame.render_widget(Line::from(left), area);
         frame.render_widget(help_and_quit().right_aligned(), area);
         return;
     }
@@ -280,6 +283,7 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     if app.notice.is_none() && app.done.is_none() {
         left.extend(health(app));
     }
+    left.extend(gps(app).into_iter().flat_map(|gps| [separator(), gps]));
     let left = Line::from(left);
     let right = alert_and_help(app);
     let right_width = u16::try_from(right.width()).unwrap_or(u16::MAX);
@@ -287,6 +291,20 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
         Layout::horizontal([Constraint::Fill(1), Constraint::Length(right_width)]).areas(area);
     frame.render_widget(left, left_area);
     frame.render_widget(right, right_area);
+}
+
+/// The GPS, once `gpsd` has told a fix: "GPS 3D·7" — the fix and the
+/// satellites it used —, "GPS no fix", "GPS silent".
+fn gps(app: &App) -> Option<Span<'static>> {
+    Some(match app.gps.state()? {
+        GpsState::Fix { mode, used } => {
+            let mode = if mode == GpsMode::ThreeD { "3D" } else { "2D" };
+            let used = used.map_or(String::new(), |used| format!("·{used}"));
+            Span::raw(format!("GPS {mode}{used}"))
+        }
+        GpsState::NoFix => Span::raw("GPS no fix").yellow(),
+        GpsState::Silent => Span::raw("GPS silent").yellow(),
+    })
 }
 
 /// The latest alert, if there was one, before the keys of help and quit.
@@ -1500,6 +1518,50 @@ mod tests {
     }
 
     #[test]
+    fn with_a_fix_a_ship_s_row_tells_how_far_it_is() {
+        use crate::decoders::tests::{NOON, message, view};
+        use crate::gps::tests::fix;
+        use sdr_decode::bridge::DecoderUpdate;
+        use sdr_gps::Mode;
+        let mut app = app();
+        app.screen = Screen::Decoders;
+        app.decoders = view(200);
+        let fields = [
+            ("shipname", "ILAN I"),
+            ("speed_kt", "12.5"),
+            ("latitude", "32.82"),
+            ("longitude", "34.99"),
+        ];
+        let ship = message("AIS", "636021575", 150.0, &fields);
+        app.decoders.on_update(DecoderUpdate::Message(ship));
+        let row = |app: &App| {
+            let text = render_text(app, 160, 24);
+            let row = text.lines().find(|line| line.starts_with("AIS ")).unwrap();
+            row.to_string()
+        };
+        assert!(
+            row(&app).ends_with("ILAN I  12.5 kt  32.82°  34.99°"),
+            "{}",
+            row(&app)
+        );
+        // The place is the first to be cut short, not the distance.
+        app.set_wall_clock(NOON + 200);
+        app.on_gps(fix(Mode::ThreeD));
+        assert!(
+            row(&app).ends_with("ILAN I  1.1 km away  12.5 kt  32."),
+            "{}",
+            row(&app)
+        );
+        // A fix gone stale measures nothing.
+        app.set_wall_clock(NOON + 206);
+        assert!(
+            row(&app).ends_with("ILAN I  12.5 kt  32.82°  34.99°"),
+            "{}",
+            row(&app)
+        );
+    }
+
+    #[test]
     fn a_car_s_tyres_are_one_row_and_its_feed_names_each() {
         use crate::decoders::tests::{message, view};
         use sdr_decode::bridge::DecoderUpdate;
@@ -1749,6 +1811,33 @@ mod tests {
             text.contains("last: telemetry to this app only, not on the air · 10 s ago"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn the_status_line_tells_the_gps_once_gpsd_has_told_a_fix() {
+        use crate::gps::tests::{NOW, fix};
+        use sdr_gps::{GpsUpdate, Mode, Sky};
+        let mut app = app();
+        app.set_wall_clock(NOW);
+        let text = render_text(&app, 160, 45);
+        assert!(!text.contains("GPS"), "{text}");
+        app.on_gps(fix(Mode::ThreeD));
+        app.on_gps(GpsUpdate::Sky(Sky { used: 7, seen: 11 }));
+        let text = render_text(&app, 160, 45);
+        assert!(text.contains("rx 2.398 MS/s │ GPS 3D·7"), "{text}");
+        app.on_gps(fix(Mode::NoFix));
+        let text = render_text(&app, 160, 45);
+        assert!(text.contains("│ GPS no fix"), "{text}");
+        app.set_wall_clock(NOW + 6);
+        let text = render_text(&app, 160, 45);
+        assert!(text.contains("│ GPS silent"), "{text}");
+        // With the mesh alone too.
+        let mut app = mesh_app();
+        app.status.state = SourceState::Off;
+        app.set_wall_clock(NOW);
+        app.on_gps(fix(Mode::TwoD));
+        let text = render_text(&app, 160, 45);
+        assert!(text.contains("meshtasticd connected │ GPS 2D"), "{text}");
     }
 
     #[test]

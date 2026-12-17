@@ -1,0 +1,12 @@
+[package]
+name = "sdr-gps"
+description = "A client of gpsd: where the receiver is, and the distances from it."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

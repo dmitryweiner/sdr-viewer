@@ -21,6 +21,7 @@ use sdr_mesh::update::{BROADCAST, Content, DeviceMetrics, Packet, Position};
 
 use crate::axis_ui;
 use crate::channels::format_ago;
+use crate::gps::format_metres;
 use crate::mesh::{ACTIVE_S, Link, MeshView, NodeRow, Order};
 use crate::spectrum::BARS;
 
@@ -469,17 +470,6 @@ fn position_line(view: &MeshView, row: &NodeRow) -> Option<Line<'static>> {
     }
     spans.extend(told_ago(view, *at));
     Some(Line::from(spans))
-}
-
-/// "850 m", "1.1 km", "23 km".
-fn format_metres(metres: f64) -> String {
-    if metres < 1_000.0 {
-        format!("{metres:.0} m")
-    } else if metres < 10_000.0 {
-        format!("{:.1} km", metres / 1_000.0)
-    } else {
-        format!("{:.0} km", metres / 1_000.0)
-    }
 }
 
 /// The node's own count of what it sent on the air, acknowledgements too.

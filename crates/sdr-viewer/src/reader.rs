@@ -59,6 +59,8 @@ pub enum Update {
     Density(DensityMap),
     /// From the mesh's thread, not the reader's.
     Mesh(sdr_mesh::update::MeshUpdate),
+    /// From the GPS's thread, not the reader's.
+    Gps(sdr_gps::GpsUpdate),
     /// The alerts' recordings have reached their limit: no more are made.
     RecordingsFull,
     /// Pieces of the sweep's range, in the order they were measured.

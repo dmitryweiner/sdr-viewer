@@ -11,12 +11,14 @@ use sdr_decode::window;
 use sdr_detect::alert::DEFAULT_MIN_ABOVE_DB;
 use sdr_detect::channel::MIN_WIDTH_HZ;
 use sdr_detect::{Alert, DensityMap, Event, Levels, Rule};
+use sdr_gps::GpsUpdate;
 use sdr_mesh::update::MeshUpdate;
 
 use crate::alerts::AlertsView;
 use crate::channels::ChannelsView;
 use crate::decoders::{self, DecodersView};
 use crate::fragment::{Fragment, Picture};
+use crate::gps::GpsView;
 use crate::log::LogView;
 use crate::mesh::{Link, MeshView};
 use crate::panorama::{PanoramaView, parse_range, step_range};
@@ -183,6 +185,8 @@ pub struct App {
     pub mesh: MeshView,
     /// What `rtl_433` decoded; `Link::Off` without it.
     pub decoders: DecodersView,
+    /// Where we are, as `gpsd` told.
+    pub gps: GpsView,
     /// The alerts the rules gave, for the status line.
     pub alerts: AlertsView,
     /// The range of delays chosen on the periodicity screen, of
@@ -252,6 +256,7 @@ impl App {
             channels: ChannelsView::default(),
             mesh: MeshView::new(Link::Off),
             decoders: DecodersView::default(),
+            gps: GpsView::default(),
             alerts: AlertsView::default(),
             delays: None,
             density: None,
@@ -350,6 +355,25 @@ impl App {
     pub fn set_wall_clock(&mut self, unix_s: u64) {
         self.mesh.set_now(unix_s);
         self.decoders.set_now(unix_s);
+        self.gps.set_now(unix_s);
+        self.spread_here();
+    }
+
+    /// What `gpsd` told: where we are, for the distances. Whether it
+    /// changed what is shown: `gpsd` tells the same fix several times a
+    /// second.
+    pub fn on_gps(&mut self, update: GpsUpdate) -> bool {
+        let before = (self.gps.state(), self.gps.here());
+        self.gps.on_update(update);
+        self.spread_here();
+        (self.gps.state(), self.gps.here()) != before
+    }
+
+    /// The distances are from where the GPS last put us, while it is fresh.
+    fn spread_here(&mut self) {
+        let here = self.gps.here();
+        self.mesh.set_here(here);
+        self.decoders.set_here(here);
     }
 
     /// Takes the density as of the latest frame; like the spectrum, the
@@ -1069,6 +1093,32 @@ mod tests {
 
     fn press(app: &mut App, code: KeyCode) {
         app.on_key(KeyEvent::from(code));
+    }
+
+    #[test]
+    fn a_report_of_the_gps_that_changes_nothing_shown_asks_for_no_drawing() {
+        use crate::gps::tests::{NOW, fix};
+        use sdr_gps::{GpsUpdate, Mode, Place, Sky};
+        let mut app = app();
+        app.set_wall_clock(NOW);
+        assert!(app.on_gps(fix(Mode::ThreeD)));
+        // gpsd tells a fix several times a second.
+        assert!(!app.on_gps(fix(Mode::ThreeD)));
+        assert!(app.on_gps(GpsUpdate::Sky(Sky { used: 7, seen: 11 })));
+        assert!(!app.on_gps(GpsUpdate::Sky(Sky { used: 7, seen: 12 })));
+        assert!(!app.on_gps(GpsUpdate::Connecting("localhost:2947".into())));
+        // Moved: the distances change.
+        let moved = GpsUpdate::Fix(sdr_gps::Fix {
+            mode: Mode::ThreeD,
+            place: Some(Place {
+                latitude: 32.82,
+                longitude: 34.99,
+            }),
+            altitude_m: Some(107.8),
+            time_unix_ms: None,
+        });
+        assert!(app.on_gps(moved));
+        assert!(app.on_gps(fix(Mode::NoFix)));
     }
 
     fn app_on_the_log() -> App {
