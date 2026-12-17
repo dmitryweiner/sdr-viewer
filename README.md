@@ -25,6 +25,29 @@ redsea). The channel under the cursor can be listened to: AM, narrow
 FM or broadcast FM, with a squelch. See
 [plans/PLAN.md](plans/PLAN.md) for what comes next.
 
+## Install
+
+On Debian, Ubuntu, Raspberry Pi OS and their kin, on x86-64 (`amd64`) or
+64-bit ARM (`arm64`), the package of a
+[release](https://github.com/dmitryweiner/sdr-viewer/releases):
+
+```sh
+sudo apt install ./sdr-viewer_0.1.0-1_arm64.deb
+```
+
+It installs `sdr-viewer`, a udev rule that lets the `plugdev` group open
+an RTL-SDR, and a blacklist of the kernel's DVB driver, which would hold
+the receiver as a TV tuner: it takes effect at the next boot, or at once
+with `sudo modprobe -r dvb_usb_rtl28xxu`. Along with it apt installs what
+it recommends — `rtl-433`, `direwolf` and `multimon-ng` for the decoders'
+screen, `alsa-utils` for the sound (`--no-install-recommends`: none of
+them); `gpsd`, `redsea`, AIS-catcher and `meshtasticd` are yours to add.
+The binary is static: it runs on any Linux of its architecture as it is.
+
+Every CI run builds both packages too (the artifacts
+`sdr-viewer-deb-amd64` and `sdr-viewer-deb-arm64`), versioned
+`0.1.0~git…`: below the release they lead to.
+
 ## Run
 
 ```sh
@@ -36,7 +59,7 @@ cargo run --release -- --help
 
 The RTL-SDR is driven by the pure-Rust `rtl-sdr-rs`; no `librtlsdr` is
 needed. On Linux the kernel's DVB driver must not hold the device: blacklist
-`dvb_usb_rtl28xxu` or unbind it.
+`dvb_usb_rtl28xxu` (the package does) or unbind it.
 
 Recordings: raw interleaved IQ as `rtl_sdr` writes it (`.cu8`, also `.raw`
 and `.bin`), or `.cs8`, `.cs16`, `.cf32`; `--format` names it otherwise,
@@ -755,14 +778,15 @@ many pieces it took. `--screen 8` waits for `rtl_433` to decode the
 `--secs` and lists its messages in the stream's time — ADS-B's at
 `--center 1090M`.
 
-On the uConsole: take the static `aarch64` binary from the CI artifact
-`sdr-viewer-aarch64`. The first run on a device is the
+On the uConsole: install the `arm64` package, or take the static
+binary from the CI artifact `sdr-viewer-aarch64`. The first run on a device is the
 [hardware check](docs/hardware-check.md).
 
 ## Develop
 
 ```sh
 ./scripts/check.sh      # fmt + clippy + tests, the same as CI
+scripts/deb.sh TARGET   # the .deb of a release build (cargo-deb)
 ```
 
 ## License

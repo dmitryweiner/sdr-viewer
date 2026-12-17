@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
 
 jobs:
@@ -16,21 +17,70 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: ./scripts/check.sh
 
-  # The uConsole's CM4 is aarch64. A static musl binary runs on any of its
-  # OS images regardless of their glibc; built and tested on a native arm64
-  # runner, so no cross toolchain is needed.
-  aarch64:
-    runs-on: ubuntu-24.04-arm
+  # A static musl binary runs on any distribution regardless of its glibc;
+  # each is built and tested on a native runner of its architecture, so no
+  # cross toolchain is needed. The uConsole's CM4 is aarch64. The .deb of
+  # each is installed on its runner, with what it recommends from Ubuntu's
+  # archive, and the installed app decodes the generator's remote through
+  # that rtl_433.
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: aarch64
+            deb: arm64
+            runner: ubuntu-24.04-arm
+          - arch: x86_64
+            deb: amd64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.arch }}-unknown-linux-musl
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-unknown-linux-musl
+          targets: ${{ env.TARGET }}
       - run: sudo apt-get update && sudo apt-get install -y musl-tools
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --target aarch64-unknown-linux-musl
-      - run: cargo build --release --target aarch64-unknown-linux-musl
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb@3
+      - run: cargo test --workspace --target "$TARGET"
+      - run: cargo build --release --target "$TARGET"
+      - run: echo "DEB=$(scripts/deb.sh "$TARGET")" >> "$GITHUB_ENV"
+      - name: Install the package and run it
+        run: |
+          dpkg-deb --info "$DEB"
+          sudo apt-get install -y "$DEB"
+          sdr-viewer --version
+          udevadm verify /usr/lib/udev/rules.d/60-sdr-viewer.rules
+          modprobe --showconfig | grep -x 'blacklist dvb_usb_rtl28xxu'
+          sdr-viewer --snapshot 100x30 --screen 8 --secs 12 | tee snapshot.txt | tail -4
+          grep -q 'Generic-Remote' snapshot.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: sdr-viewer-aarch64
-          path: target/aarch64-unknown-linux-musl/release/sdr-viewer
+          name: sdr-viewer-${{ matrix.arch }}
+          path: target/${{ env.TARGET }}/release/sdr-viewer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdr-viewer-deb-${{ matrix.deb }}
+          path: ${{ env.DEB }}
+
+  # A tag vX.Y.Z (the crate's version) makes a release with both packages.
+  release:
+    if: github.ref_type == 'tag'
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sdr-viewer-deb-*
+          merge-multiple: true
+      - run: >-
+          gh release create "$GITHUB_REF_NAME" *.deb
+          --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
