@@ -570,7 +570,7 @@ the larger, the further out they show (at the closest every one of some
 50 000 people), no name over another. The map opens fitted to every
 source and the fix; `+` and `-` go closer and further around the
 selected source, or around the fix. On the map the arrows move it, a
-quarter of the view (with Shift a whole view); from then on it stays
+tenth of the view (with Shift a whole view); from then on it stays
 where it was put — the sources move on it, `+` and `-` are around its
 middle — until `c` fits every source again. `PgUp` and `PgDn` select
 the source before or after, in the list's order, `Esc` lets go; `v`

@@ -1170,7 +1170,7 @@ impl App {
 }
 
 /// A share of the map an arrow moves it, and with Shift.
-const MAP_STEP: f64 = 0.25;
+const MAP_STEP: f64 = 0.1;
 const MAP_LEAP: f64 = 1.0;
 
 /// The map's own keys while it is shown: the arrows move it, PgUp and
@@ -2435,9 +2435,20 @@ mod tests {
             fresh: true,
             selected: false,
         };
-        app.decoders.map.view(&[marker], None, 100, 50);
-        press(&mut app, KeyCode::Down);
+        let drawn = app
+            .decoders
+            .map
+            .view(std::slice::from_ref(&marker), None, 100, 50)
+            .unwrap();
         press(&mut app, KeyCode::Right);
+        // A tenth of the view a press.
+        let put = app
+            .decoders
+            .map
+            .view(std::slice::from_ref(&marker), None, 100, 50)
+            .unwrap();
+        assert_eq!(put, drawn.moved(10.0, 0.0));
+        press(&mut app, KeyCode::Down);
         assert_eq!(app.decoders.selected(), None);
         assert!(app.decoders.map.is_put());
         press(&mut app, KeyCode::PageDown);
