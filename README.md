@@ -42,6 +42,10 @@ and the built-in generator for the rest
 | ![The panorama sweeping 430–440 MHz](docs/screenshots/panorama.png) | ![The decoders: a remote, broadcast stations, a pager, an APRS station and an aircraft](docs/screenshots/decoders.png) |
 | **7 Panorama** — a sweep wider than the receiver's band | **8 Decoders** — a remote, RDS, a pager, APRS and ADS-B, with distances from the GPS |
 
+![The map: an aircraft, an APRS station and the GPS fix over New York](docs/screenshots/map.png)
+
+**`v`, the map** — the sources that told where they are, the GPS fix and the cities: the generator's aircraft and APRS station fly and drive over New York.
+
 ## Install
 
 On Debian, Ubuntu, Raspberry Pi OS and their kin, on x86-64 (`amd64`) or
@@ -570,7 +574,9 @@ is the list. The scale is at the bottom left, with how many of the list
 told no position. The map is compiled in — the whole world, offline,
 1.7 MB of the binary: Natural Earth's 1:10m land, minor islands and
 populated places (public domain, <https://www.naturalearthdata.com>),
-packed by `scripts/make-map.py`.
+packed by `scripts/make-map.py`. The generator's aircraft (`--center
+1090M`) and APRS station (`--center 144.8M`) are over New York, so the
+map has something to show without a receiver.
 
 ### GPS
 
