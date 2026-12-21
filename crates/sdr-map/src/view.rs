@@ -88,6 +88,25 @@ impl View {
         (x + self.width as f64 / 2.0, y + self.height as f64 / 2.0)
     }
 
+    /// The place at a pixel: `pixel` the other way.
+    pub fn place(&self, x: f64, y: f64) -> Place {
+        let per_degree = METRES_PER_DEGREE / self.metres_per_pixel;
+        let longitude = (x - self.width as f64 / 2.0) / per_degree / shrink(self.center.latitude);
+        let latitude = (self.height as f64 / 2.0 - y) / per_degree;
+        Place {
+            latitude: (self.center.latitude + latitude).clamp(-MOST_LATITUDE, MOST_LATITUDE),
+            longitude: wrap(self.center.longitude + longitude),
+        }
+    }
+
+    /// The same scale with its middle `x`, `y` pixels right and down.
+    pub fn moved(self, x: f64, y: f64) -> View {
+        View {
+            center: self.place(self.width as f64 / 2.0 + x, self.height as f64 / 2.0 + y),
+            ..self
+        }
+    }
+
     /// The degrees it shows: west, south, east, north.
     pub fn bounds(&self) -> (f64, f64, f64, f64) {
         let per_pixel = self.metres_per_pixel / METRES_PER_DEGREE;
@@ -105,6 +124,14 @@ impl View {
     pub fn across_m(&self) -> f64 {
         self.metres_per_pixel * self.width as f64
     }
+}
+
+/// The furthest north or south a map's middle goes.
+const MOST_LATITUDE: f64 = 85.0;
+
+/// A longitude within ±180°.
+fn wrap(longitude: f64) -> f64 {
+    (longitude + 180.0).rem_euclid(360.0) - 180.0
 }
 
 /// How much shorter a degree of longitude is at a latitude: never
@@ -135,6 +162,41 @@ mod tests {
         assert_eq!(view.pixel(at(0.0, 0.0)), (50.0, 20.0));
         assert_eq!(view.pixel(at(1.0, 2.0)), (70.0, 10.0));
         assert_eq!(view.bounds(), (-5.0, -2.0, 5.0, 2.0));
+    }
+
+    #[test]
+    fn a_pixel_s_place_is_where_the_place_s_pixel_is_and_a_view_moves() {
+        let view = View {
+            center: at(40.75, -73.98),
+            metres_per_pixel: 50.0,
+            width: 160,
+            height: 80,
+        };
+        let place = view.place(130.0, 12.5);
+        let (x, y) = view.pixel(place);
+        assert!(
+            (x - 130.0).abs() < 1e-9 && (y - 12.5).abs() < 1e-9,
+            "{x} {y}"
+        );
+        // A quarter of the view right: the middle is where the pixel 120
+        // of the row was; the scale stays.
+        let moved = view.moved(40.0, -20.0);
+        assert_eq!(moved.center, view.place(120.0, 20.0));
+        assert_eq!(moved.metres_per_pixel, 50.0);
+        // Round the antimeridian, and never beyond 85° to a pole.
+        let far = View {
+            center: at(84.0, 179.9),
+            metres_per_pixel: 10_000.0,
+            width: 160,
+            height: 80,
+        };
+        let moved = far.moved(40.0, -40.0);
+        assert!(
+            (-180.0..0.0).contains(&moved.center.longitude),
+            "{:?}",
+            moved.center
+        );
+        assert_eq!(moved.center.latitude, 85.0);
     }
 
     #[test]

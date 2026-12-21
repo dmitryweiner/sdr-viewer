@@ -58,9 +58,13 @@ const PERIOD_KEYS: [(&str, &str); 3] = [
     ("Enter", "tune to the selected channel"),
 ];
 
-const MESH_KEYS: [(&str, &str); 7] = [
+const MESH_KEYS: [(&str, &str); 8] = [
     ("↑, ↓", "select a node (PgUp, PgDn, Home, End)"),
     ("v", "the nodes on a map, or the list"),
+    (
+        "map: ←→↑↓",
+        "move it (Shift: a view); PgUp, PgDn select; c: all again",
+    ),
     (
         "+, -",
         "less, more time to a column; on the map, closer, further",
@@ -71,13 +75,17 @@ const MESH_KEYS: [(&str, &str); 7] = [
     ("X, X", "erase every node: those heard again come back"),
 ];
 
-const DECODER_KEYS: [(&str, &str); 5] = [
+const DECODER_KEYS: [(&str, &str); 6] = [
     ("↑, ↓", "select a device (PgUp, PgDn, Home, End)"),
     (
         "[, ]",
         "tune to the decoders' next band: RDS, APRS, AIS, POCSAG, rtl_433, ADS-B",
     ),
     ("v", "the devices on a map, or the list"),
+    (
+        "map: ←→↑↓",
+        "move it (Shift: a view); PgUp, PgDn select; c: all again",
+    ),
     (
         "+, -",
         "less, more time to a column; on the map, closer, further",

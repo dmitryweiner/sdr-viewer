@@ -718,7 +718,8 @@ a crate is added in the phase that needs it):
   `parse_range` ("430-440" in MHz), `ranges` and `step_range` for `[`
   `]`, `range_name`),
   `panorama_ui`, `map` (`MapView`, each of the pulse's and screen 8's
-  `map`: shown or not, the zoom from the fit; `Marker`s — a place, a
+  `map`: shown or not, the zoom from the fit, or where the arrows put
+  it (`pan` from the view last drawn, `fit_again` with `c`); `Marker`s — a place, a
   name, a `Kind` — that `MeshView::markers` and
   `DecodersView::markers` make of their rows, with how many told no
   place; `view`; `scale_m`), `map_ui` (`▀` two pixels a cell, the
