@@ -288,7 +288,10 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-17 (later) `sdr-viewer` there is PR #63's build (the
+  Since 2026-12-21 `sdr-viewer` there is PR #67's build (the map, with
+  #66's stops; measured there on the generator alone, no receiver);
+  the build before is `sdr-viewer.before-map`.
+  Before, since 2026-12-17 (later) `sdr-viewer` there was PR #63's build (the
   clock: with `fake-gpsd.py --ahead 691200` beside it, on port 2948,
   and `--db test-clock.db` — removed after — the session and its events
   were eight days on and the status line said "this machine's clock is
@@ -1066,8 +1069,8 @@ Measured on the dev Mac (Apple Silicon), release build:
 | The ADS-B decoder on the CM4 (`bench-on-device.sh sdr-decode bench_adsb`, the demo at 1090 MHz, full clock) | **7.3 ns a sample = 1.7%** of a core at 2.4 MS/s: 45 at first, 23.6 with the first pulse looked at alone, 7.3 with powers instead of magnitudes in the search. On the Mac 1.4 ns. Live on the CM4 (generator, 160×45, 15 s, screen 8, twice): at `--center 1090M` **39%** of a core with ADS-B, against 50–51% for PR #50's build there, which ran `rtl_433`'s window at 1090 MHz and turned the phasors of carriers beyond the band; at 433.92 MHz 53–55% |
 | GPS on the CM4 (generator, 160×45, 15 s, PR #62's build with and without `--no-gps`, twice, the module's 3D fix through `gpsd`) | nothing measurable: the spectrum (`--keys 1`) 58–59% of a core against 58%, screen 8 (`--keys 8`) 50% against 50%. A snapshot of `air-162-60s.cu8` at `--center 162M --screen 8 --secs 60 --gps localhost` there told 25 ships' distances, the same as worked out apart from the app |
 | The `.deb` from CI (PR #64, stripped) | arm64 **2.1 MB** (xz), 5.6 MB installed; amd64 2.5 MB. With what it recommends, on Ubuntu 24.04: 53 packages, 63 MB (`rtl-433` brings SoapySDR's modules: UHD, bladeRF, LimeSuite…) |
-| The map's land on the CM4 (`bench-on-device.sh sdr-map`, 160×80 pixels) | **2.7 ms** a map of a town or of 200 km (the continent's ring is turned into pixels whole), 3.4 ms a continent, 17 ms the world; kept while the view stays (`LandCache`), so once a source moves or a key zooms. Reading the world compiled in: 27 ms, once, at the first map. On the Mac (generator, 160×45, 12 s, screen 8, `smoke.py --keys 8`, `8v`, `8v---`): 24, 25, 25% of a core |
-| Static aarch64 binary from CI | 6.7 MB with ADS-B, AIS and APRS (and the generator's APRS sound, 38 kB); 6.4 MB with the `rtl_433` bridge; 6.0 MB with the novelty detector; 5.9 MB with the mesh's database; 5.7 MB with the mesh client; 5.3 MB with periodicity; 5.1 MB before (4.8 before the `toml` crate, 2.4 before SQLite) |
+| The map's land on the CM4 (`bench-on-device.sh sdr-map`, 160×80 pixels) | **2.7 ms** a map of a town or of 200 km (the continent's ring is turned into pixels whole), 3.4 ms a continent, 17 ms the world; kept while the view stays (`LandCache`), so once a source moves or a key zooms. Reading the world compiled in: 27 ms, once, at the first map. On the Mac (generator, 160×45, 12 s, screen 8, `smoke.py --keys 8`, `8v`, `8v---`): 24, 25, 25% of a core. **On the CM4** (PR #67's build, generator at `--center 1090M`, 160×45, 15 s, twice): 37 and 42% the list, **38 and 43%** the map, 49 and 43% the map zoomed out thrice |
+| Static aarch64 binary from CI | 8.6 MB with the map (PR #67); 6.7 MB with ADS-B, AIS and APRS (and the generator's APRS sound, 38 kB); 6.4 MB with the `rtl_433` bridge; 6.0 MB with the novelty detector; 5.9 MB with the mesh's database; 5.7 MB with the mesh client; 5.3 MB with periodicity; 5.1 MB before (4.8 before the `toml` crate, 2.4 before SQLite) |
 
 Before phasors and the noise table the generator took 70% of a CM4 core:
 measure on the device, the Mac's numbers do not scale.
