@@ -130,6 +130,7 @@ fn run(args: &cli::Args) -> Result<ExitCode, String> {
             app
         }
     };
+    app.frequencies = cli::frequencies(args);
     let reception = match source {
         Some(source) => {
             let files = UserFiles {

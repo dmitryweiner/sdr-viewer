@@ -4,7 +4,8 @@
 //! right — and on the right how long ago it was heard, how many messages
 //! of the last day, and what its last one said. On top where `rtl_433`
 //! hears, or why it does not; under the rows the latest messages, of the
-//! selected device alone while one is.
+//! selected device alone while one is, each whole: a long one (a page)
+//! wrapped under its text.
 
 use std::time::Duration;
 
@@ -36,32 +37,39 @@ const VALUES: (u16, u16) = (14, 34);
 
 const HEARD: Color = Color::Rgb(90, 200, 120);
 
-/// The most messages under the list; fewer on a small screen.
-const FEED_LINES: usize = 5;
+/// The most messages under the list; fewer when long ones fill it.
+const FEED_MESSAGES: usize = 5;
+
+/// A wrapped message's lines go on under its text, not under its name,
+/// when that leaves them as many columns.
+const UNDER_TEXT: usize = 30;
 
 pub(crate) fn draw(frame: &mut Frame, view: &DecodersView, area: Rect) {
     let rows = view.rows();
     let selected = view.selected();
-    // The list keeps two thirds of what is left at least.
-    let room = usize::from(area.height).saturating_sub(3) / 3;
-    let lines = FEED_LINES.min(room);
-    let mut feed: Vec<Line> = view
-        .feed(lines)
-        .into_iter()
-        .map(|(at, message)| {
-            // All of them, by name; a car's tyres by their own ids.
-            let name = match selected {
-                None => Some(format!(
-                    "{} {}",
-                    message.device.model,
-                    id_of(&message.device)
-                )),
-                Some(row) if row.sensors.len() > 1 => Some(id_of(&message.device)),
-                Some(_) => None,
-            };
-            feed_line(view, *at, message, name)
-        })
-        .collect();
+    // The list keeps half of what is left at least; the newest message
+    // is shown as far as that goes, the others whole or not at all.
+    let room = (usize::from(area.height).saturating_sub(3) / 2)
+        .saturating_sub(usize::from(selected.is_some()));
+    let mut feed: Vec<Line> = Vec::new();
+    for (at, message) in view.feed(FEED_MESSAGES) {
+        // All of them, by name; a car's tyres by their own ids.
+        let name = match selected {
+            None => Some(format!(
+                "{} {}",
+                message.device.model,
+                id_of(&message.device)
+            )),
+            Some(row) if row.sensors.len() > 1 => Some(id_of(&message.device)),
+            Some(_) => None,
+        };
+        let lines = feed_lines(view, *at, message, name, usize::from(area.width));
+        if !feed.is_empty() && feed.len() + lines.len() > room {
+            break;
+        }
+        feed.extend(lines);
+    }
+    feed.truncate(room);
     if let (Some(row), false) = (selected, feed.is_empty()) {
         let title = format!(
             " ── {} {}{} ",
@@ -306,31 +314,145 @@ fn tyres(row: &DeviceRow) -> String {
     }
 }
 
-fn feed_line(
+/// A message's lines in `width` columns: the first as before, the rest
+/// of its text under its text (or under its name, when the text would
+/// have too few columns there).
+fn feed_lines(
     view: &DecodersView,
     at: u64,
     message: &Message,
     name: Option<String>,
-) -> Line<'static> {
+    width: usize,
+) -> Vec<Line<'static>> {
     let freq = message.freq_hz.map_or(String::new(), format_hz);
     let rssi = message
         .rssi_db
         .map_or(String::new(), |db| format!("{db:.1} dB"));
-    let mut spans = vec![
-        Span::raw(format!(
-            " {}  {freq:>13}  {rssi:>8}  ",
-            view.time_of_day(at)
-        ))
-        .dark_gray(),
-    ];
-    if let Some(name) = name {
-        spans.push(Span::raw(format!("{name}  ")).bold());
-    }
+    let head = format!(" {}  {freq:>13}  {rssi:>8}  ", view.time_of_day(at));
+    let name = name.map(|name| format!("{name}  "));
+    let head_len = head.chars().count();
+    let name_len = name.as_deref().map_or(0, |name| name.chars().count());
     let said: Vec<String> = message
         .fields
         .iter()
         .map(|(name, value)| format!("{name} {value}"))
         .collect();
-    spans.push(Span::raw(said.join("  ")));
-    Line::from(spans)
+    let first = width.saturating_sub(head_len + name_len);
+    let indent = if first >= UNDER_TEXT {
+        head_len + name_len
+    } else {
+        head_len
+    };
+    let mut lines = wrap(&said, first, width.saturating_sub(indent)).into_iter();
+    let mut spans = vec![Span::raw(head).dark_gray()];
+    spans.extend(name.map(|name| Span::raw(name).bold()));
+    spans.extend(lines.next().map(Span::raw));
+    let mut shown = vec![Line::from(spans)];
+    shown.extend(lines.map(|line| Line::raw(format!("{:indent$}{line}", ""))));
+    shown
+}
+
+/// Fields two spaces apart in lines of `first` characters, then of
+/// `rest`: a field is kept on one line when it fits one, else it fills
+/// the line and goes on, broken at spaces — inside a word longer than a
+/// line.
+fn wrap(fields: &[String], first: usize, rest: usize) -> Vec<String> {
+    let mut lines = Lines {
+        done: Vec::new(),
+        line: String::new(),
+        len: 0,
+        width: first,
+        rest: rest.max(1),
+    };
+    for field in fields {
+        let len = field.chars().count();
+        if lines.len > 0 && lines.len + 2 + len > lines.width && len <= lines.rest {
+            lines.next();
+        }
+        let gap = if lines.len > 0 { 2 } else { 0 };
+        if lines.len + gap + len <= lines.width {
+            lines.word(field, 2);
+        } else {
+            for (at, word) in field.split(' ').filter(|word| !word.is_empty()).enumerate() {
+                lines.word(word, if at == 0 { 2 } else { 1 });
+            }
+        }
+    }
+    if lines.len > 0 || lines.done.is_empty() {
+        lines.next();
+    }
+    lines.done
+}
+
+struct Lines {
+    done: Vec<String>,
+    line: String,
+    len: usize,
+    width: usize,
+    rest: usize,
+}
+
+impl Lines {
+    fn next(&mut self) {
+        self.done.push(std::mem::take(&mut self.line));
+        (self.len, self.width) = (0, self.rest);
+    }
+
+    /// A word, `gap` spaces after what the line holds.
+    fn word(&mut self, word: &str, gap: usize) {
+        let mut word: Vec<char> = word.chars().collect();
+        if self.len > 0 && self.len + gap + word.len() > self.width {
+            self.next();
+        }
+        if self.len > 0 {
+            self.line.extend(std::iter::repeat_n(' ', gap));
+            self.len += gap;
+        }
+        while self.len + word.len() > self.width {
+            // Not even a character fits after the name: the next line.
+            let cut = self.width - self.len;
+            self.line.extend(word.drain(..cut));
+            self.next();
+        }
+        self.len += word.len();
+        self.line.extend(word);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wrap;
+
+    fn fields(fields: &[&str]) -> Vec<String> {
+        fields.iter().map(|field| field.to_string()).collect()
+    }
+
+    #[test]
+    fn a_field_stays_on_one_line_when_it_fits_one() {
+        let said = fields(&["cmd 97", "tristate ZZX"]);
+        assert_eq!(wrap(&said, 40, 40), ["cmd 97  tristate ZZX"]);
+        assert_eq!(wrap(&said, 16, 16), ["cmd 97", "tristate ZZX"]);
+        let said = fields(&["battery_ok 1", "humidity 61", "mic CHECKSUM"]);
+        assert_eq!(
+            wrap(&said, 30, 30),
+            ["battery_ok 1  humidity 61", "mic CHECKSUM"]
+        );
+    }
+
+    #[test]
+    fn a_field_longer_than_a_line_fills_it_and_goes_on() {
+        let said = fields(&["id 7", "message the pump stops now", "function 3"]);
+        assert_eq!(
+            wrap(&said, 16, 12),
+            ["id 7  message", "the pump", "stops now", "function 3"]
+        );
+        // A word longer than a line is cut where the line ends.
+        assert_eq!(
+            wrap(&fields(&["id ABCDEFGHIJ"]), 6, 4),
+            ["id", "ABCD", "EFGH", "IJ"]
+        );
+        // No room on the first line: the text begins on the next.
+        assert_eq!(wrap(&fields(&["cmd 97"]), 0, 10), ["", "cmd 97"]);
+        assert_eq!(wrap(&[], 10, 10), [""]);
+    }
 }

@@ -67,8 +67,12 @@ const MESH_KEYS: [(&str, &str); 6] = [
     ("X, X", "erase every node: those heard again come back"),
 ];
 
-const DECODER_KEYS: [(&str, &str); 3] = [
+const DECODER_KEYS: [(&str, &str); 4] = [
     ("↑, ↓", "select a device (PgUp, PgDn, Home, End)"),
+    (
+        "[, ]",
+        "tune to the decoders' next band: RDS, APRS, AIS, POCSAG, rtl_433, ADS-B",
+    ),
     ("+, -", "less, more time to a column"),
     ("X, X", "erase every device: catch afresh from now"),
 ];
@@ -1515,6 +1519,27 @@ mod tests {
         app.decoders.move_selection(1);
         app.decoders.move_selection(1);
         insta::assert_snapshot!(render(&app, 80, 24).backend());
+    }
+
+    #[test]
+    fn a_long_page_is_shown_whole_in_the_feed_wrapped_under_its_text() {
+        use crate::decoders::tests::message;
+        use sdr_decode::bridge::DecoderUpdate;
+        let mut app = decoders_app();
+        let text = "the pump of the second floor stops at 14:00 for an hour; \
+                    the water of the building is off meanwhile, call 0123 for \
+                    anything urgent and the caretaker for the rest";
+        let page = message("POCSAG", "2000043", 3_550.0, &[("message", text)]);
+        app.decoders.on_update(DecoderUpdate::Message(page));
+        let shown = render(&app, 80, 24);
+        let screen: String = (shown.backend().buffer().content.chunks(80))
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        for word in ["pump", "urgent", "caretaker", "rest"] {
+            assert!(screen.contains(word), "{word} not on the screen");
+        }
+        insta::assert_snapshot!(shown.backend());
     }
 
     #[test]

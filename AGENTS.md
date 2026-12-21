@@ -654,7 +654,8 @@ a crate is added in the phase that needs it):
   `behind_s`, the selection; `load_history`, earlier runs' messages with
   their wall-clock times; `erase`, `kept`; `summary`, `id_of`;
   `summary_from`: with our fix (`set_here`), how far a device that told
-  its place is, right after its name (`NAMES`): the row cuts its end), `decoders_ui`, `gps` (`GpsView`: the latest
+  its place is, right after its name (`NAMES`): the row cuts its end), `decoders_ui` (the feed's messages whole: `feed_lines`, `wrap` —
+  a field on one line when it fits one), `gps` (`GpsView`: the latest
   fix and when it came, the satellites; `here` while it is fresh,
   `STALE_S`; `state` for the status line; `format_metres`,
   `format_span`), and in
@@ -697,7 +698,10 @@ a crate is added in the phase that needs it):
   cursor, `default_range` from the band table, `format_range`,
   `parse_range` ("430-440" in MHz), `ranges` and `step_range` for `[`
   `]`, `range_name`),
-  `panorama_ui`.
+  `panorama_ui`, `stops` (the decoders' bands `[` `]` on screen 8
+  tune to: `stops` of the region's `Frequencies` — a channel's decoder
+  `BESIDE_HZ` above it — and `next`; `App::frequencies`, from the
+  command line).
   Snapshot tests in
   `src/snapshots/`.
 - `sdr-viewer` — the binary: `cli` (arguments → source), `pipeline`
