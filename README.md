@@ -309,7 +309,8 @@ last.
 | Key | What |
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a node (`Esc` lets go) |
-| `+` `-` | less, more time to a column: 10 s, 30 s, 1 m, 5 m, 15 m, 1 h |
+| `v` | the nodes on a map, or the list (see "The map") |
+| `+` `-` | less, more time to a column: 10 s, 30 s, 1 m, 5 m, 15 m, 1 h; on the map, closer and further |
 | `s` | sort by the last heard, or by hops: the fewest first (0 is heard directly), the unknown last |
 | `a` | only the nodes heard in the last 15 minutes, or all |
 | `m` | start the list afresh: only the nodes heard from now on, and their packets, as if the app had started now (nothing is forgotten; names stay known) |
@@ -437,8 +438,9 @@ them, `X` `X` here erases them.
 | Key | What |
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a device (`Esc` lets go) |
+| `v` | the devices on a map, or the list (see "The map") |
 | `[` `]` | tune to the decoders' next band down or up, round: RDS (100 MHz), APRS (300 kHz above `--aprs`), AIS (162 MHz), POCSAG (300 kHz above `--pocsag`), `rtl_433` (300 kHz above `--rtl433`, its window put back there), ADS-B (1090 MHz) — beside a channel, so the receiver's spike is not on it |
-| `+` `-` | less, more time to a column: 10 s, 30 s, 1 m, 5 m, 15 m, 1 h |
+| `+` `-` | less, more time to a column: 10 s, 30 s, 1 m, 5 m, 15 m, 1 h; on the map, closer and further |
 | `X` `X` | erase every device (it asks once): the rows, the feed, and with a database the decoders' messages there too; what is decoded from then on is caught afresh. The log's events stay |
 
 The built-in generator has a remote at 433.95 MHz, pressed every 7 s
@@ -551,6 +553,24 @@ sdr-viewer fm-101.cu8 --rate 2.4M --center 101M --snapshot 160x45 --screen 8 --s
 The generator has two stations: `SDR DEMO` at 99.6 MHz with a
 RadioText and `SDR NEWS` at 100.4 MHz with its name alone
 (`--center 100M`).
+
+### The map
+
+`v` on the pulse (6) and on the decoders (8) shows, in place of the
+list, the nodes, aircraft, ships and APRS stations that told where they
+are, and our GPS fix (`⊕ here`): a node `●` (the one the app talks to
+`◉`), an aircraft `▲`, a ship `◆`, an APRS station `■`, each named
+beside it, dimmed when its position is old (15 minutes for a node, 5
+for the decoders). The land is filled and the sea dark, with the cities:
+the larger, the further out they show (at the closest every one of some
+50 000 people), no name over another. The map opens fitted to every
+source and the fix; `+` and `-` go closer and further around the
+selected source (`↑` `↓`, as on the list), or around the fix; `v` again
+is the list. The scale is at the bottom left, with how many of the list
+told no position. The map is compiled in — the whole world, offline,
+1.7 MB of the binary: Natural Earth's 1:10m land, minor islands and
+populated places (public domain, <https://www.naturalearthdata.com>),
+packed by `scripts/make-map.py`.
 
 ### GPS
 
@@ -811,4 +831,5 @@ scripts/deb.sh TARGET   # the .deb of a release build (cargo-deb)
 
 ## License
 
-GPL-3.0-or-later, see [LICENSE](LICENSE).
+GPL-3.0-or-later, see [LICENSE](LICENSE). The map's data is Natural
+Earth's, in the public domain.

@@ -11,6 +11,7 @@ sdr-decode = { workspace = true }
 sdr-detect = { workspace = true }
 sdr-dsp = { workspace = true }
 sdr-gps = { workspace = true }
+sdr-map = { workspace = true }
 sdr-mesh = { workspace = true }
 ratatui = { workspace = true }
 

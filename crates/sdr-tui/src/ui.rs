@@ -58,22 +58,30 @@ const PERIOD_KEYS: [(&str, &str); 3] = [
     ("Enter", "tune to the selected channel"),
 ];
 
-const MESH_KEYS: [(&str, &str); 6] = [
+const MESH_KEYS: [(&str, &str); 7] = [
     ("↑, ↓", "select a node (PgUp, PgDn, Home, End)"),
-    ("+, -", "less, more time to a column"),
+    ("v", "the nodes on a map, or the list"),
+    (
+        "+, -",
+        "less, more time to a column; on the map, closer, further",
+    ),
     ("s", "sort by the last heard, by the fewest hops"),
     ("a", "only the nodes heard in the last 15 m, or all"),
     ("m", "start the list afresh: only what is heard from now"),
     ("X, X", "erase every node: those heard again come back"),
 ];
 
-const DECODER_KEYS: [(&str, &str); 4] = [
+const DECODER_KEYS: [(&str, &str); 5] = [
     ("↑, ↓", "select a device (PgUp, PgDn, Home, End)"),
     (
         "[, ]",
         "tune to the decoders' next band: RDS, APRS, AIS, POCSAG, rtl_433, ADS-B",
     ),
-    ("+, -", "less, more time to a column"),
+    ("v", "the devices on a map, or the list"),
+    (
+        "+, -",
+        "less, more time to a column; on the map, closer, further",
+    ),
     ("X, X", "erase every device: catch afresh from now"),
 ];
 
@@ -1704,6 +1712,70 @@ mod tests {
         app.status.state = SourceState::Off;
         let text = render_text(&app, 100, 24);
         assert!(!text.contains("rtl_433 is off"), "{text}");
+    }
+
+    #[test]
+    fn v_shows_the_devices_on_a_map_with_the_cities_and_the_scale() {
+        use crate::decoders::tests::message;
+        use sdr_decode::bridge::DecoderUpdate;
+        let mut app = decoders_app();
+        for (model, id, name, latitude, longitude) in [
+            ("ADS-B", "738de0", ("flight", "DEMO1"), "48.95", "2.45"),
+            (
+                "AIS",
+                "211000001",
+                ("shipname", "SEA STAR"),
+                "49.60",
+                "0.05",
+            ),
+        ] {
+            let fields = [("latitude", latitude), ("longitude", longitude), name];
+            let message = message(model, id, 3_590.0, &fields);
+            app.decoders.on_update(DecoderUpdate::Message(message));
+        }
+        press_key(&mut app, 'v');
+        let text = render_text(&app, 80, 24);
+        // A source's name is a cell right of it: the map shows between.
+        for shown in [
+            "▲▀DEMO1",
+            "◆▀SEA STAR",
+            "·Rouen",
+            "50 km",
+            "3 more tell no position",
+        ] {
+            assert!(text.contains(shown), "{shown} not in\n{text}");
+        }
+        // Closer, around the selected: the time axis's scale stays, the
+        // map's changes.
+        app.decoders.move_selection(1);
+        press_key(&mut app, '+');
+        let text = render_text(&app, 80, 24);
+        assert!(text.contains("20 km"), "{text}");
+        assert_eq!(app.decoders.seconds_per_column(), 60);
+        insta::assert_snapshot!(render(&app, 80, 24).backend());
+        press_key(&mut app, 'v');
+        assert!(render_text(&app, 80, 24).contains("Acurite-Tower"));
+    }
+
+    #[test]
+    fn v_on_the_pulse_shows_the_nodes_that_told_where_they_are() {
+        use crate::mesh::tests::{GATE, packet, place};
+        use sdr_mesh::update::{Content, MeshUpdate};
+        let mut app = mesh_app();
+        let told = packet(GATE, 35_400, Content::Position(place(32.82)));
+        app.mesh.on_update(MeshUpdate::Packet(told));
+        press_key(&mut app, 'v');
+        let text = render_text(&app, 80, 24);
+        assert!(text.contains("●▀HG1"), "{text}");
+        assert!(text.contains("more tell no position"), "{text}");
+        app.mesh.set_here(None);
+        app.mesh.map.toggle();
+        assert!(!render_text(&app, 80, 24).contains("●▀HG1"));
+    }
+
+    fn press_key(app: &mut App, key: char) {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        app.on_key(KeyEvent::from(KeyCode::Char(key)));
     }
 
     fn mesh_app() -> App {

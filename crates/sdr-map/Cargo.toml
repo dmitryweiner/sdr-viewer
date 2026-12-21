@@ -1,0 +1,12 @@
+[package]
+name = "sdr-map"
+description = "The world map for the sources that tell where they are: land, sea and cities."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sdr-gps = { workspace = true }
+
+[lints]
+workspace = true

@@ -14,6 +14,8 @@ pub mod fragment;
 pub mod gps;
 pub mod log;
 mod log_ui;
+pub mod map;
+mod map_ui;
 pub mod mesh;
 mod mesh_ui;
 pub mod panorama;

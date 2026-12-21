@@ -22,6 +22,7 @@ use sdr_decode::window::WIDTH_HZ;
 use crate::axis_ui;
 use crate::channels::format_ago;
 use crate::decoders::{DecodersView, DeviceRow, Link, id_of, summary_from};
+use crate::map_ui;
 use crate::spectrum::BARS;
 
 /// Columns for the model and the id: "LaCrosse-TX141THBv2 636021575" and
@@ -88,6 +89,15 @@ pub(crate) fn draw(frame: &mut Frame, view: &DecodersView, area: Rect) {
     .areas(area);
     frame.render_widget(header_line(view), header);
     frame.render_widget(Paragraph::new(feed), feed_area);
+    if view.map.shown {
+        let (markers, unplaced) = view.markers();
+        let area = Rect {
+            height: axis.height + list.height,
+            ..axis
+        };
+        map_ui::draw(frame, &view.map, &markers, view.here(), unplaced, area);
+        return;
+    }
     if rows.is_empty() {
         let text = Paragraph::new(empty_text(&view.link))
             .centered()

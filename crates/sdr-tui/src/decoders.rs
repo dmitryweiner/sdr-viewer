@@ -10,11 +10,12 @@ use std::collections::VecDeque;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sdr_decode::bridge::{Decoder, DecoderUpdate};
-use sdr_decode::{Device, Message, rds};
+use sdr_decode::{Device, Message, adsb, ais, aprs, rds};
 use sdr_gps::Place;
 
 use crate::axis::TimeAxis;
 use crate::gps::format_metres;
+use crate::map::{Kind, MapView, Marker};
 
 /// How far back each device's messages are kept.
 pub const HISTORY_S: u64 = 24 * 3600;
@@ -87,7 +88,13 @@ pub struct DecodersView {
     erased_at: u64,
     /// Where we are, by the GPS: the distances are from here.
     here: Option<Place>,
+    /// The devices on a map (`v`) in place of the list.
+    pub map: MapView,
 }
+
+/// A device's position this recent is bright on the map: a ship under
+/// way calls every few seconds, at anchor every 3 minutes.
+const FRESH_S: u64 = 5 * 60;
 
 impl Default for DecodersView {
     fn default() -> Self {
@@ -108,6 +115,7 @@ impl DecodersView {
             kept: false,
             erased_at: 0,
             here: None,
+            map: MapView::default(),
         }
     }
 
@@ -267,6 +275,38 @@ impl DecodersView {
     /// Where we are, by the GPS, while it has a fix.
     pub fn set_here(&mut self, here: Option<Place>) {
         self.here = here;
+    }
+
+    /// The devices that told where they are, as the map shows them, in
+    /// the list's order; and how many of the list told no place.
+    pub fn markers(&self) -> (Vec<Marker>, usize) {
+        let rows = self.rows();
+        let selected = self.selected_row();
+        let markers: Vec<Marker> = (rows.iter().enumerate())
+            .filter_map(|(at, row)| {
+                let named = |name: &str| {
+                    (row.said.iter())
+                        .find_map(|(field, value)| (field == name).then(|| value.clone()))
+                };
+                Some(Marker {
+                    place: place_of(&row.said)?,
+                    label: NAMES
+                        .iter()
+                        .find_map(|name| named(name))
+                        .unwrap_or_else(|| row.name()),
+                    kind: match row.device.model.as_str() {
+                        adsb::MODEL => Kind::Aircraft,
+                        ais::MODEL => Kind::Ship,
+                        aprs::MODEL => Kind::Station,
+                        _ => Kind::Other,
+                    },
+                    fresh: self.now().saturating_sub(row.last_heard) <= FRESH_S,
+                    selected: selected == Some(at),
+                })
+            })
+            .collect();
+        let unplaced = rows.len() - markers.len();
+        (markers, unplaced)
     }
 
     pub fn here(&self) -> Option<Place> {
@@ -614,6 +654,39 @@ pub(crate) mod tests {
 
     fn told(view: &mut DecodersView, message: Message) {
         view.on_update(DecoderUpdate::Message(message));
+    }
+
+    #[test]
+    fn the_devices_that_told_where_they_are_are_markers_for_the_map() {
+        use crate::map::Kind;
+        let mut view = view(1_000);
+        let here = [("latitude", "32.85"), ("longitude", "35.01")];
+        let flight = [&here[..], &[("flight", "DEMO1")]].concat();
+        told(&mut view, message("ADS-B", "738de0", 990.0, &flight));
+        let ship = [&here[..], &[("shipname", "SEA STAR")]].concat();
+        told(&mut view, message("AIS", "211000001", 500.0, &ship));
+        told(&mut view, message("APRS", "N0CALL-9", 995.0, &here));
+        told(&mut view, message("Generic-Remote", "23100", 998.0, &[]));
+        let (markers, unplaced) = view.markers();
+        let found: Vec<_> = (markers.iter())
+            .map(|marker| (marker.label.as_str(), marker.kind, marker.fresh))
+            .collect();
+        // The ship was heard more than 5 minutes ago.
+        assert_eq!(
+            found,
+            [
+                ("N0CALL-9", Kind::Station, true),
+                ("DEMO1", Kind::Aircraft, true),
+                ("SEA STAR", Kind::Ship, false),
+            ]
+        );
+        assert_eq!(unplaced, 1);
+        assert_eq!(markers[0].place.longitude, 35.01);
+        view.move_selection(1);
+        view.move_selection(1);
+        let (markers, _) = view.markers();
+        let selected: Vec<bool> = markers.iter().map(|marker| marker.selected).collect();
+        assert_eq!(selected, [true, false, false]);
     }
 
     #[test]
