@@ -21,8 +21,14 @@ car's tyres as one row — and, tuned to their bands, aircraft (ADS-B,
 the app's own decoder), ships (AIS, through AIS-catcher), radio
 amateurs' packets (APRS, through direwolf), pagers (POCSAG, through
 multimon-ng) and the broadcast stations' names and texts (RDS, through
-redsea). The channel under the cursor can be listened to: AM, narrow
-FM or broadcast FM, with a squelch. See
+redsea); `[` and `]` there tune from one decoder's band to the next.
+The channel under the cursor can be listened to: AM, narrow FM or
+broadcast FM, with a squelch. With `gpsd` the app knows where it is:
+the distances to the nodes, aircraft, ships and APRS stations, and the
+session's clock put right by the satellites' time. `v` shows the nodes
+and the decoders' sources on a map of the world compiled in — land,
+sea and cities, offline. Packages for amd64 and arm64 come with each
+release. See
 [plans/PLAN.md](plans/PLAN.md) for what comes next.
 
 ![The spectrum and the waterfall of a busy 433 MHz band](docs/screenshots/spectrum.png)
