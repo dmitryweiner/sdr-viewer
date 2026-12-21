@@ -1289,8 +1289,8 @@ mod tests {
         let (started, launches) = mpsc::channel();
         // It tells, as the packet's comment, the bytes it was given.
         let script = r#"n=$(wc -c | tr -d ' ')
-echo "[0.3] N0CALL-9>APDW17,WIDE1-1:!3249.00N/03459.00E>demo<0x0a>"
-echo "0,1796392400,2026-12-04T13:53:20Z,N0CALL-9,N0CALL-9,50(14/14),0,!,N0CALL-9,/>,32.816667,34.983333,,,,,,,,,,$n""#;
+echo "[0.3] N0CALL-9>APDW17,WIDE1-1:!4043.50N/07400.00W>demo<0x0a>"
+echo "0,1796392400,2026-12-04T13:53:20Z,N0CALL-9,N0CALL-9,50(14/14),0,!,N0CALL-9,/>,40.725000,-74.000000,,,,,,,,,,$n""#;
         let spawn = move |launch: &Launch| {
             let config = launch.dir.as_ref().unwrap().join(&launch.args[1]);
             let written = std::fs::read_to_string(&config).ok();

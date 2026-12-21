@@ -22,6 +22,7 @@ use sdr_mesh::update::{BROADCAST, Content, DeviceMetrics, Packet, Position};
 use crate::axis_ui;
 use crate::channels::format_ago;
 use crate::gps::format_metres;
+use crate::map_ui;
 use crate::mesh::{ACTIVE_S, Link, MeshView, NodeRow, Order};
 use crate::spectrum::BARS;
 
@@ -67,6 +68,11 @@ pub(crate) fn draw(frame: &mut Frame, view: &MeshView, area: Rect) {
             texts.map(|text| feed_line(view, text)).collect()
         }
     };
+    // Under the map the feed keeps its size, whatever it holds.
+    let mut feed = feed;
+    if view.map.shown {
+        feed.resize(feed.len().max(lines), Line::default());
+    }
     let [header, axis, list, notes_area, feed_area, card_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
@@ -81,6 +87,15 @@ pub(crate) fn draw(frame: &mut Frame, view: &MeshView, area: Rect) {
     frame.render_widget(Paragraph::new(notes), notes_area);
     frame.render_widget(Paragraph::new(feed), feed_area);
     frame.render_widget(Paragraph::new(card), card_area);
+    if view.map.shown {
+        let (markers, unplaced) = view.markers();
+        let area = Rect {
+            height: axis.height + list.height,
+            ..axis
+        };
+        map_ui::draw(frame, &view.map, &markers, view.here(), unplaced, area);
+        return;
+    }
     if rows.is_empty() {
         let text = Paragraph::new(empty_text(&view.link))
             .centered()

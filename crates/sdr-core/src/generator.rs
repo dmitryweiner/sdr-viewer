@@ -55,8 +55,10 @@ pub struct Fm {
 }
 
 /// An APRS packet's sound, as direwolf's `gen_packets -r 24000` made it:
-/// `N0CALL-9>APDW18,WIDE1-1:!3249.00N/03459.00E>090/027/A=000150
-/// sdr-viewer demo`, 16-bit little-endian, its peaks at 8191.
+/// `N0CALL-9>APDW18,WIDE1-1:!4043.50N/07400.00W>090/027/A=000150
+/// sdr-viewer demo` (a car in New York), 16-bit little-endian, its peaks
+/// at 8191: the WAV `gen_packets -r 24000 -o FILE` writes of a file with
+/// that line, without its 44 bytes of header.
 const APRS_DEMO: &[u8] = include_bytes!("aprs-demo.s16");
 
 impl Fm {
@@ -235,14 +237,15 @@ impl Code {
 }
 
 /// The demo's aircraft, Mode S address 738DE0: callsign DEMO1, 12 000 ft
-/// over 32.8 N 35.0 E (the even and the odd half of its position), 250 kt
+/// over 40.75 N 73.98 W, New York (the even and the odd half of its
+/// position, CPR-encoded at 17 bits as the decoder reads them), 250 kt
 /// due east, level; four frames a second, at 0.6 s into it, 0.85, 1.1
 /// and 1.35 (0.1 and 0.35 of the next).
 const DEMO_AIRCRAFT: [(f64, &str); 4] = [
     (0.0, "8D738DE02010534FC60820DB7F95"),
-    (0.25, "8D738DE0584181DDDFB8E48527D5"),
+    (0.25, "8D738DE05841832AAB8148123198"),
     (0.5, "8D738DE09900FB00200400F1C52D"),
-    (0.75, "8D738DE05841858093871CBFE48C"),
+    (0.75, "8D738DE0584186B6C3EA7FD3D65B"),
 ];
 
 #[derive(Debug, Clone, PartialEq)]

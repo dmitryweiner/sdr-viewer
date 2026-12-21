@@ -12,7 +12,8 @@
 # busiest pictures), else on the generator; one sweeping the generator
 # for the panorama; one that tunes the generator through the decoders'
 # bands (ADS-B, APRS, POCSAG, RDS, rtl_433) for screen 8, beside
-# scripts/fake-gpsd.py so the rows tell distances. Nothing of the
+# scripts/fake-gpsd.py so the rows tell distances, and its map (`v`;
+# the generator's sources are over New York). Nothing of the
 # user's is touched: the database, the channels, the alerts and the
 # samples go to a temporary directory. No person: the mesh's screen is
 # left out, its nodes are people's.
@@ -123,6 +124,9 @@ Type "+"
 Sleep 1s
 Show
 Screenshot "$out/decoders.png"
+Type "v---"
+Sleep 1s
+Screenshot "$out/map.png"
 Hide
 Type "q"
 Sleep 1s

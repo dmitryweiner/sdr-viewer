@@ -14,6 +14,7 @@ sdr-decode = { path = "crates/sdr-decode" }
 sdr-detect = { path = "crates/sdr-detect" }
 sdr-dsp = { path = "crates/sdr-dsp" }
 sdr-gps = { path = "crates/sdr-gps" }
+sdr-map = { path = "crates/sdr-map" }
 sdr-mesh = { path = "crates/sdr-mesh" }
 sdr-rtl = { path = "crates/sdr-rtl" }
 sdr-store = { path = "crates/sdr-store" }

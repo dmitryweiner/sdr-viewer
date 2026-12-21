@@ -20,6 +20,7 @@ use crate::decoders::{self, DecodersView};
 use crate::fragment::{Fragment, Picture};
 use crate::gps::{GpsView, format_span};
 use crate::log::LogView;
+use crate::map::MapView;
 use crate::mesh::{Link, MeshView};
 use crate::panorama::{PanoramaView, parse_range, step_range};
 use crate::period::{DELAYS, USUAL};
@@ -535,6 +536,14 @@ impl App {
     }
 
     fn on_decoders_key(&mut self, key: KeyEvent) {
+        if self.decoders.map.shown
+            && let Some(by) = map_key(&mut self.decoders.map, key)
+        {
+            if by != 0 {
+                self.decoders.move_selection(by);
+            }
+            return;
+        }
         match key.code {
             KeyCode::Up => self.decoders.move_selection(-1),
             KeyCode::Down => self.decoders.move_selection(1),
@@ -542,6 +551,9 @@ impl App {
             KeyCode::PageDown => self.decoders.move_selection(LOG_PAGE),
             KeyCode::Home => self.decoders.move_selection(isize::MIN),
             KeyCode::End => self.decoders.move_selection(isize::MAX),
+            KeyCode::Char('v') => self.decoders.map.toggle(),
+            KeyCode::Char('+' | '=') if self.decoders.map.shown => self.decoders.map.zoom_in(),
+            KeyCode::Char('-') if self.decoders.map.shown => self.decoders.map.zoom_out(),
             KeyCode::Char('+' | '=') => self.decoders.zoom_in(),
             KeyCode::Char('-') => self.decoders.zoom_out(),
             KeyCode::Char('[') => self.tune_to_stop(false),
@@ -857,6 +869,14 @@ impl App {
     }
 
     fn on_mesh_key(&mut self, key: KeyEvent) {
+        if self.mesh.map.shown
+            && let Some(by) = map_key(&mut self.mesh.map, key)
+        {
+            if by != 0 {
+                self.mesh.move_selection(by);
+            }
+            return;
+        }
         match key.code {
             KeyCode::Up => self.mesh.move_selection(-1),
             KeyCode::Down => self.mesh.move_selection(1),
@@ -864,6 +884,9 @@ impl App {
             KeyCode::PageDown => self.mesh.move_selection(LOG_PAGE),
             KeyCode::Home => self.mesh.move_selection(isize::MIN),
             KeyCode::End => self.mesh.move_selection(isize::MAX),
+            KeyCode::Char('v') => self.mesh.map.toggle(),
+            KeyCode::Char('+' | '=') if self.mesh.map.shown => self.mesh.map.zoom_in(),
+            KeyCode::Char('-') if self.mesh.map.shown => self.mesh.map.zoom_out(),
             KeyCode::Char('+' | '=') => self.mesh.zoom_in(),
             KeyCode::Char('-') => self.mesh.zoom_out(),
             KeyCode::Char('s') => self.mesh.next_order(),
@@ -1144,6 +1167,33 @@ impl App {
         let index = usize::from(self.screen.key() - 1);
         self.screen = Screen::ALL[(index + by) % Screen::ALL.len()];
     }
+}
+
+/// A share of the map an arrow moves it, and with Shift.
+const MAP_STEP: f64 = 0.1;
+const MAP_LEAP: f64 = 1.0;
+
+/// The map's own keys while it is shown: the arrows move it, PgUp and
+/// PgDn select the source before or after, `c` fits it again. Some with
+/// how far the selection moves (0: not at all — a move of 0 would select
+/// the first); None for a key that is not the map's.
+fn map_key(map: &mut MapView, key: KeyEvent) -> Option<isize> {
+    let step = if key.modifiers.contains(KeyModifiers::SHIFT) {
+        MAP_LEAP
+    } else {
+        MAP_STEP
+    };
+    match key.code {
+        KeyCode::Left => map.pan(-step, 0.0),
+        KeyCode::Right => map.pan(step, 0.0),
+        KeyCode::Up => map.pan(0.0, -step),
+        KeyCode::Down => map.pan(0.0, step),
+        KeyCode::Char('c') => map.fit_again(),
+        KeyCode::PageUp => return Some(-1),
+        KeyCode::PageDown => return Some(1),
+        _ => return None,
+    }
+    Some(0)
 }
 
 /// The rules' names, for a word to the user.
@@ -2360,6 +2410,65 @@ mod tests {
         app.commands.clear();
         press(&mut app, KeyCode::Char('d'));
         assert_eq!(app.commands, [Command::DecodeAt(434.52e6)]);
+    }
+
+    #[test]
+    fn on_the_map_the_arrows_move_it_and_pgup_pgdn_select() {
+        use crate::decoders::tests::message;
+        use crate::map::{Kind, Marker};
+        let mut app = app();
+        app.screen = Screen::Decoders;
+        for (id, start_s) in [("A", 1.0), ("B", 2.0), ("C", 3.0)] {
+            let fields = [("latitude", "40.7"), ("longitude", "-74.0")];
+            let message = message("APRS", id, start_s, &fields);
+            app.decoders.on_update(DecoderUpdate::Message(message));
+        }
+        press(&mut app, KeyCode::Char('v'));
+        // Drawn once, as the screen does.
+        let marker = Marker {
+            place: sdr_gps::Place {
+                latitude: 40.7,
+                longitude: -74.0,
+            },
+            label: "A".into(),
+            kind: Kind::Station,
+            fresh: true,
+            selected: false,
+        };
+        let drawn = app
+            .decoders
+            .map
+            .view(std::slice::from_ref(&marker), None, 100, 50)
+            .unwrap();
+        press(&mut app, KeyCode::Right);
+        // A tenth of the view a press.
+        let put = app
+            .decoders
+            .map
+            .view(std::slice::from_ref(&marker), None, 100, 50)
+            .unwrap();
+        assert_eq!(put, drawn.moved(10.0, 0.0));
+        press(&mut app, KeyCode::Down);
+        assert_eq!(app.decoders.selected(), None);
+        assert!(app.decoders.map.is_put());
+        press(&mut app, KeyCode::PageDown);
+        press(&mut app, KeyCode::PageDown);
+        let selected = app.decoders.selected().map(|row| row.name());
+        assert_eq!(selected.as_deref(), Some("B"));
+        press(&mut app, KeyCode::PageUp);
+        let selected = app.decoders.selected().map(|row| row.name());
+        assert_eq!(selected.as_deref(), Some("C"));
+        press(&mut app, KeyCode::Char('c'));
+        assert!(!app.decoders.map.is_put());
+        // On the list, the arrows select again and PgDn jumps by a page.
+        press(&mut app, KeyCode::Char('v'));
+        press(&mut app, KeyCode::Down);
+        let selected = app.decoders.selected().map(|row| row.name());
+        assert_eq!(selected.as_deref(), Some("B"));
+        // The pulse's map is the same.
+        app.screen = Screen::Mesh;
+        press(&mut app, KeyCode::Char('v'));
+        assert!(app.mesh.map.shown && !app.decoders.map.shown);
     }
 
     /// The tunes the commands asked for.

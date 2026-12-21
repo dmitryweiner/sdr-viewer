@@ -10,6 +10,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use crate::axis::TimeAxis;
+use crate::map::{Kind, MapView, Marker};
 
 use sdr_gps::Place;
 use sdr_mesh::update::{
@@ -205,7 +206,13 @@ pub struct MeshView {
     axis: TimeAxis,
     /// Where we are, by the GPS: the distances are from here.
     here: Option<Place>,
+    /// The nodes on a map (`v`) in place of the list.
+    pub map: MapView,
 }
+
+/// A node's position this recent is bright on the map: one that is on
+/// tells it every 15 minutes, by default.
+const FRESH_S: u64 = 15 * 60;
 
 impl MeshView {
     /// A view that will hear from `meshtasticd`, or not (`Link::Off`).
@@ -227,6 +234,7 @@ impl MeshView {
             selected: None,
             axis: TimeAxis::new(FIRST_SCALE),
             here: None,
+            map: MapView::default(),
         }
     }
 
@@ -430,6 +438,41 @@ impl MeshView {
     /// Where we are, by the GPS, while it has a fix.
     pub fn set_here(&mut self, here: Option<Place>) {
         self.here = here;
+    }
+
+    /// The nodes that told where they are, as the map shows them, in the
+    /// list's order; and how many of the list told no place.
+    pub fn markers(&self) -> (Vec<Marker>, usize) {
+        let rows = self.rows();
+        let selected = self.selected_row();
+        let now = self.now();
+        let markers: Vec<Marker> = (rows.iter().enumerate())
+            .filter_map(|(at, row)| {
+                let (position, told) = row.position.as_ref()?;
+                let when = told.or(row.last_heard)?;
+                Some(Marker {
+                    place: place(position),
+                    label: row
+                        .user
+                        .as_ref()
+                        .map_or_else(|| row.id(), |user| user.short_name.clone()),
+                    kind: if Some(row.num) == self.me {
+                        Kind::Own
+                    } else {
+                        Kind::Node
+                    },
+                    fresh: now.saturating_sub(when) <= FRESH_S,
+                    selected: selected == Some(at),
+                })
+            })
+            .collect();
+        let unplaced = rows.len() - markers.len();
+        (markers, unplaced)
+    }
+
+    /// Where we are, by the GPS, while it has a fix.
+    pub fn here(&self) -> Option<Place> {
+        self.here
     }
 
     /// How far `row` is from us when the GPS has a fix, else from the
@@ -1372,6 +1415,47 @@ pub(crate) mod tests {
         view.set_here(None);
         let distance = view.distance_m(&gate).unwrap();
         assert!((distance - 13_343.0).abs() < 1.0, "{distance}");
+    }
+
+    #[test]
+    fn the_nodes_that_told_where_they_are_are_markers_for_the_map() {
+        use crate::map::Kind;
+        let mut view = view();
+        view.set_now(36_000);
+        view.on_update(MeshUpdate::Packet(packet(
+            GATE,
+            35_960,
+            Content::Position(place(32.82)),
+        )));
+        let mut own = packet(ME, 34_000, Content::Position(place(32.81)));
+        own.hop_start = 3;
+        view.on_update(MeshUpdate::Packet(own));
+        let (markers, unplaced) = view.markers();
+        let found: Vec<_> = (markers.iter())
+            .map(|marker| {
+                (
+                    marker.label.as_str(),
+                    marker.kind,
+                    marker.fresh,
+                    marker.selected,
+                )
+            })
+            .collect();
+        // The node's own position is half an hour old.
+        assert_eq!(
+            found,
+            [
+                ("8900", Kind::Own, false, false),
+                ("HG1", Kind::Node, true, false)
+            ]
+        );
+        assert_eq!(markers[1].place.latitude, 32.82);
+        assert_eq!(unplaced, view.rows().len() - 2);
+        while view.selected().map(|row| row.num) != Some(GATE) {
+            view.move_selection(1);
+        }
+        let (markers, _) = view.markers();
+        assert!(markers[1].selected && !markers[0].selected);
     }
 
     #[test]

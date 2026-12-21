@@ -260,7 +260,7 @@ mod tests {
         let lat: f64 = said("latitude").unwrap().parse().unwrap();
         let lon: f64 = said("longitude").unwrap().parse().unwrap();
         assert!(
-            (lat - 32.8).abs() < 1e-3 && (lon - 35.0).abs() < 1e-3,
+            (lat - 40.75).abs() < 1e-3 && (lon + 73.98).abs() < 1e-3,
             "{lat} {lon}"
         );
         assert!(

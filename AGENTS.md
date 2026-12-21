@@ -237,10 +237,17 @@ the SigMF test did, and the raise to 0.1.1 broke it.
 - `scripts/fake-gpsd.py [--port 2948] [--at LAT,LON] [--ahead SECS]
   [--no-fix]` — a stand-in `gpsd` for checks without a GPS: a TPV and a
   SKY a second to every client, a 3D fix of 7 satellites at the place
-  (by default some 1.1 km from the generator's aircraft), the clock's
+  (by default some 1.4 km from the generator's aircraft and 1.9 km
+  from its APRS station, both over New York), the clock's
   time, or `--ahead` of it (`691200`: a clock eight days behind); `--gps
   localhost:2948`. Python 3 alone. With `--ahead 691200` and a `--db` of
   its own, the app's session and events in it are eight days on.
+- `scripts/make-map.py DIR [--out …] [--min-people 50000]` — the map
+  compiled in, `crates/sdr-map/data/world.map`, from Natural Earth's
+  GeoJSON in DIR (`ne_10m_land`, `ne_10m_minor_islands`,
+  `ne_10m_populated_places_simple` of
+  github.com/nvkelso/natural-earth-vector); Python 3 alone. 9633 rings
+  of 472 042 points and 4235 cities: 1.67 MB.
 - `scripts/screenshots.sh [--recording FILE] [main|panorama|decoders]`
   — README's screenshots in `docs/screenshots/`: the release binary in
   a terminal recorded by VHS (`brew install ttyd` and `brew install
@@ -282,7 +289,16 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-17 (later) `sdr-viewer` there is PR #63's build (the
+  Since 2026-12-21 (later) `sdr-viewer` there is PR #67's build of
+  e0f8aa8 (the map moved by the arrows a tenth of the view, the feed
+  under it of a fixed size; the generator's sources over New York);
+  ef82777's (a quarter a step, the feed's size changing) is
+  `sdr-viewer.before-feed`, and the map's first build, without the
+  arrows, `sdr-viewer.before-pan`.
+  That first build replaced the one before the map,
+  `sdr-viewer.before-map` (measured there on the generator alone, no
+  receiver).
+  Before, since 2026-12-17 (later) `sdr-viewer` there was PR #63's build (the
   clock: with `fake-gpsd.py --ahead 691200` beside it, on port 2948,
   and `--db test-clock.db` — removed after — the session and its events
   were eight days on and the status line said "this machine's clock is
@@ -473,7 +489,7 @@ A Cargo workspace under `crates/` (the plan's section 4 lists all eight;
 a crate is added in the phase that needs it):
 
 - `sdr-core` — `Source` trait (`read`, `tune`, `set_gain`,
-  `lost_samples`) and `Iq` samples; `clip` (samples at full scale); `generator` (seeded tones, gated bursts, noise; `Code`s: carriers keyed pulse by pulse with 20 µs edges, `Code::ev1527` a remote — the demo presses one at 433.95 MHz every 7 s from 3.5 s; `Code::mode_s` Mode S frames, keyed hard — the demo's aircraft at 1090 MHz, 738DE0 `DEMO1`, four frames a second; a code's pulses come round its period; `Fm`: a carrier frequency-modulated by a sound, `Fm::aprs_demo` the demo's APRS station `N0CALL-9` at 144.8 MHz, every 10 s from 2.5 s — `aprs-demo.s16`, a packet's sound from direwolf's `gen_packets`; `Fm::pocsag_demo` the demo's pager at 166.35 MHz, `DEMO_PAGER` (`1234567`, "sdr-viewer demo page") every 10 s from 1.5 s, ±4.5 kHz, a sample of sound a bit; `Fm::rds` a broadcast station, ±75 kHz, its MPX looped — `DEMO_STATIONS`, `SDR DEMO` at 99.6 MHz with a RadioText and `SDR NEWS` at 100.4 MHz without, their MPX worked out once a process (`DEMO_MPX`); a tone beyond its band is not heard, as a receiver's filters keep it out), `rds` (the generator's RDS: `block` with its checkword and offset, `groups` — a cycle of 19, so it loops whole at 2.4 MS/s: the name in 0A, 60 characters of RadioText in 2A — `bits`, `mpx`: programme tones, the pilot and the data, differential biphase on 57 kHz), `pocsag` (the generator's pager: `codeword`, BCH(31,21) and parity; `page`: idle up to the address's frame, the address, the 7-bit text, sync words a batch; `bits` after the 576-bit preamble; `sound`, a 1 the lower frequency), `file` (raw IQ
+  `lost_samples`) and `Iq` samples; `clip` (samples at full scale); `generator` (seeded tones, gated bursts, noise; `Code`s: carriers keyed pulse by pulse with 20 µs edges, `Code::ev1527` a remote — the demo presses one at 433.95 MHz every 7 s from 3.5 s; `Code::mode_s` Mode S frames, keyed hard — the demo's aircraft at 1090 MHz, 738DE0 `DEMO1` over New York (40.75 N 73.98 W), four frames a second; a code's pulses come round its period; `Fm`: a carrier frequency-modulated by a sound, `Fm::aprs_demo` the demo's APRS station `N0CALL-9` at 144.8 MHz, at 40.725 N 74.0 W, every 10 s from 2.5 s — `aprs-demo.s16`, a packet's sound from direwolf's `gen_packets` (the WAV of a file with the packet's line, its 44-byte header cut); `Fm::pocsag_demo` the demo's pager at 166.35 MHz, `DEMO_PAGER` (`1234567`, "sdr-viewer demo page") every 10 s from 1.5 s, ±4.5 kHz, a sample of sound a bit; `Fm::rds` a broadcast station, ±75 kHz, its MPX looped — `DEMO_STATIONS`, `SDR DEMO` at 99.6 MHz with a RadioText and `SDR NEWS` at 100.4 MHz without, their MPX worked out once a process (`DEMO_MPX`); a tone beyond its band is not heard, as a receiver's filters keep it out), `rds` (the generator's RDS: `block` with its checkword and offset, `groups` — a cycle of 19, so it loops whole at 2.4 MS/s: the name in 0A, 60 characters of RadioText in 2A — `bits`, `mpx`: programme tones, the pilot and the data, differential biphase on 57 kHz), `pocsag` (the generator's pager: `codeword`, BCH(31,21) and parity; `page`: idle up to the address's frame, the address, the 7-bit text, sync words a batch; `bits` after the 576-bit preamble; `sound`, a 1 the lower frequency), `file` (raw IQ
   formats, looping), `pace` (real-time playback, `Clock` trait), `rate`
   (`RateMeter`), `units` (parse/format Hz), `bands` (`band_at`: the name of the band a
   frequency is in, from a table compiled in), `frame` (`SpectrumFrame`: dBFS
@@ -566,6 +582,15 @@ a crate is added in the phase that needs it):
   `tcp`, `with_port`: 2947), `place` (`Place`, `distance_m`: the
   haversine), `clock` (`offset_ms`: a fix's time against this machine's
   clock, with a fix only; `TOLERANCE_MS`, 10 s; `shifted`).
+- `sdr-map` — the world map: `data` (`world()`: Natural Earth's 1:10m
+  land, minor islands and cities, `data/world.map` compiled in — made by
+  `scripts/make-map.py` — read once: `Ring`s of degrees with their
+  bounds, `City`s the most people first; `parse`), `view` (`View`: a
+  centre, metres a pixel, the pixels; equirectangular around the centre,
+  a pixel square — half a cell; `fit` every place, at least
+  `LEAST_ACROSS_M` across, `zoomed`, `bounds`), `land` (`land`: which
+  pixels are land, the rings in sight filled row by row even-odd;
+  `LandCache`, the last view's again).
 - `sdr-decode` — `Message` (a device — model, channel, id — its fields
   as text, frequency, level, the decoder's JSON line, its start in the
   stream, and whether that start is its place in the samples, `placed`
@@ -698,7 +723,14 @@ a crate is added in the phase that needs it):
   cursor, `default_range` from the band table, `format_range`,
   `parse_range` ("430-440" in MHz), `ranges` and `step_range` for `[`
   `]`, `range_name`),
-  `panorama_ui`, `stops` (the decoders' bands `[` `]` on screen 8
+  `panorama_ui`, `map` (`MapView`, each of the pulse's and screen 8's
+  `map`: shown or not, the zoom from the fit, or where the arrows put
+  it (`pan` from the view last drawn, `fit_again` with `c`); `Marker`s — a place, a
+  name, a `Kind` — that `MeshView::markers` and
+  `DecodersView::markers` make of their rows, with how many told no
+  place; `view`; `scale_m`), `map_ui` (`▀` two pixels a cell, the
+  cities by their people and the metres a pixel, the sources' names
+  where free, the selected's always, the scale), `stops` (the decoders' bands `[` `]` on screen 8
   tune to: `stops` of the region's `Frequencies` — a channel's decoder
   `BESIDE_HZ` above it — and `next`; `App::frequencies`, from the
   command line).
@@ -1045,7 +1077,8 @@ Measured on the dev Mac (Apple Silicon), release build:
 | The ADS-B decoder on the CM4 (`bench-on-device.sh sdr-decode bench_adsb`, the demo at 1090 MHz, full clock) | **7.3 ns a sample = 1.7%** of a core at 2.4 MS/s: 45 at first, 23.6 with the first pulse looked at alone, 7.3 with powers instead of magnitudes in the search. On the Mac 1.4 ns. Live on the CM4 (generator, 160×45, 15 s, screen 8, twice): at `--center 1090M` **39%** of a core with ADS-B, against 50–51% for PR #50's build there, which ran `rtl_433`'s window at 1090 MHz and turned the phasors of carriers beyond the band; at 433.92 MHz 53–55% |
 | GPS on the CM4 (generator, 160×45, 15 s, PR #62's build with and without `--no-gps`, twice, the module's 3D fix through `gpsd`) | nothing measurable: the spectrum (`--keys 1`) 58–59% of a core against 58%, screen 8 (`--keys 8`) 50% against 50%. A snapshot of `air-162-60s.cu8` at `--center 162M --screen 8 --secs 60 --gps localhost` there told 25 ships' distances, the same as worked out apart from the app |
 | The `.deb` from CI (PR #64, stripped) | arm64 **2.1 MB** (xz), 5.6 MB installed; amd64 2.5 MB. With what it recommends, on Ubuntu 24.04: 53 packages, 63 MB (`rtl-433` brings SoapySDR's modules: UHD, bladeRF, LimeSuite…) |
-| Static aarch64 binary from CI | 6.7 MB with ADS-B, AIS and APRS (and the generator's APRS sound, 38 kB); 6.4 MB with the `rtl_433` bridge; 6.0 MB with the novelty detector; 5.9 MB with the mesh's database; 5.7 MB with the mesh client; 5.3 MB with periodicity; 5.1 MB before (4.8 before the `toml` crate, 2.4 before SQLite) |
+| The map's land on the CM4 (`bench-on-device.sh sdr-map`, 160×80 pixels) | **2.7 ms** a map of a town or of 200 km (the continent's ring is turned into pixels whole), 3.4 ms a continent, 17 ms the world; kept while the view stays (`LandCache`), so once a source moves or a key zooms. Reading the world compiled in: 27 ms, once, at the first map. On the Mac (generator, 160×45, 12 s, screen 8, `smoke.py --keys 8`, `8v`, `8v---`): 24, 25, 25% of a core. **On the CM4** (PR #67's build, generator at `--center 1090M`, 160×45, 15 s, twice): 37 and 42% the list, **38 and 43%** the map, 49 and 43% the map zoomed out thrice |
+| Static aarch64 binary from CI | 8.6 MB with the map (PR #67); 6.7 MB with ADS-B, AIS and APRS (and the generator's APRS sound, 38 kB); 6.4 MB with the `rtl_433` bridge; 6.0 MB with the novelty detector; 5.9 MB with the mesh's database; 5.7 MB with the mesh client; 5.3 MB with periodicity; 5.1 MB before (4.8 before the `toml` crate, 2.4 before SQLite) |
 
 Before phasors and the noise table the generator took 70% of a CM4 core:
 measure on the device, the Mac's numbers do not scale.

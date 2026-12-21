@@ -22,6 +22,7 @@ use sdr_decode::window::WIDTH_HZ;
 use crate::axis_ui;
 use crate::channels::format_ago;
 use crate::decoders::{DecodersView, DeviceRow, Link, id_of, summary_from};
+use crate::map_ui;
 use crate::spectrum::BARS;
 
 /// Columns for the model and the id: "LaCrosse-TX141THBv2 636021575" and
@@ -40,6 +41,11 @@ const HEARD: Color = Color::Rgb(90, 200, 120);
 /// The most messages under the list; fewer when long ones fill it.
 const FEED_MESSAGES: usize = 5;
 
+/// Lines under the map for the feed, its title among them, whatever it
+/// holds, so the map does not change its size as messages come: a
+/// quarter of the screen, within these.
+const MAP_FEED: (usize, usize) = (3, 10);
+
 /// A wrapped message's lines go on under its text, not under its name,
 /// when that leaves them as many columns.
 const UNDER_TEXT: usize = 30;
@@ -49,8 +55,11 @@ pub(crate) fn draw(frame: &mut Frame, view: &DecodersView, area: Rect) {
     let selected = view.selected();
     // The list keeps half of what is left at least; the newest message
     // is shown as far as that goes, the others whole or not at all.
-    let room = (usize::from(area.height).saturating_sub(3) / 2)
-        .saturating_sub(usize::from(selected.is_some()));
+    let title = usize::from(selected.is_some());
+    let half = usize::from(area.height).saturating_sub(3) / 2;
+    let quarter = usize::from(area.height) / 4;
+    let fixed = (view.map.shown).then(|| quarter.clamp(MAP_FEED.0, MAP_FEED.1).min(half + title));
+    let room = fixed.unwrap_or(half).saturating_sub(title);
     let mut feed: Vec<Line> = Vec::new();
     for (at, message) in view.feed(FEED_MESSAGES) {
         // All of them, by name; a car's tyres by their own ids.
@@ -79,6 +88,9 @@ pub(crate) fn draw(frame: &mut Frame, view: &DecodersView, area: Rect) {
         );
         feed.insert(0, Line::from(title).bold());
     }
+    if let Some(fixed) = fixed {
+        feed.resize(fixed, Line::default());
+    }
     let [header, axis, list, feed_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
@@ -88,6 +100,15 @@ pub(crate) fn draw(frame: &mut Frame, view: &DecodersView, area: Rect) {
     .areas(area);
     frame.render_widget(header_line(view), header);
     frame.render_widget(Paragraph::new(feed), feed_area);
+    if view.map.shown {
+        let (markers, unplaced) = view.markers();
+        let area = Rect {
+            height: axis.height + list.height,
+            ..axis
+        };
+        map_ui::draw(frame, &view.map, &markers, view.here(), unplaced, area);
+        return;
+    }
     if rows.is_empty() {
         let text = Paragraph::new(empty_text(&view.link))
             .centered()

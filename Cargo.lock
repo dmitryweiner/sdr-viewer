@@ -1886,6 +1886,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sdr-map"
+version = "0.1.1"
+dependencies = [
+ "sdr-gps",
+]
+
+[[package]]
 name = "sdr-mesh"
 version = "0.1.1"
 dependencies = [
@@ -1926,6 +1933,7 @@ dependencies = [
  "sdr-detect",
  "sdr-dsp",
  "sdr-gps",
+ "sdr-map",
  "sdr-mesh",
 ]
 

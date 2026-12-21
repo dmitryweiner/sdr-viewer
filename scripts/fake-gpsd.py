@@ -5,12 +5,14 @@ gpsd 3.25 does — a 3D fix at --at LAT,LON of 7 satellites of 11, the
 time the clock's, or --ahead SECS ahead of it (as if this machine's
 clock were behind) — or, with --no-fix, the time alone. Python 3 alone.
 
-    scripts/fake-gpsd.py [--port 2948] [--at 32.81,34.99] [--ahead 0] [--no-fix]
+    scripts/fake-gpsd.py [--port 2948] [--at 40.74,-73.99] [--ahead 0] [--no-fix]
     cargo run --release -- --gps localhost:2948 --center 1090M
     scripts/fake-gpsd.py --ahead 691200    # a clock eight days behind
 
-The generator's aircraft (DEMO1, at 1090 MHz) is over 32.8 N 35.0 E: the
-default place is some 1.4 km from it.
+The generator's aircraft (DEMO1, at 1090 MHz) is over 40.75 N 73.98 W,
+New York, and its APRS station (N0CALL-9, at 144.8 MHz) at 40.725 N
+74.0 W: the default place is some 1.4 km from the one and 1.9 km from
+the other.
 """
 import argparse
 import json
@@ -50,7 +52,7 @@ def serve(client, place, fix, ahead):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=2948)
-    parser.add_argument("--at", default="32.81,34.99", help="LAT,LON in degrees")
+    parser.add_argument("--at", default="40.74,-73.99", help="LAT,LON in degrees")
     parser.add_argument("--no-fix", action="store_true", help="the time alone")
     parser.add_argument("--ahead", type=float, default=0, help="seconds the time is ahead")
     args = parser.parse_args()

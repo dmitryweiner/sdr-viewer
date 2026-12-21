@@ -925,7 +925,7 @@ mod tests {
         std::thread::spawn(move || {
             for mut client in listener.incoming().flatten() {
                 let reports = concat!(
-                    r#"{"class":"TPV","mode":3,"lat":32.81,"lon":35.0,"altMSL":100.0}"#,
+                    r#"{"class":"TPV","mode":3,"lat":40.74,"lon":-73.98,"altMSL":100.0}"#,
                     "\n",
                     r#"{"class":"SKY","nSat":11,"uSat":7}"#,
                     "\n"
