@@ -68,6 +68,11 @@ pub(crate) fn draw(frame: &mut Frame, view: &MeshView, area: Rect) {
             texts.map(|text| feed_line(view, text)).collect()
         }
     };
+    // Under the map the feed keeps its size, whatever it holds.
+    let mut feed = feed;
+    if view.map.shown {
+        feed.resize(feed.len().max(lines), Line::default());
+    }
     let [header, axis, list, notes_area, feed_area, card_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),

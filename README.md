@@ -574,7 +574,9 @@ tenth of the view (with Shift a whole view); from then on it stays
 where it was put — the sources move on it, `+` and `-` are around its
 middle — until `c` fits every source again. `PgUp` and `PgDn` select
 the source before or after, in the list's order, `Esc` lets go; `v`
-again is the list. The scale is at the bottom left, with how many of the list
+again is the list. Under the map the latest messages keep a size of
+their own — a quarter of the screen on screen 8, between 3 and 10
+lines — so the map does not jump as they come. The scale is at the bottom left, with how many of the list
 told no position. The map is compiled in — the whole world, offline,
 1.7 MB of the binary: Natural Earth's 1:10m land, minor islands and
 populated places (public domain, <https://www.naturalearthdata.com>),

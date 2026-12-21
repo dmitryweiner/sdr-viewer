@@ -1766,6 +1766,30 @@ mod tests {
     }
 
     #[test]
+    fn under_the_map_the_feed_keeps_its_size_as_messages_come() {
+        use crate::decoders::tests::message;
+        use sdr_decode::bridge::DecoderUpdate;
+        let mut app = decoders_app();
+        let fields = [("latitude", "40.75"), ("longitude", "-73.98")];
+        let aircraft = message("ADS-B", "738de0", 3_590.0, &fields);
+        app.decoders.on_update(DecoderUpdate::Message(aircraft));
+        press_key(&mut app, 'v');
+        let map_rows = |app: &App| {
+            let text = render_text(app, 120, 40);
+            text.lines().filter(|line| line.starts_with('▀')).count()
+        };
+        let before = map_rows(&app);
+        // A long page: five lines more of feed, were it not fixed.
+        let text = "a page long enough to take several lines of the feed ".repeat(6);
+        let page = message("POCSAG", "2000043", 3_595.0, &[("message", &text)]);
+        app.decoders.on_update(DecoderUpdate::Message(page));
+        assert_eq!(map_rows(&app), before);
+        // And with a device selected, its title among the lines.
+        app.decoders.move_selection(1);
+        assert_eq!(map_rows(&app), before);
+    }
+
+    #[test]
     fn v_on_the_pulse_shows_the_nodes_that_told_where_they_are() {
         use crate::mesh::tests::{GATE, packet, place};
         use sdr_mesh::update::{Content, MeshUpdate};
