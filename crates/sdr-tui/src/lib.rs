@@ -22,6 +22,7 @@ pub mod period;
 mod period_ui;
 pub mod spectrum;
 mod spectrum_ui;
+pub mod stops;
 pub mod ui;
 
 pub use app::{App, Command, Screen, SourceState, SourceStatus};

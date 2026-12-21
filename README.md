@@ -428,7 +428,8 @@ tyres' pressure sensors are one row: sensors of one model heard within
 a minute whose ids differ in the last three digits alone
 (`Hyundai-VDO 413468·· ×4`), its feed naming each tyre. Under the rows the
 latest messages with their frequency, level and every field, of the
-selected device alone while one is. With the event database (see "The
+selected device alone while one is — each whole, a long one (a page)
+wrapped under its text. With the event database (see "The
 event database") every message is kept for 7 days and the screen starts
 with the last day of them; erasing the log (`X` `X` on screen 5) leaves
 them, `X` `X` here erases them.
@@ -436,6 +437,7 @@ them, `X` `X` here erases them.
 | Key | What |
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a device (`Esc` lets go) |
+| `[` `]` | tune to the decoders' next band down or up, round: RDS (100 MHz), APRS (300 kHz above `--aprs`), AIS (162 MHz), POCSAG (300 kHz above `--pocsag`), `rtl_433` (300 kHz above `--rtl433`, its window put back there), ADS-B (1090 MHz) — beside a channel, so the receiver's spike is not on it |
 | `+` `-` | less, more time to a column: 10 s, 30 s, 1 m, 5 m, 15 m, 1 h |
 | `X` `X` | erase every device (it asks once): the rows, the feed, and with a database the decoders' messages there too; what is decoded from then on is caught afresh. The log's events stay |
 

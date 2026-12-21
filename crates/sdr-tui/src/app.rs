@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use sdr_core::units::{format_hz, parse_hz};
 use sdr_core::{GainChange, SourceInfo, SpectrumFrame};
-use sdr_decode::bridge::DecoderUpdate;
+use sdr_decode::bridge::{DecoderUpdate, Frequencies};
 use sdr_decode::listen::{Listen, Mode};
 use sdr_decode::window;
 use sdr_detect::alert::DEFAULT_MIN_ABOVE_DB;
@@ -24,6 +24,7 @@ use crate::mesh::{Link, MeshView};
 use crate::panorama::{PanoramaView, parse_range, step_range};
 use crate::period::{DELAYS, USUAL};
 use crate::spectrum::SpectrumView;
+use crate::stops;
 
 /// The screens of the plan (section 5), in the order of their digit keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,6 +221,9 @@ pub struct App {
     /// How far this session's times were put right by the GPS's time,
     /// milliseconds, after its first fix: 0 when they were not.
     clock: Option<i64>,
+    /// The region's frequencies of the decoders: where `[` and `]` on
+    /// screen 8 tune to.
+    pub frequencies: Frequencies,
 }
 
 /// The channel listened to: where the spectrum's cursor was put, or where
@@ -277,6 +281,7 @@ impl App {
             armed: None,
             listening: None,
             clock: None,
+            frequencies: Frequencies::default(),
             source,
         }
     }
@@ -539,6 +544,8 @@ impl App {
             KeyCode::End => self.decoders.move_selection(isize::MAX),
             KeyCode::Char('+' | '=') => self.decoders.zoom_in(),
             KeyCode::Char('-') => self.decoders.zoom_out(),
+            KeyCode::Char('[') => self.tune_to_stop(false),
+            KeyCode::Char(']') => self.tune_to_stop(true),
             // Not to be undone: asked twice.
             KeyCode::Char('X') => match (self.decoders.known(), self.decoders.heard()) {
                 (0, _) => self.notice = Some("nothing decoded: nothing to erase".into()),
@@ -561,6 +568,31 @@ impl App {
             },
             _ => {}
         }
+    }
+
+    /// `[` `]` on screen 8: the decoders' next band down or up, from
+    /// the last tune asked for while the reader has not yet answered.
+    fn tune_to_stop(&mut self, up: bool) {
+        let center_hz = (self.commands.iter().rev())
+            .find_map(|command| match command {
+                Command::Tune(hz) => Some(*hz),
+                _ => None,
+            })
+            .unwrap_or(self.source.center_hz);
+        let stop = stops::next(&self.frequencies, center_hz, up);
+        self.tune(stop.center_hz);
+        let at = format!("{} at {}", stop.decoder.name(), format_hz(stop.center_hz));
+        self.done = Some(match stop.window_hz {
+            Some(window_hz) => {
+                self.commands.push(Command::DecodeAt(window_hz));
+                format!(
+                    "{at}: its window {} ± {}",
+                    format_hz(window_hz),
+                    format_hz(window::WIDTH_HZ / 2.0)
+                )
+            }
+            None => at,
+        });
     }
 
     /// `d`: `rtl_433` hears the window around `hz` from now on.
@@ -2328,6 +2360,49 @@ mod tests {
         app.commands.clear();
         press(&mut app, KeyCode::Char('d'));
         assert_eq!(app.commands, [Command::DecodeAt(434.52e6)]);
+    }
+
+    /// The tunes the commands asked for.
+    fn tunes(app: &App) -> Vec<f64> {
+        (app.commands.iter())
+            .filter_map(|command| match command {
+                Command::Tune(hz) => Some(*hz),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn brackets_on_screen_8_tune_to_the_decoders_bands_in_turn() {
+        let mut app = app_decoding();
+        app.screen = Screen::Decoders;
+        // From 433.92 MHz, off every stop: rtl_433's, beside it, is the
+        // next up, its window put back on its frequency.
+        press(&mut app, KeyCode::Char(']'));
+        assert_eq!(tunes(&app), [434.22e6]);
+        assert!(app.commands.contains(&Command::DecodeAt(433.92e6)));
+        assert_eq!(app.screen, Screen::Decoders);
+        assert_eq!(
+            app.done.as_deref(),
+            Some("rtl_433 at 434.220 MHz: its window 433.920 MHz ± 125.000 kHz")
+        );
+        // A second press before the reader has answered goes on from the
+        // tune asked for, not from where the band still is.
+        press(&mut app, KeyCode::Char(']'));
+        assert_eq!(tunes(&app), [434.22e6, 1090e6]);
+        assert_eq!(app.done.as_deref(), Some("ADS-B at 1.090 GHz"));
+        app.commands.clear();
+        app.source.center_hz = 1090e6;
+        press(&mut app, KeyCode::Char(']'));
+        press(&mut app, KeyCode::Char('['));
+        press(&mut app, KeyCode::Char('['));
+        assert_eq!(tunes(&app), [100e6, 1090e6, 434.22e6]);
+        // The region's frequencies are the user's.
+        app.commands.clear();
+        app.frequencies.aprs_hz = 144.39e6;
+        app.source.center_hz = 100e6;
+        press(&mut app, KeyCode::Char(']'));
+        assert_eq!(tunes(&app), [144.69e6]);
     }
 
     /// What the commands asked to listen to, to the hertz.
