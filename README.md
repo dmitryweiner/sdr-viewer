@@ -25,6 +25,23 @@ redsea). The channel under the cursor can be listened to: AM, narrow
 FM or broadcast FM, with a squelch. See
 [plans/PLAN.md](plans/PLAN.md) for what comes next.
 
+![The spectrum and the waterfall of a busy 433 MHz band](docs/screenshots/spectrum.png)
+
+## Screenshots
+
+A frequency hopper on the 433 MHz LPD channels, recorded from the air,
+and the built-in generator for the rest
+([scripts/screenshots.sh](scripts/screenshots.sh) makes them again).
+
+| | |
+|---|---|
+| ![The channel strip](docs/screenshots/channels.png) | ![The periodicity of a channel](docs/screenshots/periodicity.png) |
+| **2 Channels** — every channel found, how busy it was each second, its period | **3 Periodicity** — how a channel repeats: here every 801 ms |
+| ![The spectral density](docs/screenshots/density.png) | ![The signal log with the picture of an event](docs/screenshots/log.png) |
+| **4 Density** — how often each frequency was at each level | **5 Log** — every signal detected, and the picture of the one selected |
+| ![The panorama sweeping 430–440 MHz](docs/screenshots/panorama.png) | ![The decoders: a remote, broadcast stations, a pager, an APRS station and an aircraft](docs/screenshots/decoders.png) |
+| **7 Panorama** — a sweep wider than the receiver's band | **8 Decoders** — a remote, RDS, a pager, APRS and ADS-B, with distances from the GPS |
+
 ## Install
 
 On Debian, Ubuntu, Raspberry Pi OS and their kin, on x86-64 (`amd64`) or

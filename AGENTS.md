@@ -241,6 +241,15 @@ the SigMF test did, and the raise to 0.1.1 broke it.
   time, or `--ahead` of it (`691200`: a clock eight days behind); `--gps
   localhost:2948`. Python 3 alone. With `--ahead 691200` and a `--db` of
   its own, the app's session and events in it are eight days on.
+- `scripts/screenshots.sh [--recording FILE] [main|panorama|decoders]`
+  — README's screenshots in `docs/screenshots/`: the release binary in
+  a terminal recorded by VHS (`brew install ttyd` and `brew install
+  --ignore-dependencies vhs`: a plain install fails on the tap's ffmpeg
+  and upgrades x265 under it first, which broke that ffmpeg once —
+  2026-12-21, put back by relinking x265 4.3). The main session on the
+  device's `capture-433.cu8` copied here (`--recording`), else the
+  generator; the panorama and screen 8 on the generator, beside
+  `fake-gpsd.py`. Some 3 minutes; nothing of the user's touched.
 - `scripts/novelty-yesterday.py DB [--days 1] [--listened-min 40]` —
   moves what a check's database holds back by whole days and makes every
   band listened to 40 minutes long, so the next run within an hour of
