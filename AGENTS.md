@@ -289,9 +289,12 @@ touching USB.
   the air there and found them working. Saving IQ was tried there on the recording with
   `--iq-dir iq-test`, removed afterwards; the default
   `~/.local/share/sdr-viewer/iq` does not exist yet.
-  Since 2026-12-21 `sdr-viewer` there is PR #67's build (the map, with
-  #66's stops; measured there on the generator alone, no receiver);
-  the build before is `sdr-viewer.before-map`.
+  Since 2026-12-21 (later) `sdr-viewer` there is PR #67's build of
+  ef82777 (the map moved by the arrows; the generator's sources over
+  New York); its first build, without them, is `sdr-viewer.before-pan`.
+  That first build replaced the one before the map,
+  `sdr-viewer.before-map` (measured there on the generator alone, no
+  receiver).
   Before, since 2026-12-17 (later) `sdr-viewer` there was PR #63's build (the
   clock: with `fake-gpsd.py --ahead 691200` beside it, on port 2948,
   and `--db test-clock.db` — removed after — the session and its events
