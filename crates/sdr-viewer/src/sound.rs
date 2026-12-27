@@ -17,8 +17,16 @@ use sdr_decode::listen::{Listen, Listener, SOUND_RATE};
 use crate::player;
 use crate::reader::Update;
 
-/// Reads waiting for the thread: some 0.2 s.
-const DEPTH: usize = 32;
+/// Reads waiting for the thread: some 1 s at 2.4 MS/s. On a slow machine
+/// with another program busy the reads come in bursts and the thread waits
+/// its turn; of 0.2 s, as it was, a sixth of the sound was left out. The
+/// buffers are made only as they are needed.
+const DEPTH: usize = 150;
+
+/// What the player holds before it begins, and plays while no sound comes:
+/// the sound is that much late. With 0.2 s an Atom netbook with another
+/// program busy broke off ten times in 18 s, with 0.5 s once or twice.
+const PLAYER_BUFFER: &str = "--buffer-time=500000";
 
 /// Without samples for this long the player is ended: listening stopped,
 /// the panorama sweeps, or the stream is over.
@@ -190,7 +198,7 @@ pub fn open_player() -> Result<Player, String> {
         "1",
         "-r",
         &rate,
-        "--buffer-time=200000",
+        PLAYER_BUFFER,
         "-",
     ];
     let play = [
@@ -299,6 +307,24 @@ mod tests {
             })
             .collect();
         (reads, generator.info())
+    }
+
+    #[test]
+    fn a_second_of_the_band_waits_for_a_thread_that_got_no_processor() {
+        let info = SourceInfo {
+            sample_rate: 2_400_000,
+            center_hz: 433.92e6,
+            description: String::new(),
+        };
+        let (mut feed, inlet) = channel_of(DEPTH);
+        let read = vec![Iq::new(0.0, 0.0); crate::reader::CHUNK];
+        let mut handed = 0;
+        while handed < 2_400_000 {
+            assert!(feed.hand(&read, &info, BURST, true));
+            handed += read.len();
+        }
+        let waiting: usize = inlet.waiting().map(|piece| piece.samples.len()).sum();
+        assert_eq!(waiting, handed);
     }
 
     #[test]

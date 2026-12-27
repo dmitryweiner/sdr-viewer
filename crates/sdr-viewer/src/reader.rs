@@ -22,7 +22,7 @@ use crate::sound::SoundFeed;
 use crate::sweep::{Sweep, SweepClock};
 
 /// Samples per read: ~7 ms at 2.4 MS/s.
-const CHUNK: usize = 16 * 1024;
+pub const CHUNK: usize = 16 * 1024;
 
 /// How often the measured rate is reported.
 const REPORT_EVERY: Duration = Duration::from_millis(500);

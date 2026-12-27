@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# Builds the decoders Homebrew does not have — redsea (RDS), multimon-ng
-# (POCSAG), AIS-catcher (AIS) — and puts the programs in ~/.local/bin,
-# each at the version the app was tried with, checked by its commit. The
-# rest come from Homebrew: `brew install rtl_433 direwolf sox`.
+# Builds the decoders the system's own archive does not have — redsea
+# (RDS) and AIS-catcher (AIS), and for a Mac multimon-ng (POCSAG) — and
+# puts the programs in ~/.local/bin, each at the version the app was tried
+# with, checked by its commit. The rest are packages: `brew install
+# rtl_433 direwolf sox`; on Debian and Ubuntu the app's .deb brings them.
 #
-#   scripts/decoders.sh                       # all three
+#   scripts/decoders.sh                       # all the system needs
 #   scripts/decoders.sh redsea                # one
 #   scripts/decoders.sh --prefix /opt/local   # into /opt/local/bin
 #
-# What the build needs is installed with Homebrew when it is missing. The
-# sources go to a temporary directory, removed after. Only what the app
-# uses is built in: AIS-catcher without receivers, web pages and
-# databases, multimon-ng without a window. Under a minute on an M-series Mac.
-#
-# On Linux install the packages first (see `need` below); it has not been
-# tried there yet.
+# What the build needs is installed when it is missing: with Homebrew, or
+# with apt (sudo asks for the password). The sources go to a temporary
+# directory, removed after. Only what the app uses is built in:
+# AIS-catcher without receivers, web pages and databases, multimon-ng
+# without a window. Under a minute on an M-series Mac; an old netbook
+# takes much longer.
 set -euo pipefail
 
 prefix=$HOME/.local
@@ -26,21 +26,33 @@ while (($#)); do
     *) echo "usage: decoders.sh [--prefix DIR] [redsea|multimon-ng|AIS-catcher]..." >&2; exit 2 ;;
   esac
 done
-((${#wanted[@]})) || wanted=(redsea multimon-ng AIS-catcher)
+if ((${#wanted[@]} == 0)); then
+  wanted=(redsea AIS-catcher)
+  # Debian has multimon-ng.
+  command -v apt-get > /dev/null || wanted+=(multimon-ng)
+fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# need FORMULA...: installed with Homebrew if missing.
+# need "FORMULA..." "PACKAGE...": installed if missing, with Homebrew or
+# with apt.
 need() {
-  if ! command -v brew > /dev/null; then
-    echo "no Homebrew here: these must be installed already: $*" >&2
-    return
+  local missing=() name
+  if command -v brew > /dev/null; then
+    for name in $1; do
+      brew list --versions "$name" > /dev/null || missing+=("$name")
+    done
+    ((${#missing[@]} == 0)) || brew install "${missing[@]}"
+  elif command -v apt-get > /dev/null; then
+    for name in $2; do
+      dpkg-query -W -f '${Status}' "$name" 2> /dev/null | grep -q 'ok installed' ||
+        missing+=("$name")
+    done
+    ((${#missing[@]} == 0)) || sudo apt-get install -y "${missing[@]}"
+  else
+    echo "neither Homebrew nor apt here: the build needs $1" >&2
   fi
-  local formula
-  for formula in "$@"; do
-    brew list --versions "$formula" > /dev/null || brew install "$formula"
-  done
 }
 
 # fetch URL TAG COMMIT: the sources of the tag, in $work/src, refused when
@@ -60,7 +72,8 @@ put() {
 }
 
 build_redsea() {
-  need meson ninja pkgconf libsndfile liquid-dsp nlohmann-json
+  need "meson ninja pkgconf libsndfile liquid-dsp nlohmann-json" \
+    "git g++ meson ninja-build pkgconf libsndfile1-dev libliquid-dev nlohmann-json3-dev"
   fetch https://github.com/windytan/redsea.git v1.3.1 \
     4cc27df9939798e800c4ff7cb484be6d9bf68b4d
   meson setup --buildtype release "$work/build" "$work/src"
@@ -69,7 +82,7 @@ build_redsea() {
 }
 
 build_multimon-ng() {
-  need cmake
+  need "cmake" "git g++ cmake"
   fetch https://github.com/EliasOenal/multimon-ng.git 1.6.2 \
     0722194b7739748e49f18ac1fc76f236d4ca390d
   cmake -S "$work/src" -B "$work/build" -DCMAKE_BUILD_TYPE=Release \
@@ -79,7 +92,7 @@ build_multimon-ng() {
 }
 
 build_AIS-catcher() {
-  need cmake
+  need "cmake" "git g++ cmake"
   fetch https://github.com/jvde-github/AIS-catcher.git v0.70 \
     8833c64b3da0c42e9a724b9bd13eaab2fffadcca
   local off=()

@@ -28,16 +28,18 @@ Phases of the plan (its section 14 has the detail):
 [plans/2026-12-27-mac.md](plans/2026-12-27-mac.md)): PR #69, tried by
 the user on this Mac with their receiver (RTL2838, R820T) and merged the
 same day. Not told yet: what the app does when the receiver is pulled
-out, or the Mac sleeps, while it receives. A Linux computer is the next
-stage. Until PR #68 (version 0.1.2) is
-merged no release can have the Mac's archive.
+out, or the Mac sleeps, while it receives. **On a Linux computer**
+(2026-12-27; [plans/2026-12-27-linux.md](plans/2026-12-27-linux.md)):
+PR #70, checked on the user's netbook. `v0.1.2` was released the
+same day at the user's word, with both `.deb`s and no archive for a Mac:
+GitHub gave no machine, and the user said not to wait.
 
 Next: the user tries the release's packages
 (<https://github.com/dmitryweiner/sdr-viewer/releases/tag/v0.1.1>,
 2026-12-21, with #66 and #67; the first was `v0.1.0`);
 installing one on the device changes the system there
-(`/usr/bin/sdr-viewer`, the udev rule, the DVB driver's blacklist —
-`hub-speed.sh`'s unbinding then finds nothing to unbind): ask first.
+(`/usr/bin/sdr-viewer`, the udev rule; before v0.1.3 a blacklist of the
+DVB driver too): ask first.
 Then the user picks what comes next from
 [plans/BACKLOG.md](plans/BACKLOG.md) — phase 8's bookmarks and the
 frequency plan, occupancy by time of day, or anything else there.
@@ -161,7 +163,7 @@ Homebrew's `rtl_433`; for `aarch64` and `x86_64`, each
 on a native runner, the tests and a static `…-unknown-linux-musl` release
 build, its `.deb` (`scripts/deb.sh`), installed there with what it
 recommends from Ubuntu's archive and run (the rule through `udevadm
-verify`, the blacklist in `modprobe --showconfig`, the generator's
+verify`, no blacklist, the generator's
 remote decoded by Ubuntu's `rtl_433`). Artifacts: `sdr-viewer-aarch64` —
 the binary for the device —, `sdr-viewer-x86_64`, `sdr-viewer-deb-arm64`,
 `sdr-viewer-deb-amd64` and `sdr-viewer-macos-arm64`. A branch without a pull request gets no run:
@@ -169,8 +171,11 @@ open a draft one to get a binary.
 
 A release: the crate's version (`[workspace.package]` in `Cargo.toml`)
 is the release's; push the tag `vX.Y.Z` of it on `main`, and CI makes
-the GitHub release with both packages and the Mac's archive
-(`version.sh` refuses a tag that is not the crate's version). Then raise the version on `main` at once
+the GitHub release with both packages (`version.sh` refuses a tag that
+is not the crate's version). It does not wait for the Mac's archive (the
+user's word, 2026-12-27): `release-mac` adds that when the `mac` job has
+made it; GitHub is often short of Macs and gives the job up after 15
+minutes — `gh run rerun RUN --failed` then. Then raise the version on `main` at once
 (0.1.0 → 0.1.1): the builds between are `X.Y.Z~git<commit time>.<sha>`,
 below the release they lead to. A tag is pushed only at the user's
 word. No test names the version as text (`env!("CARGO_PKG_VERSION")`):
@@ -183,7 +188,7 @@ the SigMF test did, and the raise to 0.1.1 broke it.
   (`aarch64-unknown-linux-musl` → `arm64`, `x86_64-…` → `amd64`) with
   cargo-deb (`cargo install cargo-deb`) from `[package.metadata.deb]` in
   `crates/sdr-viewer/Cargo.toml` and `crates/sdr-viewer/deb/` (the udev
-  rule, the blacklist); prints its path, in `target/debian/`. The
+  rule); prints its path, in `target/debian/`. The
   version is `scripts/version.sh`'s, as "A release" above says. On the Mac it packs a binary
   without stripping it: CI's artifact `sdr-viewer-aarch64` put in
   `target/aarch64-unknown-linux-musl/release/` makes one to look into
@@ -196,9 +201,15 @@ the SigMF test did, and the raise to 0.1.1 broke it.
 - `scripts/decoders.sh [--prefix DIR] [redsea|multimon-ng|AIS-catcher]…`
   — builds the decoders Homebrew does not have, at commits pinned in it,
   into `~/.local/bin`; 30 s on this Mac. In the Mac's archive too, so it
-  uses nothing else of the repository. A new version: raise the tag and
+  uses nothing else of the repository, and in the `.deb`
+  (`/usr/share/sdr-viewer/`); on Debian it builds the first and the last
+  with apt's packages (sudo asks). A new version: raise the tag and
   the commit there, then `PATH=DIR/bin:$PATH cargo test -p sdr-decode --
-  --ignored live_`. Not tried on Linux yet.
+  --ignored live_`, which CI's job `decoders` does on Ubuntu.
+- A Linux x86-64 build from the Mac, without waiting for CI: `cargo
+  zigbuild --release --target x86_64-unknown-linux-musl -p sdr-viewer`
+  (`brew install zig`, `cargo install cargo-zigbuild`; installed
+  2026-12-27), a minute.
 - `scripts/smoke.py [--size 80x24] [--keys '12?'] [--secs 5] [-- ARGS]` —
   the release binary in a real pty: presses keys, quits with `q`, fails on
   a crash or non-zero exit, prints the CPU used and the bytes sent to the
@@ -503,6 +514,23 @@ touching USB.
 - Not set up yet: `aiov2_ctl`, the RTC.
 - The terminal there: lxterminal, truecolor; the user sets the font size.
 
+## The user's Linux computer
+
+`ssh dmw@10.63.31.135` (since 2026-12-27; key login, `sudo` asks for a
+password: what installs is the user's to run). A netbook: Atom N450 (one
+core, two threads), 2 GB, Ubuntu 26.04, amd64, the receiver on a 480
+Mbit/s port, a desktop session logged in — over ssh the receiver opens
+thanks to it. Our files are in `~/sdr-viewer-check/`: `sdr-viewer` (CI's
+static binary, replaced freely), `smoke.py`, `heard.py`, `lpd433.cu8`,
+`deb/` (`all/`: rtl_433, direwolf and multimon-ng 1.3.1 with their
+libraries, unpacked, not installed — `PATH=~/sdr-viewer-check/deb/all/usr/bin:$PATH
+LD_LIBRARY_PATH=~/sdr-viewer-check/deb/all/usr/lib/x86_64-linux-gnu`; and
+multimon-ng 1.3.0), `dvb.py
+[attach]` (detaches the kernel's driver as the app does, or gives the
+receiver back). The app detaches the driver and nobody gives it back
+until the receiver is plugged in anew. The generator is slower than time
+there (10 s take 26): measure on the air or on a recording.
+
 ## Plans and docs
 
 | File | What |
@@ -594,6 +622,8 @@ a crate is added in the phase that needs it):
 - `sdr-rtl` — `RtlSource`: the RTL-SDR through `rtl-sdr-rs` (pure Rust on
   `nusb`), queued transfers, gain along the tuner's own steps, retuning;
   samples of a driver's generation before the latest change are let go;
+  `kernel` (Linux: which driver has the receiver, from sysfs; the DVB one
+  is detached before opening);
   `OpenError`: none connected, in use, not permitted, on a port of 12
   Mbit/s or less (not opened there: on the uConsole that resets the
   hub), or the driver's words.
@@ -981,9 +1011,13 @@ a crate is added in the phase that needs it):
 - The help shows the open screen's keys and the global ones: all keys at
   once do not fit 80×24 (a test renders every screen's help there).
 - `unsafe_code = "forbid"` across the workspace.
+- On Linux only `dvb_usb_rtl28xxu` is ever detached from the receiver:
+  a program that receives holds it as `usbfs`, and the same request
+  (USBDEVFS_DISCONNECT) would throw it out.
 - What differs by system is told by a function of `sdr_core::System`
   (`sdr-viewer`'s `platform`, `Decoder::missing`), tested for both
-  systems on either; `cfg!(target_os)` is in `System::here()` alone.
+  systems on either; `cfg!(target_os)` is in `System::here()`, and in
+  `sdr-rtl` where the USB library's own calls are Linux's alone.
 - The map is offline: Natural Earth's data is compiled in
   (`sdr-map/data/world.map`, made again only by `scripts/make-map.py`),
   read once at the first map; nothing is downloaded at run time. Its
@@ -1135,6 +1169,20 @@ run with none lost, a panorama pass of 430–440 MHz 0.8 s. The archive is
 4.1 MB, the binary in it 7.2 MB, macOS 11 or later, system libraries
 alone.
 
+On the Atom N450 (2026-12-27, the receiver at 2.4 MS/s, 160×45, 15 s, no
+decoder installed): spectrum 83% of a core of its two threads (0.12 s of
+samples lost in all), channels 75%, log 74%, decoders 73%; 10 s received
+in 11.5 s of run. With the decoders (20 s; the decoder's process is in
+the number): spectrum with `rtl_433` 106% (0.14 s lost), screen 8 with
+`rtl_433` 95%, with multimon-ng 96%, ADS-B 90%, listening to WFM at 101
+MHz 88% (0.15 s lost). That was
+with Lubuntu's updater (`apt-get -s full-upgrade`, again and again) taking
+a whole thread; without it, listening on the spectrum: NFM 111–119%, WFM
+137–144%, the machine 68–75 and 84–89% busy, and not one break in the
+sound; at `--rate 1.2M` WFM 101%, 62%. With one thread kept busy, breaks
+in 18 s, as they were / with the queue of 1 s and `aplay`'s buffer of
+0.5 s / the same at 1.2 MS/s: NFM 10–11 / 1–2 / 0, WFM 14 / 5 / 0.
+
 Before phasors and the noise table the generator took 70% of a CM4 core:
 measure on the device, the Mac's numbers do not scale.
 
@@ -1169,6 +1217,10 @@ measure on the device, the Mac's numbers do not scale.
   beside the receiver filled the band for a moment and its event then
   never ended. The user's own `events.db` (copy it, read it with
   `sqlite3` here) showed it at once: look there when something "sticks".
+- **Look at what else runs before measuring a slow machine.** The first
+  numbers of the netbook, and its broken sound, were an updater's:
+  `ps -eo pcpu,args --sort=-pcpu` first, and the time a thread waits for a
+  processor (`/proc/PID/task/*/schedstat`) beside what it uses.
 - **A check from the Mac is not a check on the device.** The pulse
   worked against `--mesh=192.168.1.246` and failed on the device itself:
   there "localhost" is ::1 first and `meshtasticd` listens on IPv4 only
@@ -1248,6 +1300,14 @@ measure on the device, the Mac's numbers do not scale.
 - **Nothing decoded is not a broken decoder.** RDS read nothing on the
   Mac's antenna; `rtl_fm … | redsea` read nothing there either, and the
   generator's stations were read: try both before the code.
+- **multimon-ng before 1.3.1 reads no page from a pipe** fed in small
+  pieces (Ubuntu 24.04 has 1.3.0; found by CI's `decoders`); from a file
+  it reads the same sound. It holds one sample back, and loses a step
+  whenever the rest of a read is no multiple of its subsampling (2, 5):
+  `pocsag::Sound` hands over one sample, then whole tens. The first
+  mending had the tens without the one and changed nothing: reproduce with
+  the program itself, its arguments and the pieces' true size (300 bytes)
+  before believing the reason.
 - **zsh**: `"$H:path"` applies a modifier to `$H`; write `"${H}:path"`.
   And `set -- $var` does not split `$var` (`${=var}` does); a loop over
   "FILE FREQ" pairs is a bash script.

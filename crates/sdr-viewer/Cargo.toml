@@ -46,6 +46,6 @@ suggests = "gpsd, redsea, ais-catcher, meshtasticd"
 assets = [
     ["target/release/sdr-viewer", "usr/bin/", "755"],
     ["deb/60-sdr-viewer.rules", "usr/lib/udev/rules.d/", "644"],
-    ["deb/sdr-viewer.conf", "usr/lib/modprobe.d/", "644"],
+    ["../../scripts/decoders.sh", "usr/share/sdr-viewer/", "755"],
     ["../../README.md", "usr/share/doc/sdr-viewer/", "644"],
 ]

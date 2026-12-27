@@ -72,6 +72,13 @@ pub fn args() -> Vec<String> {
     args.map(String::from).into()
 }
 
+/// Samples of sound are handed over by multiples of this, and one before
+/// them all. multimon-ng looks at every 2nd sample for 1200 baud and every
+/// 5th for 512; it holds one sample back of all it has read, and before
+/// its 1.3.1 (Ubuntu 24.04 has 1.3.0) lost a step whenever the rest of a
+/// read was no multiple of them — of our small ones, every page.
+const WHOLE: usize = 10;
+
 /// The narrowed channel as multimon-ng's sound: its frequency, the
 /// channel's offset let go, at 22 050 S/s by straight lines between the
 /// channel's samples, 16-bit little-endian.
@@ -83,6 +90,10 @@ pub struct Sound {
     /// the one before the latest: in (0, 1] it is between those two.
     at: f64,
     last: f32,
+    /// Sound that does not make a `WHOLE` yet, some 0.4 ms at most.
+    held: Vec<u8>,
+    /// Whether the one sample before them all was handed over.
+    begun: bool,
 }
 
 impl Default for Sound {
@@ -92,6 +103,8 @@ impl Default for Sound {
             offset: 0.0,
             at: 1.0,
             last: 0.0,
+            held: Vec::new(),
+            begun: false,
         }
     }
 }
@@ -100,6 +113,12 @@ impl Sound {
     pub fn push(&mut self, samples: &[Iq], out: &mut Vec<u8>) {
         let follows = 1.0 / (OFFSET_S * RATE as f32);
         let step = f64::from(RATE) / f64::from(SOUND_RATE);
+        if !self.begun {
+            self.begun = true;
+            out.extend_from_slice(&[0, 0]);
+        }
+        let begin = out.len();
+        out.append(&mut self.held);
         for &sample in samples {
             let frequency = self.fm.frequency(sample);
             self.offset += (frequency - self.offset) * follows;
@@ -113,6 +132,8 @@ impl Sound {
             self.at -= 1.0;
             self.last = now;
         }
+        let left = (out.len() - begin) % (2 * WHOLE);
+        self.held = out.split_off(out.len() - left);
     }
 }
 
@@ -234,6 +255,25 @@ mod tests {
     }
 
     #[test]
+    fn the_sound_is_handed_over_in_whole_steps_and_none_of_it_is_lost() {
+        let tone: Vec<Iq> = (0..2400)
+            .map(|n| Iq::from_polar(1.0, (n as f32 * 0.05).sin()))
+            .collect();
+        let mut whole = Vec::new();
+        Sound::default().push(&tone, &mut whole);
+        let (mut sound, mut parts) = (Sound::default(), Vec::new());
+        for piece in tone.chunks(655) {
+            let before = parts.len();
+            sound.push(piece, &mut parts);
+            let handed = (parts.len() - before) / 2;
+            // The first piece with the one sample multimon-ng holds back.
+            assert_eq!(handed % WHOLE, usize::from(before == 0));
+        }
+        assert_eq!(parts, whole);
+        assert_eq!(parts[..2], [0, 0]);
+    }
+
+    #[test]
     fn the_sound_is_at_22_050_s_s_without_the_channel_s_offset() {
         let mut sound = Sound::default();
         // A carrier 3.5 kHz over the channel's middle: at first the
@@ -245,7 +285,8 @@ mod tests {
             .collect();
         let mut out = Vec::new();
         sound.push(&samples, &mut out);
-        assert_eq!(out.len() / 2, SOUND_RATE as usize);
+        assert_eq!(out.len() / 2, SOUND_RATE as usize + 1);
+        let out = &out[2..];
         let value = |at: usize| f32::from(i16::from_le_bytes([out[2 * at], out[2 * at + 1]]));
         assert!(
             (value(1) / 32767.0 - 3.5 / 6.0).abs() < 0.02,

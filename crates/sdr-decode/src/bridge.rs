@@ -100,19 +100,8 @@ impl Decoder {
             (Decoder::Pocsag, System::Linux) => {
                 "multimon-ng is not installed: sudo apt install multimon-ng"
             }
-            (Decoder::Rds, System::Mac) => {
-                "redsea is not installed: the app's decoders.sh builds it"
-            }
-            (Decoder::Rds, System::Linux) => {
-                "redsea is not installed: build it from github.com/windytan/redsea"
-            }
-            (Decoder::Ais, System::Mac) => {
-                "AIS-catcher is not installed: the app's decoders.sh builds it"
-            }
-            (Decoder::Ais, System::Linux) => {
-                "AIS-catcher is not installed: its .deb from \
-                 github.com/jvde-github/AIS-catcher/releases"
-            }
+            (Decoder::Rds, _) => "redsea is not installed: the app's decoders.sh builds it",
+            (Decoder::Ais, _) => "AIS-catcher is not installed: the app's decoders.sh builds it",
             (Decoder::Adsb, _) => "ADS-B is decoded by the app",
         }
     }
@@ -1403,8 +1392,9 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
         let page = messages[0];
         assert_eq!(page.device.id.as_deref(), Some("1234567"));
         // 0.1 s: 2400 of the channel's samples, 2205 of sound at 22 050
-        // S/s, two bytes each.
-        assert_eq!(page.fields[0], ("message".into(), "bytes 4410".into()));
+        // S/s, two bytes each, without the 5 past a whole step and with the
+        // one before them all.
+        assert_eq!(page.fields[0], ("message".into(), "bytes 4402".into()));
         assert!((page.freq_hz.unwrap() - 166.4e6).abs() < 1.0);
         assert!(!page.placed);
     }

@@ -61,7 +61,8 @@ and the built-in generator for the rest
 Any RTL2832U receiver on USB works as it is plugged in: macOS has no
 driver of its own for it, so there is none to install or to remove. The
 archive of a [release](https://github.com/dmitryweiner/sdr-viewer/releases)
-is for Apple silicon, macOS 11 or later:
+is for Apple silicon, macOS 11 or later (not every release has one: then
+build it from source, below):
 
 ```sh
 tar -xzf sdr-viewer_*_macos-arm64.tar.gz
@@ -120,14 +121,35 @@ sudo apt install ./sdr-viewer_*_arm64.deb
 ```
 
 It installs `sdr-viewer`, a udev rule that lets the `plugdev` group open
-an RTL-SDR, and a blacklist of the kernel's DVB driver, which would hold
-the receiver as a TV tuner: it takes effect at the next boot, or at once
-with `sudo modprobe -r dvb_usb_rtl28xxu`. Along with it apt installs what
-it recommends — `rtl-433`, `direwolf` and `multimon-ng` for the decoders'
+an RTL-SDR, and `decoders.sh` (below). The receiver works as it is
+plugged in: Linux takes it as a TV tuner, and the app takes it from that
+driver when it starts — plug it in anew to watch TV with it. Along with
+the app apt installs what it recommends — `rtl-433`, `direwolf` and `multimon-ng` for the decoders'
 screen, `alsa-utils` for the sound: some 60 MB on a fresh Ubuntu, as
 `rtl-433` brings other receivers' libraries (`--no-install-recommends`:
-none of them); `gpsd`, `redsea`, AIS-catcher and `meshtasticd` are yours to add.
-The binary is static: it runs on any Linux of its architecture as it is.
+none of them); `gpsd` and `meshtasticd` are yours to add. For the
+broadcast stations' names (RDS) and the ships (AIS), which Debian has no
+decoders for:
+
+```sh
+/usr/share/sdr-viewer/decoders.sh      # builds redsea and AIS-catcher into ~/.local/bin
+```
+
+It asks for the password to install what the build needs. If it made
+`~/.local/bin`, log in again so that the shell finds it.
+
+On another Linux take the binary out of the package, or build it
+(`cargo install --path crates/sdr-viewer`, with a C compiler): the
+package's is static and runs on any Linux of its architecture. In a
+desktop session the receiver opens as it is; over ssh or on a console it
+needs the package's udev rule, or `sudo`. The app says which it is:
+`permission denied`, `it is in use` by another program, `none is
+connected`.
+
+A slow machine is enough: a netbook of 2010 (Atom N450) keeps up, on
+about one of its two threads with a decoder running. The made-up signals of `--demo` cost it
+more than the air and run slower than time there. With other
+programs busy give it `--rate 1.2M` (see "Listening").
 
 ### Between releases
 
@@ -154,8 +176,7 @@ source is named at the left end of the status line: `rtl-sdr r820t,
 29.7 dB`, or `generator`.
 
 The RTL-SDR is driven by the pure-Rust `rtl-sdr-rs`; no `librtlsdr` is
-needed. On Linux the kernel's DVB driver must not hold the device: blacklist
-`dvb_usb_rtl28xxu` (the package does) or unbind it.
+needed.
 
 Recordings: raw interleaved IQ as `rtl_sdr` writes it (`.cu8`, also `.raw`
 and `.bin`), or `.cs8`, `.cs16`, `.cf32`; `--format` names it otherwise,
@@ -476,9 +497,20 @@ volume is the system's.
 
 The sound goes to `aplay` (`alsa-utils`), or to sox's `play` where there
 is no `aplay` (a Mac), 16-bit at 48 kHz; neither installed, the status
-line says so. While the panorama sweeps, nothing is heard. On a CM4 the
+line says so. The sound is half a second late, so that it does not break
+off when the machine is busy for a moment. While the panorama sweeps, nothing is heard. On a CM4 the
 app takes some 6 points of a core more while it listens to NFM, 13 to
 WFM.
+
+When the sound breaks off, look first at what else keeps the processor
+busy (`top`). On a slow machine halve the band: `--rate 1.2M` takes a
+quarter less of the processor, and a netbook of 2010 then plays without a
+break even with another program at full load. Ships (AIS) and aircraft
+(ADS-B) want the 2.4 MS/s.
+
+Around 433 and 868 MHz there is little to listen to: sensors and remotes
+send bursts of some hundredths of a second, and with the squelch shut
+between them the sound is clicks, not a voice cut up. `8` decodes them.
 
 ### Decoders
 
