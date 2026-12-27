@@ -33,7 +33,7 @@ out, or the Mac sleeps, while it receives. **On a Linux computer**
 PR #70, tried by the user on their netbook
 and merged the same day. **`v1.0.0` released** at the user's word
 (2026-12-27; <https://github.com/dmitryweiner/sdr-viewer/releases/tag/v1.0.0>),
-with everything above. `v0.1.2` was released the
+with everything above, both `.deb`s and the Mac's archive. `v0.1.2` was released the
 same day at the user's word, with both `.deb`s and no archive for a Mac:
 GitHub gave no machine, and the user said not to wait.
 
