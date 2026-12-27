@@ -72,10 +72,11 @@ pub fn args() -> Vec<String> {
     args.map(String::from).into()
 }
 
-/// Samples of sound handed over are a multiple of this. multimon-ng looks
-/// at every 2nd sample for 1200 baud and every 5th for 512, and before its
-/// 1.3.1 (Ubuntu 24.04 has 1.3.0) lost its place, and every page, when
-/// what it read at once was not a multiple of them.
+/// Samples of sound are handed over by multiples of this, and one before
+/// them all. multimon-ng looks at every 2nd sample for 1200 baud and every
+/// 5th for 512; it holds one sample back of all it has read, and before
+/// its 1.3.1 (Ubuntu 24.04 has 1.3.0) lost a step whenever the rest of a
+/// read was no multiple of them — of our small ones, every page.
 const WHOLE: usize = 10;
 
 /// The narrowed channel as multimon-ng's sound: its frequency, the
@@ -91,6 +92,8 @@ pub struct Sound {
     last: f32,
     /// Sound that does not make a `WHOLE` yet, some 0.4 ms at most.
     held: Vec<u8>,
+    /// Whether the one sample before them all was handed over.
+    begun: bool,
 }
 
 impl Default for Sound {
@@ -101,6 +104,7 @@ impl Default for Sound {
             at: 1.0,
             last: 0.0,
             held: Vec::new(),
+            begun: false,
         }
     }
 }
@@ -109,6 +113,10 @@ impl Sound {
     pub fn push(&mut self, samples: &[Iq], out: &mut Vec<u8>) {
         let follows = 1.0 / (OFFSET_S * RATE as f32);
         let step = f64::from(RATE) / f64::from(SOUND_RATE);
+        if !self.begun {
+            self.begun = true;
+            out.extend_from_slice(&[0, 0]);
+        }
         let begin = out.len();
         out.append(&mut self.held);
         for &sample in samples {
@@ -257,9 +265,12 @@ mod tests {
         for piece in tone.chunks(655) {
             let before = parts.len();
             sound.push(piece, &mut parts);
-            assert_eq!((parts.len() - before) % (2 * WHOLE), 0);
+            let handed = (parts.len() - before) / 2;
+            // The first piece with the one sample multimon-ng holds back.
+            assert_eq!(handed % WHOLE, usize::from(before == 0));
         }
         assert_eq!(parts, whole);
+        assert_eq!(parts[..2], [0, 0]);
     }
 
     #[test]
@@ -274,7 +285,8 @@ mod tests {
             .collect();
         let mut out = Vec::new();
         sound.push(&samples, &mut out);
-        assert_eq!(out.len() / 2, SOUND_RATE as usize);
+        assert_eq!(out.len() / 2, SOUND_RATE as usize + 1);
+        let out = &out[2..];
         let value = |at: usize| f32::from(i16::from_le_bytes([out[2 * at], out[2 * at + 1]]));
         assert!(
             (value(1) / 32767.0 - 3.5 / 6.0).abs() < 0.02,

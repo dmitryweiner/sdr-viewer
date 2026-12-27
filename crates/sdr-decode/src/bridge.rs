@@ -1392,8 +1392,9 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
         let page = messages[0];
         assert_eq!(page.device.id.as_deref(), Some("1234567"));
         // 0.1 s: 2400 of the channel's samples, 2205 of sound at 22 050
-        // S/s, two bytes each, without the 5 past a whole step.
-        assert_eq!(page.fields[0], ("message".into(), "bytes 4400".into()));
+        // S/s, two bytes each, without the 5 past a whole step and with the
+        // one before them all.
+        assert_eq!(page.fields[0], ("message".into(), "bytes 4402".into()));
         assert!((page.freq_hz.unwrap() - 166.4e6).abs() < 1.0);
         assert!(!page.placed);
     }

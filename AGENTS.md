@@ -1286,10 +1286,14 @@ measure on the device, the Mac's numbers do not scale.
 - **Nothing decoded is not a broken decoder.** RDS read nothing on the
   Mac's antenna; `rtl_fm … | redsea` read nothing there either, and the
   generator's stations were read: try both before the code.
-- **multimon-ng before 1.3.1 reads no page from a pipe** fed in pieces
-  that are not a multiple of its 2nd or 5th sample (Ubuntu 24.04 has
-  1.3.0; found by CI's `decoders`): from a file it reads the same sound.
-  `pocsag::Sound` hands over whole tens of samples.
+- **multimon-ng before 1.3.1 reads no page from a pipe** fed in small
+  pieces (Ubuntu 24.04 has 1.3.0; found by CI's `decoders`); from a file
+  it reads the same sound. It holds one sample back, and loses a step
+  whenever the rest of a read is no multiple of its subsampling (2, 5):
+  `pocsag::Sound` hands over one sample, then whole tens. The first
+  mending had the tens without the one and changed nothing: reproduce with
+  the program itself, its arguments and the pieces' true size (300 bytes)
+  before believing the reason.
 - **zsh**: `"$H:path"` applies a modifier to `$H`; write `"${H}:path"`.
   And `set -- $var` does not split `$var` (`${=var}` does); a loop over
   "FILE FREQ" pairs is a bash script.
