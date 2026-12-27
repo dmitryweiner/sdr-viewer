@@ -206,6 +206,10 @@ the SigMF test did, and the raise to 0.1.1 broke it.
   with apt's packages (sudo asks). A new version: raise the tag and
   the commit there, then `PATH=DIR/bin:$PATH cargo test -p sdr-decode --
   --ignored live_`, which CI's job `decoders` does on Ubuntu.
+- A Linux x86-64 build from the Mac, without waiting for CI: `cargo
+  zigbuild --release --target x86_64-unknown-linux-musl -p sdr-viewer`
+  (`brew install zig`, `cargo install cargo-zigbuild`; installed
+  2026-12-27), a minute.
 - `scripts/smoke.py [--size 80x24] [--keys '12?'] [--secs 5] [-- ARGS]` —
   the release binary in a real pty: presses keys, quits with `q`, fails on
   a crash or non-zero exit, prints the CPU used and the bytes sent to the
@@ -1171,7 +1175,13 @@ samples lost in all), channels 75%, log 74%, decoders 73%; 10 s received
 in 11.5 s of run. With the decoders (20 s; the decoder's process is in
 the number): spectrum with `rtl_433` 106% (0.14 s lost), screen 8 with
 `rtl_433` 95%, with multimon-ng 96%, ADS-B 90%, listening to WFM at 101
-MHz 88% (0.15 s lost).
+MHz 88% (0.15 s lost). That was
+with Lubuntu's updater (`apt-get -s full-upgrade`, again and again) taking
+a whole thread; without it, listening on the spectrum: NFM 111–119%, WFM
+137–144%, the machine 68–75 and 84–89% busy, and not one break in the
+sound; at `--rate 1.2M` WFM 101%, 62%. With one thread kept busy, breaks
+in 18 s, as they were / with the queue of 1 s and `aplay`'s buffer of
+0.5 s / the same at 1.2 MS/s: NFM 10–11 / 1–2 / 0, WFM 14 / 5 / 0.
 
 Before phasors and the noise table the generator took 70% of a CM4 core:
 measure on the device, the Mac's numbers do not scale.
@@ -1207,6 +1217,10 @@ measure on the device, the Mac's numbers do not scale.
   beside the receiver filled the band for a moment and its event then
   never ended. The user's own `events.db` (copy it, read it with
   `sqlite3` here) showed it at once: look there when something "sticks".
+- **Look at what else runs before measuring a slow machine.** The first
+  numbers of the netbook, and its broken sound, were an updater's:
+  `ps -eo pcpu,args --sort=-pcpu` first, and the time a thread waits for a
+  processor (`/proc/PID/task/*/schedstat`) beside what it uses.
 - **A check from the Mac is not a check on the device.** The pulse
   worked against `--mesh=192.168.1.246` and failed on the device itself:
   there "localhost" is ::1 first and `meshtasticd` listens on IPv4 only

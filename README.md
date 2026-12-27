@@ -148,7 +148,8 @@ connected`.
 
 A slow machine is enough: a netbook of 2010 (Atom N450) keeps up, on
 about one of its two threads with a decoder running. The made-up signals of `--demo` cost it
-more than the air and run slower than time there.
+more than the air and run slower than time there. With other
+programs busy give it `--rate 1.2M` (see "Listening").
 
 ### Between releases
 
@@ -496,9 +497,20 @@ volume is the system's.
 
 The sound goes to `aplay` (`alsa-utils`), or to sox's `play` where there
 is no `aplay` (a Mac), 16-bit at 48 kHz; neither installed, the status
-line says so. While the panorama sweeps, nothing is heard. On a CM4 the
+line says so. The sound is half a second late, so that it does not break
+off when the machine is busy for a moment. While the panorama sweeps, nothing is heard. On a CM4 the
 app takes some 6 points of a core more while it listens to NFM, 13 to
 WFM.
+
+When the sound breaks off, look first at what else keeps the processor
+busy (`top`). On a slow machine halve the band: `--rate 1.2M` takes a
+quarter less of the processor, and a netbook of 2010 then plays without a
+break even with another program at full load. Ships (AIS) and aircraft
+(ADS-B) want the 2.4 MS/s.
+
+Around 433 and 868 MHz there is little to listen to: sensors and remotes
+send bursts of some hundredths of a second, and with the squelch shut
+between them the sound is clicks, not a voice cut up. `8` decodes them.
 
 ### Decoders
 
