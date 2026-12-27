@@ -13,11 +13,7 @@ pub fn no_receiver(system: System, why: &OpenError) -> String {
         (OpenError::Absent, System::Linux) => {
             "is it powered and on the bus? `lsusb` lists it as 0bda:2838"
         }
-        (OpenError::Busy, System::Mac) => "is another program receiving with it? One at a time can",
-        (OpenError::Busy, System::Linux) => {
-            "is another program receiving with it, or the kernel's DVB driver \
-             holding it? `sudo modprobe -r dvb_usb_rtl28xxu` lets it go"
-        }
+        (OpenError::Busy, _) => "is another program receiving with it? One at a time can",
         (OpenError::Slow, System::Mac) => "try another port, or without the hub",
         (OpenError::Slow, System::Linux) => {
             "try another port, or without the hub; on the uConsole \
@@ -102,9 +98,8 @@ mod tests {
             !mac.contains("modprobe") && !mac.contains("plugged"),
             "{mac}"
         );
-        // On Linux it may be the kernel that holds it.
-        let linux = no_receiver(System::Linux, &OpenError::Busy);
-        assert!(linux.contains("modprobe -r dvb_usb_rtl28xxu"), "{linux}");
+        // The kernel's driver is no reason on Linux: it is detached.
+        assert_eq!(no_receiver(System::Linux, &OpenError::Busy), mac);
     }
 
     #[test]

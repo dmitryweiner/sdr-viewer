@@ -55,7 +55,9 @@ jobs:
           sudo apt-get install -y "$DEB"
           sdr-viewer --version
           udevadm verify /usr/lib/udev/rules.d/60-sdr-viewer.rules
-          modprobe --showconfig | grep -x 'blacklist dvb_usb_rtl28xxu'
+          # The app takes the receiver from the kernel's driver itself.
+          if dpkg -L sdr-viewer | grep modprobe.d; then exit 1; fi
+          test -x /usr/share/sdr-viewer/decoders.sh
           sdr-viewer --demo --snapshot 100x30 --screen 8 --secs 12 | tee snapshot.txt | tail -4
           grep -q 'Generic-Remote' snapshot.txt
       - uses: actions/upload-artifact@v4
@@ -66,6 +68,18 @@ jobs:
         with:
           name: sdr-viewer-deb-${{ matrix.deb }}
           path: ${{ env.DEB }}
+
+  # What decoders.sh builds on Ubuntu, and Ubuntu's own decoders, read
+  # what the generator sends and what was heard on the air.
+  decoders:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y rtl-433 direwolf multimon-ng
+      - run: scripts/decoders.sh
+      - run: PATH=$HOME/.local/bin:$PATH cargo test -p sdr-decode -- --ignored live_
 
   # Apple silicon: the checks, and the archive of the release. The app out
   # of it decodes the generator's remote through Homebrew's rtl_433.
@@ -102,7 +116,7 @@ jobs:
   # and the Mac's archive.
   release:
     if: github.ref_type == 'tag'
-    needs: [check, build, mac]
+    needs: [check, build, decoders, mac]
     runs-on: ubuntu-latest
     permissions:
       contents: write

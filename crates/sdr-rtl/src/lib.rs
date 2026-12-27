@@ -1,15 +1,16 @@
 //! The RTL-SDR as a [`Source`].
 //!
 //! The driver (`rtl-sdr-rs` on `nusb`) talks to the device through the
-//! system's own USB interface. On a Mac nothing else wants the receiver.
-//! On Linux the driver does not detach the kernel's DVB driver: where
-//! `dvb_usb_rtl28xxu` is bound to the device, it has to be unbound or
-//! blacklisted first (the `.deb` does, and `scripts/hub-speed.sh` on the
-//! user's uConsole).
+//! system's own USB interface. On a Mac nothing else wants the receiver;
+//! on Linux the kernel's DVB driver takes it as a TV tuner, and the app
+//! detaches that driver first (`kernel`).
+
+#[cfg(any(target_os = "linux", all(test, unix)))]
+mod kernel;
 
 use std::fmt;
 
-use nusb::{MaybeFuture, Speed};
+use nusb::{DeviceInfo, MaybeFuture, Speed};
 use rtl_sdr_rs::error::{RtlsdrError, UsbErrorKind};
 use rtl_sdr_rs::{AsyncReadEvent, AsyncReadHandle, DeviceId, RtlSdr, TunerGain};
 use sdr_core::file::SampleFormat;
@@ -42,7 +43,7 @@ pub struct RtlConfig {
 pub enum OpenError {
     /// No RTL-SDR is on the bus.
     Absent,
-    /// Another program, or the kernel's driver, has it.
+    /// Another program has it.
     Busy,
     /// The user may not open it.
     Denied,
@@ -89,12 +90,35 @@ fn too_slow(speed: Option<Speed>) -> bool {
     matches!(speed, Some(Speed::Low | Speed::Full))
 }
 
-/// The speed of the port the first receiver is on.
-fn port_speed(vendor: u16, product: u16) -> Option<Speed> {
+/// The first receiver as the USB library tells it: the port's speed and
+/// who holds it are not the driver's to tell.
+fn on_the_bus(vendor: u16, product: u16) -> Option<DeviceInfo> {
     let mut devices = nusb::list_devices().wait().ok()?;
-    devices
-        .find(|device| device.vendor_id() == vendor && device.product_id() == product)?
-        .speed()
+    devices.find(|device| device.vendor_id() == vendor && device.product_id() == product)
+}
+
+/// Takes the receiver from the kernel's DVB driver, if that has it.
+#[cfg(target_os = "linux")]
+fn free_from_the_kernel(device: &DeviceInfo) -> Result<(), OpenError> {
+    if !kernel::is_tv_tuner(device.sysfs_path()) {
+        return Ok(());
+    }
+    let freed = device
+        .open()
+        .wait()
+        .and_then(|open| open.detach_kernel_driver(0));
+    freed.map_err(|err| match err.kind() {
+        nusb::ErrorKind::PermissionDenied => OpenError::Denied,
+        _ => OpenError::Other(SourceError::Device(format!(
+            "the kernel's DVB driver holds it and does not let go: {err}"
+        ))),
+    })
+}
+
+/// Elsewhere no driver of the system's wants it.
+#[cfg(not(target_os = "linux"))]
+fn free_from_the_kernel(_: &DeviceInfo) -> Result<(), OpenError> {
+    Ok(())
 }
 
 /// The USB failures that have a name of their own here.
@@ -132,8 +156,11 @@ impl RtlSource {
         let first = first.ok_or(OpenError::Absent)?;
         // Opened there it gives nothing, and on the uConsole it resets the
         // hub the keyboard is on.
-        if too_slow(port_speed(first.vendor_id, first.product_id)) {
-            return Err(OpenError::Slow);
+        if let Some(device) = on_the_bus(first.vendor_id, first.product_id) {
+            if too_slow(device.speed()) {
+                return Err(OpenError::Slow);
+            }
+            free_from_the_kernel(&device)?;
         }
         let mut sdr = RtlSdr::open(DeviceId::Index(0))?;
         sdr.set_sample_rate(config.sample_rate)?;

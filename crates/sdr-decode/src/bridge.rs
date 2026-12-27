@@ -100,19 +100,8 @@ impl Decoder {
             (Decoder::Pocsag, System::Linux) => {
                 "multimon-ng is not installed: sudo apt install multimon-ng"
             }
-            (Decoder::Rds, System::Mac) => {
-                "redsea is not installed: the app's decoders.sh builds it"
-            }
-            (Decoder::Rds, System::Linux) => {
-                "redsea is not installed: build it from github.com/windytan/redsea"
-            }
-            (Decoder::Ais, System::Mac) => {
-                "AIS-catcher is not installed: the app's decoders.sh builds it"
-            }
-            (Decoder::Ais, System::Linux) => {
-                "AIS-catcher is not installed: its .deb from \
-                 github.com/jvde-github/AIS-catcher/releases"
-            }
+            (Decoder::Rds, _) => "redsea is not installed: the app's decoders.sh builds it",
+            (Decoder::Ais, _) => "AIS-catcher is not installed: the app's decoders.sh builds it",
             (Decoder::Adsb, _) => "ADS-B is decoded by the app",
         }
     }
