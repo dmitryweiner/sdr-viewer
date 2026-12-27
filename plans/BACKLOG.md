@@ -1,6 +1,6 @@
 # Backlog
 
-What is not done, as of 2026-12-27, after `v0.1.2`: every phase of the
+What is not done, as of 2026-12-27, after `v1.0.0`: every phase of the
 plan is done.
 Gathered from the plan ([PLAN.md](PLAN.md): the ideas of section 6, the
 phases of 8, the open questions of 13 and the known limits of 14),
@@ -123,6 +123,9 @@ Built: 1 novelty, 2 alerts, 3 recording on an event, 4 the panorama,
 
 ## Packaging and releases
 
+- The receiver pulled out while the app receives: the status line tells
+  the error and the reader ends; the app does not connect again when it
+  is back (read from the code, not tried; nor is a laptop put to sleep).
 - A Mac: an Intel build is not made nor tried; the binary has no Apple
   signature or notarization (a paid developer account), so a browser's
   download needs `xattr`; no Homebrew tap. A position without a GPS is

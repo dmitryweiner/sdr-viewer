@@ -31,19 +31,18 @@ same day. Not told yet: what the app does when the receiver is pulled
 out, or the Mac sleeps, while it receives. **On a Linux computer**
 (2026-12-27; [plans/2026-12-27-linux.md](plans/2026-12-27-linux.md)):
 PR #70, tried by the user on their netbook
-and merged the same day; a release with it is still to be made (`v0.1.2`
-does not take the receiver from the kernel's driver). `v0.1.2` was released the
+and merged the same day. **`v1.0.0` released** at the user's word
+(2026-12-27; <https://github.com/dmitryweiner/sdr-viewer/releases/tag/v1.0.0>),
+with everything above. `v0.1.2` was released the
 same day at the user's word, with both `.deb`s and no archive for a Mac:
 GitHub gave no machine, and the user said not to wait.
 
-Next: the user tries the release's packages
-(<https://github.com/dmitryweiner/sdr-viewer/releases/tag/v0.1.1>,
-2026-12-21, with #66 and #67; the first was `v0.1.0`);
+Next: the user picks from [plans/BACKLOG.md](plans/BACKLOG.md): every
+phase of the plan is done. On the uConsole a release's package is not
+installed yet;
 installing one on the device changes the system there
 (`/usr/bin/sdr-viewer`, the udev rule; before v0.1.3 a blacklist of the
 DVB driver too): ask first.
-Then the user picks what comes next from
-[plans/BACKLOG.md](plans/BACKLOG.md): every phase of the plan is done.
 POCSAG (PR #58) wants
 `--center 166.35M --gain 30` (21 pages in 30 minutes to some seven
 addresses on 2026-12-06). RDS (PR #57) wants `--gain 1` in Haifa. `rtl_433` is installed on the
