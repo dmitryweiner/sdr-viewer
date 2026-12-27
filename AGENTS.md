@@ -539,6 +539,7 @@ there (10 s take 26): measure on the air or on a recording.
 | [plans/PLAN.md](plans/PLAN.md) | The agreed plan: screens, architecture, phases, decisions (12), open questions (13), progress (14) |
 | [plans/2026-12-27-mac.md](plans/2026-12-27-mac.md) | The app on a Mac with a USB RTL-SDR: what works as it is, the decisions, the steps; Linux computers after it |
 | [plans/2026-12-27-linux.md](plans/2026-12-27-linux.md) | The app on a Linux computer: the user's netbook, what stands in the way, the decisions, the steps |
+| [plans/2026-12-27-more-decoders.md](plans/2026-12-27-more-decoders.md) | Radiosondes, ACARS, VDL2, DSC, Mode S, HFDL, NAVTEX, Weatherfax: what is heard on the air is built, the rest goes to the backlog; what was listened to and how |
 | [plans/BACKLOG.md](plans/BACKLOG.md) | What is not done (2026-12-17, after `v0.1.0`), gathered from the plan, this file and the hardware notes; an item built is removed from it |
 | [docs/hardware.md](docs/hardware.md) | What phase 0 found on the device, and what is installed there |
 | [docs/hardware-check.md](docs/hardware-check.md) | The phase 0 checklist, for another device |
