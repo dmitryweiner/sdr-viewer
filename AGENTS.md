@@ -41,7 +41,7 @@ Next: the user picks from [plans/BACKLOG.md](plans/BACKLOG.md): every
 phase of the plan is done. On the uConsole a release's package is not
 installed yet;
 installing one on the device changes the system there
-(`/usr/bin/sdr-viewer`, the udev rule; before v0.1.3 a blacklist of the
+(`/usr/bin/sdr-viewer`, the udev rule; before v1.0.0 a blacklist of the
 DVB driver too): ask first.
 POCSAG (PR #58) wants
 `--center 166.35M --gain 30` (21 pages in 30 minutes to some seven
