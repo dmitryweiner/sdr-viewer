@@ -114,6 +114,19 @@ Built: 1 novelty, 2 alerts, 3 recording on an event, 4 the panorama,
 - Not heard on the air yet, checked on the generator and recordings
   only: ADS-B (the antenna at the user's place hears nothing at
   1090 MHz) and APRS (nothing at 144.800 MHz in 32 minutes).
+- Not heard on the air, so not built (the user's rule, 2026-12-27; what
+  was listened to, how to repeat it and how each would fit the bridge:
+  [2026-12-27-more-decoders.md](2026-12-27-more-decoders.md)):
+  - ACARS (acarsdec): nothing in 40 minutes on 11 channels, on the Mac's
+    receiver. Again with an antenna outdoors.
+  - VDL Mode 2 (dumpvdl2): nothing in 20 minutes on 14 channels. The
+    same.
+  - Mode S beyond ADS-B (our decoder, extended): nothing at 1090 MHz; an
+    antenna for it first.
+  - HFDL (dumphfdl), NAVTEX (fventuri/navtex), Weatherfax (fldigi):
+    below the tuner's 24 MHz. First a receiver that hears short wave —
+    whether the AIO V2 has direct sampling wired is not known — and an
+    antenna for it; Weatherfax wants a screen for pictures too.
 - Meshtastic way B (section 7.2): the SX1262 read directly, as a
   "sniffer" mode — every packet, other channels and undecrypted ones
   too. And channel keys for decryption set in the app's config (today
