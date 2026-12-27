@@ -606,6 +606,10 @@ impl Source for Generator {
     }
 
     fn tune(&mut self, center_hz: f64) -> Result<(), SourceError> {
+        // As a receiver has its tuner's lowest, or `[` walks below zero.
+        if center_hz < f64::from(self.config.sample_rate) / 2.0 {
+            return Err(SourceError::Unsupported("a band that reaches below 0 Hz"));
+        }
         self.config.center_hz = center_hz;
         self.update_rotations();
         Ok(())
@@ -629,6 +633,22 @@ mod tests {
             fm: vec![],
             seed: 42,
         }
+    }
+
+    #[test]
+    fn a_band_that_reaches_below_zero_hertz_is_refused_and_the_old_one_stays() {
+        let mut generator = Generator::new(config(None, vec![]));
+        let half = f64::from(RATE) / 2.0;
+        for center in [half - 1.0, 0.0, -2e6] {
+            assert!(matches!(
+                generator.tune(center),
+                Err(SourceError::Unsupported("a band that reaches below 0 Hz"))
+            ));
+            assert_eq!(generator.info().center_hz, CENTER);
+        }
+        // The lowest band begins at 0 Hz.
+        generator.tune(half).unwrap();
+        assert_eq!(generator.info().center_hz, half);
     }
 
     #[test]
