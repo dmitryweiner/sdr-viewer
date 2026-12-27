@@ -11,6 +11,8 @@ mod judge;
 mod keep;
 mod mesh;
 mod pipeline;
+mod platform;
+mod player;
 mod reader;
 mod record;
 mod recordings;
@@ -366,7 +368,7 @@ impl Reception {
             app.panorama.set_range(low_hz, high_hz);
             app.screen = Screen::Panorama;
         }
-        let (tone, _) = alerts::start_tone(alerts::aplay, updates_tx.clone());
+        let (tone, _) = alerts::start_tone(alerts::play_tone, updates_tx.clone());
         let db = cli::db_path(args, |name| std::env::var(name).ok());
         let started = SystemTime::now();
         let kept =
@@ -415,7 +417,7 @@ impl Reception {
         let worker = {
             let dir = cli::iq_dir(args, |name| std::env::var(name).ok());
             let updates = updates_tx.clone();
-            let clock = args.rtlsdr.then_some(started);
+            let clock = cli::receives(args).then_some(started);
             std::thread::spawn(move || {
                 jobs::run(jobs_rx, (dir.as_deref(), record_limit), clock, |update| {
                     let _ = updates.send(update);

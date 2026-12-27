@@ -8,6 +8,9 @@ license.workspace = true
 [dependencies]
 sdr-core = { workspace = true }
 rtl-sdr-rs = "0.4"
+# The driver's own USB library: it knows the port's speed, the driver
+# does not tell it.
+nusb = "0.2"
 
 [lints]
 workspace = true

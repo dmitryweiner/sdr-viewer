@@ -14,7 +14,7 @@ of the recording's events are new (✦ in the log), those within some 15 kHz
 of the generator's 433.5 and 434.2 MHz are usual. Each run with its own `q`
 after some seconds:
 
-    sdr-viewer --db test.db --no-channels --no-alerts
+    sdr-viewer --demo --db test.db --no-channels --no-alerts
     scripts/novelty-yesterday.py test.db
     sdr-viewer capture-433.cu8 --rate 2.4M --center 433.92M --db test.db \\
         --no-channels --no-alerts

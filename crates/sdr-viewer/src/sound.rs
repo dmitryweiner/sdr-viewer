@@ -4,16 +4,17 @@
 //! none — started when the sound begins and ended when it stops.
 
 use std::io::{self, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{
     Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError, channel, sync_channel,
 };
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use sdr_core::{Iq, SourceInfo};
+use sdr_core::{Iq, SourceInfo, System};
 use sdr_decode::listen::{Listen, Listener, SOUND_RATE};
 
+use crate::player;
 use crate::reader::Update;
 
 /// Reads waiting for the thread: some 0.2 s.
@@ -208,28 +209,16 @@ pub fn open_player() -> Result<Player, String> {
         &rate,
         "-",
     ];
-    for (program, args) in [("aplay", &aplay[..]), ("play", &play[..])] {
-        let started = Command::new(program)
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            // Its underruns are no news; why it stopped is its exit.
-            .stderr(Stdio::null())
-            .spawn();
-        match started {
-            Ok(mut child) => {
-                let stdin = child.stdin.take();
-                return Ok(Box::new(Process {
-                    program,
-                    child,
-                    stdin,
-                }));
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-            Err(err) => return Err(format!("no sound: {program} does not start ({err})")),
-        }
-    }
-    Err("no sound: neither aplay (alsa-utils) nor play (sox) is installed".into())
+    let players = [("aplay", &aplay[..]), ("play", &play[..])];
+    // Its underruns are no news; why it stopped is its exit.
+    let (program, mut child) = player::start(&players, Stdio::null, System::here())
+        .map_err(|why| format!("no sound: {why}"))?;
+    let stdin = child.stdin.take();
+    Ok(Box::new(Process {
+        program,
+        child,
+        stdin,
+    }))
 }
 
 /// A player's process, ended when it is let go.

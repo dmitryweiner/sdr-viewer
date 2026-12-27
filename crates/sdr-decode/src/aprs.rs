@@ -13,9 +13,6 @@ use crate::{Message, rtl433};
 /// The program, found on the `PATH`.
 pub const PROGRAM: &str = "direwolf";
 
-/// What is told when it is not installed.
-pub const MISSING: &str = "direwolf is not installed: sudo apt install direwolf";
-
 /// The model its messages are of.
 pub const MODEL: &str = "APRS";
 

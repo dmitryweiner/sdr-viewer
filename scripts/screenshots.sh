@@ -60,7 +60,7 @@ main_tape() {
     if [[ -n $recording ]]; then
         header main "'$recording' --rate 2.4M --center 433.92M --loop --no-gps"
     else
-        header main "--no-gps"
+        header main "--demo --no-gps"
     fi
     cat <<TAPE
 Sleep 40s
@@ -90,7 +90,7 @@ TAPE
 }
 
 panorama_tape() {
-    header panorama "--no-gps --sweep 430M-440M"
+    header panorama "--demo --no-gps --sweep 430M-440M"
     cat <<TAPE
 Type "7"
 Sleep 12s
@@ -103,7 +103,7 @@ TAPE
 }
 
 decoders_tape() {
-    header decoders "--center 1090M --gps localhost:2948"
+    header decoders "--demo --center 1090M --gps localhost:2948"
     cat <<TAPE
 Sleep 5s
 Type "f144.8M"

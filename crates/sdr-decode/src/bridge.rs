@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use sdr_core::{Iq, SourceInfo};
+use sdr_core::{Iq, SourceInfo, System};
 use sdr_dsp::Downconverter;
 
 use crate::Message;
@@ -79,6 +79,41 @@ impl Decoder {
             Decoder::Rds => rds::PROGRAM,
             Decoder::Pocsag => pocsag::PROGRAM,
             _ => self.name(),
+        }
+    }
+
+    /// What is told when its program is not installed: how to get it.
+    /// ADS-B's is the app itself.
+    pub fn missing(self, system: System) -> &'static str {
+        match (self, system) {
+            (Decoder::Rtl433, System::Mac) => "rtl_433 is not installed: brew install rtl_433",
+            (Decoder::Rtl433, System::Linux) => {
+                "rtl_433 is not installed: sudo apt install rtl-433"
+            }
+            (Decoder::Aprs, System::Mac) => "direwolf is not installed: brew install direwolf",
+            (Decoder::Aprs, System::Linux) => {
+                "direwolf is not installed: sudo apt install direwolf"
+            }
+            (Decoder::Pocsag, System::Mac) => {
+                "multimon-ng is not installed: the app's decoders.sh builds it"
+            }
+            (Decoder::Pocsag, System::Linux) => {
+                "multimon-ng is not installed: sudo apt install multimon-ng"
+            }
+            (Decoder::Rds, System::Mac) => {
+                "redsea is not installed: the app's decoders.sh builds it"
+            }
+            (Decoder::Rds, System::Linux) => {
+                "redsea is not installed: build it from github.com/windytan/redsea"
+            }
+            (Decoder::Ais, System::Mac) => {
+                "AIS-catcher is not installed: the app's decoders.sh builds it"
+            }
+            (Decoder::Ais, System::Linux) => {
+                "AIS-catcher is not installed: its .deb from \
+                 github.com/jvde-github/AIS-catcher/releases"
+            }
+            (Decoder::Adsb, _) => "ADS-B is decoded by the app",
         }
     }
 }
@@ -494,19 +529,10 @@ where
                 // for it from now on.
                 Err(not) => {
                     quiet[slot] = Some(match not {
-                        NotStarted::Missing if setup.decoder == Decoder::Ais => {
-                            DecoderUpdate::Stopped(ais::MISSING.into())
+                        NotStarted::Missing => {
+                            let why = setup.decoder.missing(System::here());
+                            DecoderUpdate::Stopped(why.into())
                         }
-                        NotStarted::Missing if setup.decoder == Decoder::Aprs => {
-                            DecoderUpdate::Stopped(aprs::MISSING.into())
-                        }
-                        NotStarted::Missing if setup.decoder == Decoder::Pocsag => {
-                            DecoderUpdate::Stopped(pocsag::MISSING.into())
-                        }
-                        NotStarted::Missing if setup.decoder == Decoder::Rds => {
-                            DecoderUpdate::Stopped(rds::MISSING.into())
-                        }
-                        NotStarted::Missing => DecoderUpdate::Stopped(MISSING.into()),
                         _ => DecoderUpdate::Off,
                     });
                     inlet.heard[slot].store(false, Ordering::Relaxed);
@@ -531,9 +557,6 @@ where
         let _ = reader.join();
     }
 }
-
-/// What is told when `rtl_433` is not installed.
-pub const MISSING: &str = "rtl_433 is not installed: sudo apt install rtl-433";
 
 /// Why a decoder did not start.
 enum NotStarted {
@@ -1413,7 +1436,10 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
         };
         let (mut feed, updates, thread) = running(missing);
         assert!(feed.hand(&samples(100), 0, &band(162e6), 433.92e6));
-        assert_eq!(next(&updates), DecoderUpdate::Stopped(ais::MISSING.into()));
+        assert_eq!(
+            next(&updates),
+            DecoderUpdate::Stopped(Decoder::Ais.missing(System::here()).into())
+        );
         // Nothing more is handed for it.
         assert!(
             feed.piece(&samples(100), 100, &band(162e6), 433.92e6)
@@ -1424,7 +1450,10 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
         assert!(feed.hand(&samples(100), 200, &band(433.92e6), 433.92e6));
         assert_eq!(next(&updates), DecoderUpdate::Off);
         assert!(feed.hand(&samples(100), 300, &band(162e6), 433.92e6));
-        assert_eq!(next(&updates), DecoderUpdate::Stopped(ais::MISSING.into()));
+        assert_eq!(
+            next(&updates),
+            DecoderUpdate::Stopped(Decoder::Ais.missing(System::here()).into())
+        );
         drop(feed);
         thread.join().unwrap();
     }
@@ -1530,11 +1559,40 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
     }
 
     #[test]
+    fn how_to_install_a_decoder_is_the_system_s_own() {
+        let programs = [
+            Decoder::Rtl433,
+            Decoder::Ais,
+            Decoder::Aprs,
+            Decoder::Pocsag,
+            Decoder::Rds,
+        ];
+        for decoder in programs {
+            let told = format!("{} is not installed: ", decoder.program());
+            for system in [System::Mac, System::Linux] {
+                assert!(decoder.missing(system).starts_with(&told), "{decoder:?}");
+            }
+            let mac = decoder.missing(System::Mac);
+            assert!(!mac.contains("apt") && !mac.contains(".deb"), "{mac}");
+            assert!(!decoder.missing(System::Linux).contains("brew"));
+        }
+        assert_eq!(
+            Decoder::Rtl433.missing(System::Mac),
+            "rtl_433 is not installed: brew install rtl_433"
+        );
+    }
+
+    #[test]
     fn without_redsea_the_fm_band_says_how_to_install_it() {
         let (pieces, info) = broadcast(0.2);
         let missing = |_: &Launch| Some(Err(io::Error::from(io::ErrorKind::NotFound)));
         let updates = heard(&pieces, &info, missing);
-        assert_eq!(updates, [DecoderUpdate::Stopped(rds::MISSING.into())]);
+        assert_eq!(
+            updates,
+            [DecoderUpdate::Stopped(
+                Decoder::Rds.missing(System::here()).into()
+            )]
+        );
     }
 
     #[test]
@@ -1549,7 +1607,7 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
         let (mut feed, updates, thread) = running(missing);
         let info = band(433.92e6);
         assert!(feed.hand(&samples(100), 0, &info, 433.92e6));
-        let why = "rtl_433 is not installed: sudo apt install rtl-433";
+        let why = Decoder::Rtl433.missing(System::here());
         assert_eq!(next(&updates), DecoderUpdate::Stopped(why.into()));
         // ADS-B goes on; back on the window it is said again.
         assert!(feed.hand(&samples(100), 100, &adsb_band(), 433.92e6));

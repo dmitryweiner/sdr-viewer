@@ -1,7 +1,7 @@
 # Agents guide
 
-SDR Viewer: a Rust TUI for the uConsole (CM4, aarch64) with the AIO V2
-board. It watches the air through an RTL-SDR and shows what a person would
+SDR Viewer: a Rust TUI, made for the uConsole (CM4, aarch64) with the AIO
+V2 board, and for a Mac with a USB RTL-SDR. It watches the air through an RTL-SDR and shows what a person would
 miss. The agreed plan is [plans/PLAN.md](plans/PLAN.md) — read it before
 changing behaviour; agreed decisions go into its section 12. Docs, UI
 strings and code comments are in English; the user talks to agents in
@@ -23,6 +23,12 @@ Phases of the plan (its section 14 has the detail):
 | 6 Sweep and novelty | alerts and recording on an event done (2026-12-03), as the user decided (the plan's section 12), and checked by the user on the device ("functionality checked"): the rules of `alerts.toml`, the status line and the tone (PR #38); `!` on the strip and the log appends a rule (#39); recording the event's own band, narrowed, no wider than the rule's, with the limit and 4 at once (#40); `!` again removes a rule, `R` twice makes it record, `R` once stops it, the strip marks `!` and `!R` (#41) — all merged. The novelty detector as the user decided (2026-12-03): the log's marks (`✦`, "N new", `n`; layout 4 of `events.db`) — PR #42, merged, tried by the user on the device with `novelty-yesterday.py` ("works beautifully"; nothing new on the air yet: it needs a second day at the same hours); the strip's marks (`✦`, yellow columns, `n`) — PR #44, merged (2026-12-03); with #43 between them (a channel's alert rules found by its centre, after the user could not remove a rule made in the log). The panorama as the user decided (2026-12-03): the sweep and the screen — PR #45, merged, tried by the user on the device with the receiver ("works great"); the range keys (`f`, `[` `]`) — PR #46, merged ("works awesome"). **Phase 6 done** (2026-12-03) |
 | 7 Decoders | started (2026-12-03): the user's decisions are in the plan's section 12 ("The decoders") — the `rtl_433` bridge on a 250 kHz window, screen 8 as devices with their ticks and a feed, the messages in `events.db` for 7 days, the log's mark; then ADS-B. The first pull request, the bridge with screen 8 in memory and `d`, is merged (PR #47). The user heard nothing decoded on the air (2026-12-04); on the same 150 s the bridge read tyres' sensors where `rtl_433` on the whole band read nothing (the recording `air-433-150s.cu8`; PR #48, merged). The messages in `events.db` (layout 5): PR #49; the log's mark: PR #50, branched from #49's — merged; ADS-B: PR #51, merged. A car's tyres as one row and a transmission two decoders read as one message, as the user decided after a morning on the air (2026-12-04): PR #52. AIS through AIS-catcher, as the user decided: PR #53, with #52 — both merged; the user tried AIS live on the device: "ships decode excellently" (2026-12-04). APRS through direwolf, as the user decided: PR #54, merged; nothing on the air at 144.800 MHz in 32 minutes, checked on the generator's station. `X` twice on screen 8, the user's ask (2026-12-04): PR #55, merged. RDS and the pagers both, in parallel, as the user decided (2026-12-04): the air searched for pagers — the panorama's snapshot lists its peaks with how busy each was, and `scripts/find-pagers.py` hands every channel of a recording to multimon-ng — PR #56, merged; RDS through redsea, every station of the band in turn — PR #57, merged (2026-12-06); the air at 101 MHz read five of Haifa's stations through the app, and six live on the device. POCSAG as the user decided (2026-12-06): a longer listen at 166.350 MHz first, then multimon-ng through the bridge on by the band, its texts kept — PR #58, with #59 (`--aprs`, `--rtl433`), merged (2026-12-06): every decoder of the plan's section 7.1 is built, and the user went on to phase 8 |
 | 8 Polish | started (2026-12-06) with sound, as the user decided (the plan's section 12, "Sound"): the spectrum's cursor heard with `l`, the band's modulation with `M` to change it, the detector's squelch, the system's volume — PR #60, checked on the device with the generator and recordings through a stand-in `aplay` (`scripts/heard.py`), the real `aplay` started there; merged (2026-12-06). GPS next, as the user chose (2026-12-06): the device set up, `gps.sh` (PR #61); in the app as the user decided (2026-12-17; the plan's section 12, "GPS in the app"): our position and the distances — the status line's `GPS 3D·7`, the mesh card's distance from our fix, screen 8's to aircraft, ships and APRS stations, after the name — PR #62; #61 and #62 merged, the interface checked by the user on the device (2026-12-17: "works"). The time without a network, in the app alone as the user decided: the session's first fix holds this machine's clock against the GPS's time and, more than 10 s off, puts the session's times right — the store's rows of it, the novelty detector's, the saved samples', the log's and screen 8's; the pulse keeps the node's — PR #63, merged (2026-12-17). The `.deb` as the user decided (2026-12-17; the plan's section 12, "The `.deb`"): amd64 and arm64, built by CI on every run and installed on its runners, a GitHub release of both on a tag `vX.Y.Z`; the decoders and the player recommended — PR #64, merged; the first release, `v0.1.0`, tagged at the user's word (2026-12-17). The user's asks of 2026-12-21 (the plan's section 12, "Screen 8's stops, the map, long messages"): `[` `]` on screen 8 through the decoders' bands and the feed's messages whole — PR #66; the map (`v` on screens 6 and 8, the crate `sdr-map` with Natural Earth compiled in), moved by the arrows a tenth of the view, its feed of a fixed size, the generator's sources over New York — PR #67; both tried by the user on the device ("everything works great") and merged (2026-12-21). README's screenshots (`scripts/screenshots.sh`) on `main`. Release `v0.1.1` tagged at the user's word (2026-12-21); the version raised to 0.1.2 (PR #68) |
+
+**On a Mac** (2026-12-27, the user's ask;
+[plans/2026-12-27-mac.md](plans/2026-12-27-mac.md)): PR #69, checked on
+this Mac with the user's receiver (RTL2838, R820T); the user is to try
+it. A Linux computer is the stage after. Until PR #68 (version 0.1.2) is
+merged no release can have the Mac's archive.
 
 Next: the user tries the release's packages
 (<https://github.com/dmitryweiner/sdr-viewer/releases/tag/v0.1.1>,
@@ -55,9 +61,14 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
 
 - `./scripts/check.sh` — `fmt --check` + `clippy -D warnings` + tests, the
   same as CI. Must pass before any work is called done.
-- `cargo run --release [-- FILE --rate 2.4M --center 433.92M --loop]` — the
-  app; without a file the demo generator runs.
-- `cargo run --release -- --rtlsdr --center 433.92M [--gain 30] [--rate 2.4M]`
+- **Without arguments the app opens the receiver** (the user's word,
+  2026-12-27) and keeps what it hears in the user's own files; `--demo`
+  is the generator, never run unasked. What this file measured or
+  checked "with the generator" before that date had no `--demo`, and the
+  builds of then (those on the device) do not know it.
+- `cargo run --release -- --demo` or `-- FILE --rate 2.4M --center 433.92M [--loop]` —
+  the app on the generator, or playing a recording.
+- `cargo run --release -- [--rtlsdr] --center 433.92M [--gain 30] [--rate 2.4M]`
   — receive from an RTL-SDR. Events go to
   `~/.local/share/sdr-viewer/events.db` (`--db FILE` elsewhere, and for a
   recording or the generator too; `--no-db` nowhere). The channels made
@@ -67,11 +78,14 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   `~/.config/sdr-viewer/alerts.toml`, made with an example when missing
   (`--alerts FILE` elsewhere, and for a recording or the generator too;
   `--no-alerts` none). On the user's
-  uConsole only through `sdr-viewer-rx.sh` (see "The user's device").
+  uConsole only through `sdr-viewer-rx.sh` (see "The user's device"); on
+  the Mac as it is — no script, no hub, nobody's keyboard. Checks there
+  with `--db`, `--channels`, `--alerts` of their own, or the `--no-`
+  ones: the files in `~/.config` and `~/.local/share` are the user's.
 - With any source: `--iq-buffer SECS` (30; 0 = none) is the IQ ring in
   memory, `--iq-dir DIR` (default `~/.local/share/sdr-viewer/iq`) is where
   `r` in the log saves an event's samples as SigMF.
-- `cargo run --release -- [FILE … | --rtlsdr …] --snapshot 160x45 [--secs 10]`
+- `cargo run --release -- [FILE … | --demo | --rtlsdr …] --snapshot 160x45 [--secs 10]`
   — no terminal: analyses the start of the stream (unpaced for files and
   the generator), prints the spectrum screen as text, the max-hold
   peaks and the detector's events. The way to look at a recording, at the air, or at the picture from
@@ -83,7 +97,7 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
 - `cargo test --release -p sdr-core -p sdr-dsp -- --ignored --nocapture
   bench_` — cost of the generator, of the IQ ring and of the
   downconverter of an alert's recording per sample.
-- `cargo run --release -- [--rtlsdr …] --sweep 430M-440M` — the panorama
+- `cargo run --release -- [--demo | --rtlsdr …] --sweep 430M-440M` — the panorama
   (screen 7) sweeping that range from the start; `--snapshot 160x45
   --screen 7 --secs 10` prints it after the seconds (a range by
   `--sweep`, or the band around `--center`), and its max hold's peaks
@@ -138,20 +152,23 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   binary is built as `bench-on-device.sh` builds one, the GPS on.
 
 CI (`.github/workflows/ci.yml`) runs on pull requests, on `main` and on
-tags `v*`: `check.sh` on Linux x86-64; for `aarch64` and `x86_64`, each
+tags `v*`: `check.sh` on Linux x86-64; on macOS (Apple silicon)
+`check.sh`, a release build and its archive (`scripts/mac-archive.sh`),
+the app unpacked from it decoding the generator's remote through
+Homebrew's `rtl_433`; for `aarch64` and `x86_64`, each
 on a native runner, the tests and a static `…-unknown-linux-musl` release
 build, its `.deb` (`scripts/deb.sh`), installed there with what it
 recommends from Ubuntu's archive and run (the rule through `udevadm
 verify`, the blacklist in `modprobe --showconfig`, the generator's
 remote decoded by Ubuntu's `rtl_433`). Artifacts: `sdr-viewer-aarch64` —
-the binary for the device —, `sdr-viewer-x86_64`, `sdr-viewer-deb-arm64`
-and `sdr-viewer-deb-amd64`. A branch without a pull request gets no run:
+the binary for the device —, `sdr-viewer-x86_64`, `sdr-viewer-deb-arm64`,
+`sdr-viewer-deb-amd64` and `sdr-viewer-macos-arm64`. A branch without a pull request gets no run:
 open a draft one to get a binary.
 
 A release: the crate's version (`[workspace.package]` in `Cargo.toml`)
 is the release's; push the tag `vX.Y.Z` of it on `main`, and CI makes
-the GitHub release with both packages (`deb.sh` refuses a tag that is
-not the crate's version). Then raise the version on `main` at once
+the GitHub release with both packages and the Mac's archive
+(`version.sh` refuses a tag that is not the crate's version). Then raise the version on `main` at once
 (0.1.0 → 0.1.1): the builds between are `X.Y.Z~git<commit time>.<sha>`,
 below the release they lead to. A tag is pushed only at the user's
 word. No test names the version as text (`env!("CARGO_PKG_VERSION")`):
@@ -165,10 +182,21 @@ the SigMF test did, and the raise to 0.1.1 broke it.
   cargo-deb (`cargo install cargo-deb`) from `[package.metadata.deb]` in
   `crates/sdr-viewer/Cargo.toml` and `crates/sdr-viewer/deb/` (the udev
   rule, the blacklist); prints its path, in `target/debian/`. The
-  version as "A release" above says. On the Mac it packs a binary
+  version is `scripts/version.sh`'s, as "A release" above says. On the Mac it packs a binary
   without stripping it: CI's artifact `sdr-viewer-aarch64` put in
   `target/aarch64-unknown-linux-musl/release/` makes one to look into
   (`brew install dpkg`: `dpkg-deb --info`, `--contents`).
+- `scripts/mac-archive.sh` — the Mac's archive of the release build
+  (`target/mac/sdr-viewer_VERSION_macos-arm64.tar.gz`): the binary
+  stripped, its ad hoc signature proved, `decoders.sh`, README, LICENSE.
+- `scripts/version.sh` — the version of a package of this commit, for
+  both of them.
+- `scripts/decoders.sh [--prefix DIR] [redsea|multimon-ng|AIS-catcher]…`
+  — builds the decoders Homebrew does not have, at commits pinned in it,
+  into `~/.local/bin`; 30 s on this Mac. In the Mac's archive too, so it
+  uses nothing else of the repository. A new version: raise the tag and
+  the commit there, then `PATH=DIR/bin:$PATH cargo test -p sdr-decode --
+  --ignored live_`. Not tried on Linux yet.
 - `scripts/smoke.py [--size 80x24] [--keys '12?'] [--secs 5] [-- ARGS]` —
   the release binary in a real pty: presses keys, quits with `q`, fails on
   a crash or non-zero exit, prints the CPU used and the bytes sent to the
@@ -232,8 +260,8 @@ the SigMF test did, and the raise to 0.1.1 broke it.
   its length, its level every 100 ms (the squelch is 0.00) and the
   tones asked for. Python 3 with numpy, so on the device too, where
   nothing is then played. The generator's station: `--tones
-  400,1100,2900,7300 -- --center 99.6M` (WFM; 0.17, 0.13, 0.075, 0.022);
-  its pager: `--secs 6 -- --center 166.35M` (NFM: silence, 1.7 s of the
+  400,1100,2900,7300 -- --demo --center 99.6M` (WFM; 0.17, 0.13, 0.075, 0.022);
+  its pager: `--secs 6 -- --demo --center 166.35M` (NFM: silence, 1.7 s of the
   page from 1.5 s, silence).
 - `scripts/fake-gpsd.py [--port 2948] [--at LAT,LON] [--ahead SECS]
   [--no-fix]` — a stand-in `gpsd` for checks without a GPS: a TPV and a
@@ -492,7 +520,8 @@ a crate is added in the phase that needs it):
 
 - `sdr-core` — `Source` trait (`read`, `tune`, `set_gain`,
   `lost_samples`) and `Iq` samples; `clip` (samples at full scale); `generator` (seeded tones, gated bursts, noise; `Code`s: carriers keyed pulse by pulse with 20 µs edges, `Code::ev1527` a remote — the demo presses one at 433.95 MHz every 7 s from 3.5 s; `Code::mode_s` Mode S frames, keyed hard — the demo's aircraft at 1090 MHz, 738DE0 `DEMO1` over New York (40.75 N 73.98 W), four frames a second; a code's pulses come round its period; `Fm`: a carrier frequency-modulated by a sound, `Fm::aprs_demo` the demo's APRS station `N0CALL-9` at 144.8 MHz, at 40.725 N 74.0 W, every 10 s from 2.5 s — `aprs-demo.s16`, a packet's sound from direwolf's `gen_packets` (the WAV of a file with the packet's line, its 44-byte header cut); `Fm::pocsag_demo` the demo's pager at 166.35 MHz, `DEMO_PAGER` (`1234567`, "sdr-viewer demo page") every 10 s from 1.5 s, ±4.5 kHz, a sample of sound a bit; `Fm::rds` a broadcast station, ±75 kHz, its MPX looped — `DEMO_STATIONS`, `SDR DEMO` at 99.6 MHz with a RadioText and `SDR NEWS` at 100.4 MHz without, their MPX worked out once a process (`DEMO_MPX`); a tone beyond its band is not heard, as a receiver's filters keep it out), `rds` (the generator's RDS: `block` with its checkword and offset, `groups` — a cycle of 19, so it loops whole at 2.4 MS/s: the name in 0A, 60 characters of RadioText in 2A — `bits`, `mpx`: programme tones, the pilot and the data, differential biphase on 57 kHz), `pocsag` (the generator's pager: `codeword`, BCH(31,21) and parity; `page`: idle up to the address's frame, the address, the 7-bit text, sync words a batch; `bits` after the 576-bit preamble; `sound`, a 1 the lower frequency), `file` (raw IQ
-  formats, looping), `pace` (real-time playback, `Clock` trait), `rate`
+  formats, looping), `pace` (real-time playback, `Clock` trait), `platform` (`System`: Mac or
+  Linux, `here()`), `rate`
   (`RateMeter`), `units` (parse/format Hz), `bands` (`band_at`: the name of the band a
   frequency is in, from a table compiled in), `frame` (`SpectrumFrame`: dBFS
   per bin, lowest frequency first; `Hop`: what a piece of a sweep
@@ -561,7 +590,10 @@ a crate is added in the phase that needs it):
   and `write_meta`, for samples written elsewhere as they come.
 - `sdr-rtl` — `RtlSource`: the RTL-SDR through `rtl-sdr-rs` (pure Rust on
   `nusb`), queued transfers, gain along the tuner's own steps, retuning;
-  samples of a driver's generation before the latest change are let go.
+  samples of a driver's generation before the latest change are let go;
+  `OpenError`: none connected, in use, not permitted, on a port of 12
+  Mbit/s or less (not opened there: on the uConsole that resets the
+  hub), or the driver's words.
 - `sdr-mesh` — `meshtasticd`'s TCP API: `proto` (Meshtastic's protobuf
   files of `proto/`, tag v2.7.26, compiled by `build.rs` with `protox`
   and `prost-build`, no `protoc`), `frame` (0x94 0xC3 + length;
@@ -767,7 +799,11 @@ a crate is added in the phase that needs it):
   `channels` (read the channels file; the thread that adds to it),
   `alerts` (read, or make, the alerts file; the thread that carries out
   on it what `!` and `R` changed, one write a change; the tone's WAV and
-  its thread, which plays it with `aplay`),
+  its thread, which plays it with the player there is),
+  `player` (`start`: the first installed of the players named — `aplay`,
+  sox's `play` — for the tone and for listening), `platform` (what the
+  user is told to do, by the `System`: the receiver that did not open, a
+  player, `meshtasticd`),
   `gps` (the GPS's client's thread, its updates as `Update::Gps`),
   `mesh` (the client's thread, its updates as `Update::Mesh`;
   `for_the_pulse`: the kept history as the view takes it; the pulse's
@@ -942,6 +978,9 @@ a crate is added in the phase that needs it):
 - The help shows the open screen's keys and the global ones: all keys at
   once do not fit 80×24 (a test renders every screen's help there).
 - `unsafe_code = "forbid"` across the workspace.
+- What differs by system is told by a function of `sdr_core::System`
+  (`sdr-viewer`'s `platform`, `Decoder::missing`), tested for both
+  systems on either; `cfg!(target_os)` is in `System::here()` alone.
 - The map is offline: Natural Earth's data is compiled in
   (`sdr-map/data/world.map`, made again only by `scripts/make-map.py`),
   read once at the first map; nothing is downloaded at run time. Its
@@ -1087,6 +1126,12 @@ Measured on the dev Mac (Apple Silicon), release build:
 | The map's land on the CM4 (`bench-on-device.sh sdr-map`, 160×80 pixels) | **2.7 ms** a map of a town or of 200 km (the continent's ring is turned into pixels whole), 3.4 ms a continent, 17 ms the world; kept while the view stays (`LandCache`), so once a source moves or a key zooms. Reading the world compiled in: 27 ms, once, at the first map. On the Mac (generator, 160×45, 12 s, screen 8, `smoke.py --keys 8`, `8v`, `8v---`): 24, 25, 25% of a core. **On the CM4** (PR #67's build, generator at `--center 1090M`, 160×45, 15 s, twice): 37 and 42% the list, **38 and 43%** the map, 49 and 43% the map zoomed out thrice |
 | Static aarch64 binary from CI | 8.6 MB with the map (PR #67); 6.7 MB with ADS-B, AIS and APRS (and the generator's APRS sound, 38 kB); 6.4 MB with the `rtl_433` bridge; 6.0 MB with the novelty detector; 5.9 MB with the mesh's database; 5.7 MB with the mesh client; 5.3 MB with periodicity; 5.1 MB before (4.8 before the `toml` crate, 2.4 before SQLite) |
 
+On the Mac with its USB receiver (2026-12-27, M-series, 160×45, 2.4 MS/s
+at 434.2 MHz): the spectrum 19% of a core, 10 s of samples in 11.5 s of
+run with none lost, a panorama pass of 430–440 MHz 0.8 s. The archive is
+4.1 MB, the binary in it 7.2 MB, macOS 11 or later, system libraries
+alone.
+
 Before phasors and the noise table the generator took 70% of a CM4 core:
 measure on the device, the Mac's numbers do not scale.
 
@@ -1194,6 +1239,12 @@ measure on the device, the Mac's numbers do not scale.
   carrier, and the median of its 100 kHz falls to the noise — Kan's
   classical station at 98.5 MHz, the strongest there, was missed so.
   The mean power is its carrier's, whatever it plays.
+- **A Mac has no `timeout`, and no `lsusb`.** Bound a run with `--secs`,
+  or `perl -e 'alarm shift; exec @ARGV' 60 CMD`; `ioreg -p IOUSB` lists
+  USB.
+- **Nothing decoded is not a broken decoder.** RDS read nothing on the
+  Mac's antenna; `rtl_fm … | redsea` read nothing there either, and the
+  generator's stations were read: try both before the code.
 - **zsh**: `"$H:path"` applies a modifier to `$H`; write `"${H}:path"`.
   And `set -- $var` does not split `$var` (`${=var}` does); a loop over
   "FILE FREQ" pairs is a bash script.

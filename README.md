@@ -1,9 +1,11 @@
 # SDR Viewer
 
-A console app for the [ClockworkPi uConsole](https://www.clockworkpi.com/uconsole)
-with the HackerGadgets AIO V2 board. It watches the air through the board's
-RTL-SDR and shows what a person would otherwise miss: when, where and how
-often something was transmitted.
+A console app that watches the air through an RTL-SDR receiver and shows
+what a person would otherwise miss: when, where and how often something
+was transmitted. It was made for the
+[ClockworkPi uConsole](https://www.clockworkpi.com/uconsole) with the
+HackerGadgets AIO V2 board, and runs on a Mac with a USB receiver
+([Install](#install)) too.
 
 **Status: phase 8 of 8 begun** — the spectrum and waterfall
 screen, the channel strip, the spectral density, the periodicity screen and the signal log work on the built-in
@@ -27,8 +29,8 @@ broadcast FM, with a squelch. With `gpsd` the app knows where it is:
 the distances to the nodes, aircraft, ships and APRS stations, and the
 session's clock put right by the satellites' time. `v` shows the nodes
 and the decoders' sources on a map of the world compiled in — land,
-sea and cities, offline. Packages for amd64 and arm64 come with each
-release. See
+sea and cities, offline. Packages for Debian (amd64, arm64) and an
+archive for a Mac come with each release. See
 [plans/PLAN.md](plans/PLAN.md) for what comes next.
 
 ![The spectrum and the waterfall of a busy 433 MHz band](docs/screenshots/spectrum.png)
@@ -54,12 +56,67 @@ and the built-in generator for the rest
 
 ## Install
 
+### On a Mac
+
+Any RTL2832U receiver on USB works as it is plugged in: macOS has no
+driver of its own for it, so there is none to install or to remove. The
+archive of a [release](https://github.com/dmitryweiner/sdr-viewer/releases)
+is for Apple silicon, macOS 11 or later:
+
+```sh
+tar -xzf sdr-viewer_*_macos-arm64.tar.gz
+cd sdr-viewer_*_macos-arm64
+xattr -d com.apple.quarantine sdr-viewer decoders.sh   # when a browser downloaded it
+mkdir -p ~/.local/bin && cp sdr-viewer ~/.local/bin/
+sdr-viewer --center 433.92M --gain 30
+```
+
+The binary has no Apple developer's signature, so macOS refuses one that
+came through a browser until `xattr` takes its quarantine off ("No such
+xattr" says there was none). `~/.local/bin` is to be on the `PATH`
+(`export PATH=~/.local/bin:$PATH` in `~/.zshrc`).
+
+From source — on an Intel Mac too, which has not been tried — with [Rust](https://rustup.rs) and
+Xcode's command line tools (`xcode-select --install`):
+
+```sh
+git clone https://github.com/dmitryweiner/sdr-viewer && cd sdr-viewer
+cargo install --path crates/sdr-viewer     # into ~/.cargo/bin
+```
+
+The app itself needs nothing more. What it runs when it is there:
+
+| For | Program | How to get it |
+|---|---|---|
+| listening, the alerts' tone | sox | `brew install sox` |
+| ISM sensors, remotes, tyres | rtl_433 | `brew install rtl_433` |
+| APRS | direwolf | `brew install direwolf` |
+| RDS, pagers, ships | redsea, multimon-ng, AIS-catcher | `./decoders.sh` (in the sources `scripts/decoders.sh`): not in Homebrew, it builds them into `~/.local/bin`, with what the build needs from Homebrew |
+| aircraft (ADS-B) | — | the app's own |
+| distances, with a USB GPS | gpsd | `brew install gpsd`; without a GPS no distances are told |
+
+Use a terminal with 24-bit colour: iTerm2, WezTerm, Ghostty and kitty
+have it, Apple's Terminal only since macOS 26. `scripts/term-check.sh`
+shows what yours draws.
+
+When the receiver does not open, the app says why: `none is connected` —
+`ioreg -p IOUSB` lists what is on USB, try another port or cable, or no
+hub; `it is in use` — another program receives with it (another
+`sdr-viewer`, `rtl_tcp`, an SDR app): one at a time can; `it is on a
+port of 12 Mbit/s or less` — its samples need a faster one. For a long
+watch keep the Mac awake: `caffeinate -i sdr-viewer …`.
+
+There is no LoRa radio on a Mac: the Meshtastic pulse (screen 6) shows a
+node on the network, `--mesh=HOST`.
+
+### On Debian and its kin
+
 On Debian, Ubuntu, Raspberry Pi OS and their kin, on x86-64 (`amd64`) or
 64-bit ARM (`arm64`), the package of a
 [release](https://github.com/dmitryweiner/sdr-viewer/releases):
 
 ```sh
-sudo apt install ./sdr-viewer_0.1.0-1_arm64.deb
+sudo apt install ./sdr-viewer_*_arm64.deb
 ```
 
 It installs `sdr-viewer`, a udev rule that lets the `plugdev` group open
@@ -72,18 +129,29 @@ screen, `alsa-utils` for the sound: some 60 MB on a fresh Ubuntu, as
 none of them); `gpsd`, `redsea`, AIS-catcher and `meshtasticd` are yours to add.
 The binary is static: it runs on any Linux of its architecture as it is.
 
-Every CI run builds both packages too (the artifacts
-`sdr-viewer-deb-amd64` and `sdr-viewer-deb-arm64`), versioned
+### Between releases
+
+Every CI run builds them too — the artifacts `sdr-viewer-macos-arm64`,
+`sdr-viewer-deb-amd64` and `sdr-viewer-deb-arm64` —, versioned
 `0.1.0~git…`: below the release they lead to.
 
 ## Run
 
 ```sh
-cargo run --release                          # the built-in generator
-cargo run --release -- capture.cu8 --rate 2.4M --center 433.92M
-cargo run --release -- --rtlsdr --center 433.92M --gain 30   # an RTL-SDR
-cargo run --release -- --help
+sdr-viewer                                   # the RTL-SDR, at 433.92 MHz
+sdr-viewer --center 100M --gain 10           # tuned elsewhere, its gain set
+sdr-viewer --demo                            # no receiver: made-up signals
+sdr-viewer capture.cu8 --rate 2.4M --center 433.92M          # a recording
+sdr-viewer --help
 ```
+
+(From the sources without installing: `cargo run --release --` in place
+of `sdr-viewer`.) Without a recording or `--demo` the app opens the first
+RTL-SDR, and says so when there is none: it never shows made-up signals
+unasked. `--demo` is the built-in signal generator — an aircraft called
+`DEMO1`, two stations, a pager and more, none of them on the air. The
+source is named at the left end of the status line: `rtl-sdr r820t,
+29.7 dB`, or `generator`.
 
 The RTL-SDR is driven by the pure-Rust `rtl-sdr-rs`; no `librtlsdr` is
 needed. On Linux the kernel's DVB driver must not hold the device: blacklist
@@ -170,7 +238,7 @@ little aside to watch it.
 
 A channel is made by itself where a signal is found that is in none: for
 an event at least 10 dB above the noise, as wide as the event and at least
-10 kHz (at most 500 are made in a run). With `--rtlsdr` the channels are
+10 kHz (at most 500 are made in a run). With a receiver the channels are
 kept in `sdr-viewer/channels.toml` under `$XDG_CONFIG_HOME` or `~/.config`
 (`--channels FILE` elsewhere — and for a recording or the generator, which
 keep none otherwise; `--no-channels` reads and writes no file). The file
@@ -371,9 +439,9 @@ retuned. Only this run is kept, in memory.
 | `m` | start the picture afresh |
 
 ```sh
-sdr-viewer --rtlsdr --sweep 430M-440M        # 6 pieces: some 0.8 s a pass
-sdr-viewer --rtlsdr --sweep 24M-1766M        # the whole tuner: some 2 minutes
-sdr-viewer --sweep 430M-440M --snapshot 160x45 --screen 7 --secs 10
+sdr-viewer --sweep 430M-440M                 # 6 pieces: some 0.8 s a pass
+sdr-viewer --sweep 24M-1766M                 # the whole tuner: some 2 minutes
+sdr-viewer --demo --sweep 430M-440M --snapshot 160x45 --screen 7 --secs 10
 ```
 
 The receiver's own spike, on the centre of every piece, is filled from
@@ -404,7 +472,7 @@ channel has a bin over the detector's threshold — the dotted line — that
 is neither the splash of a stronger signal keyed beside it nor the
 receiver's own spike on the centre, and a quarter of a second after.
 Nothing to set: what the spectrum shows over the line is heard. The
-volume is the system's (`alsamixer`).
+volume is the system's.
 
 The sound goes to `aplay` (`alsa-utils`), or to sox's `play` where there
 is no `aplay` (a Mac), 16-bit at 48 kHz; neither installed, the status
@@ -425,8 +493,8 @@ middle;
 `d` on the spectrum, the density or the channel strip moves it to the
 cursor or the selected channel (as long as the band holds it there). It
 runs whenever the app receives, unless `--no-rtl433`, and needs
-`rtl_433` installed (`sudo apt install rtl-433` on Debian; the screen
-says so when it is missing). While the panorama sweeps it hears nothing,
+`rtl_433` installed (see "Install"; the screen says how when it is
+missing). While the panorama sweeps it hears nothing,
 like the detector.
 
 One row a device, its model and id: a tick for each message on the wall
@@ -457,7 +525,7 @@ The built-in generator has a remote at 433.95 MHz, pressed every 7 s
 from 3.5 s on, which `rtl_433` reads as a `Generic-Remote`:
 
 ```sh
-sdr-viewer --snapshot 160x45 --screen 8 --secs 12   # its two presses
+sdr-viewer --demo --snapshot 160x45 --screen 8 --secs 12   # its two presses
 ```
 
 **ADS-B.** Tuned to 1090 MHz (`f 1090M`, `--center 1090M`; the band's
@@ -473,7 +541,7 @@ kept like `rtl_433`'s. ADS-B is decoded with `--no-rtl433` too. The
 generator has an aircraft at 1090 MHz, `DEMO1`, four frames a second:
 
 ```sh
-sdr-viewer --center 1090M --snapshot 160x45 --screen 8 --secs 5
+sdr-viewer --demo --center 1090M --snapshot 160x45 --screen 8 --secs 5
 ```
 
 On the user's uConsole, with the antenna it has, two minutes at 1090
@@ -484,7 +552,8 @@ antenna for 1090 MHz and a sky the walls do not hide.
 161.975 and 162.025 MHz, in the band, at a multiple of 96 kS/s — 2.4
 MS/s is), the screen hears ships through
 [AIS-catcher](https://github.com/jvde-github/AIS-catcher), which must be
-installed (the project's `.deb`; the screen says so otherwise). The app
+installed (see "Install"; on Debian the project's `.deb`; the screen
+says so otherwise). The app
 narrows the band to 96 kS/s around 162 MHz and serves it to AIS-catcher
 as an rtl_tcp server on this machine; AIS-catcher sends each message
 back as a datagram, and shares nothing with aiscatcher.org (`-X off`).
@@ -504,7 +573,7 @@ Africa's and the Middle East's, or another named with `--aprs FREQ`
 (`--aprs 144.39M` in North America) — at a multiple of 24 kS/s, as 2.4
 MS/s is, the screen hears radio
 amateurs' packets through [direwolf](https://github.com/wb2osz/direwolf)
-(`sudo apt install direwolf`). The app narrows the channel to 24 kS/s,
+(see "Install"). The app narrows the channel to 24 kS/s,
 takes the receiver's own offset out, demodulates FM and hands direwolf
 the sound; direwolf's own network ports stay off. A row a station, by
 its callsign (an object or an item by its name): speed, course,
@@ -514,7 +583,7 @@ ends. The generator has a station at 144.8 MHz, `N0CALL-9`, beaconing
 every 10 s from 2.5 s:
 
 ```sh
-sdr-viewer --center 144.8M --snapshot 160x45 --screen 8 --secs 15
+sdr-viewer --demo --center 144.8M --snapshot 160x45 --screen 8 --secs 15
 ```
 
 **POCSAG.** With the pager's channel in the band — 166.350 MHz, or
@@ -534,7 +603,7 @@ network 30 minutes brought 21 pages to some seven addresses. The
 generator pages `1234567` every 10 s from 1.5 s:
 
 ```sh
-sdr-viewer --center 166.35M --snapshot 160x45 --screen 8 --secs 12
+sdr-viewer --demo --center 166.35M --snapshot 160x45 --screen 8 --secs 12
 ```
 
 **RDS.** Tuned to the FM broadcast band (87.5–108 MHz, `f 101M`,
@@ -562,7 +631,7 @@ sdr-viewer fm-101.cu8 --rate 2.4M --center 101M --snapshot 160x45 --screen 8 --s
 
 The generator has two stations: `SDR DEMO` at 99.6 MHz with a
 RadioText and `SDR NEWS` at 100.4 MHz with its name alone
-(`--center 100M`).
+(`--demo --center 100M`).
 
 ### The map
 
@@ -614,7 +683,7 @@ changed, and the Meshtastic pulse keeps the node's times. A snapshot asks `gpsd`
 only when given `--gps`, and waits up to 3 s for its fix:
 
 ```sh
-sdr-viewer --center 1090M --snapshot 160x45 --screen 8 --secs 5 --gps localhost
+sdr-viewer --demo --center 1090M --snapshot 160x45 --screen 8 --secs 5 --gps localhost
 ```
 
 ### Saving an event's samples
@@ -649,12 +718,12 @@ moment an event meets a rule — while it is still on — the status line
 says so, red: the rule's name and how many alerts it gave
 (`! gate ×3`, or `! gate ×3 of 5` when other rules gave some too), bright
 for 10 s, then dim. A tone, two short beeps, plays through the speaker
-with `aplay` (on the uConsole it is there; elsewhere the status line says
-why there is none): at most once in 10 s a rule, so a rule over a busy
+(with `aplay`, or sox's `play` where there is none; without either the
+status line says so): at most once in 10 s a rule, so a rule over a busy
 band does not beep without end. An event gives a rule's alert once,
 however long it goes on.
 
-With `--rtlsdr` the rules are in `sdr-viewer/alerts.toml` under
+With a receiver the rules are in `sdr-viewer/alerts.toml` under
 `$XDG_CONFIG_HOME` or `~/.config` (`--alerts FILE` elsewhere — and for a
 recording or the generator, which have none otherwise; `--no-alerts`
 reads none). A file that is not there is made, with this example in its
@@ -751,7 +820,7 @@ first did not hear.
 
 ### The event database
 
-With `--rtlsdr` every detected event is also kept in a SQLite file:
+With a receiver every detected event is also kept in a SQLite file:
 `sdr-viewer/events.db` under `$XDG_DATA_HOME`, or under `~/.local/share`;
 with `--mesh` every packet the node hands the app is kept in the same
 file. `--db FILE` names another file — and keeps the events of a recording

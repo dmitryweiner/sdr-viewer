@@ -119,6 +119,13 @@ Built: 1 novelty, 2 alerts, 3 recording on an event, 4 the panorama,
 
 ## Packaging and releases
 
+- A Mac: an Intel build is not made nor tried; the binary has no Apple
+  signature or notarization (a paid developer account), so a browser's
+  download needs `xattr`; no Homebrew tap. A position without a GPS is
+  not told (the user's word, 2026-12-27: `gpsd` alone).
+- A Linux computer with a USB receiver has not been tried; `redsea` and
+  AIS-catcher there want `scripts/decoders.sh`, which knows Homebrew's
+  packages only.
 - The `arm64` package not yet installed on the device (Debian 13): it
   adds `/usr/bin/sdr-viewer`, the udev rule and the DVB driver's
   blacklist there — ask first. Only Ubuntu 24.04's runners have

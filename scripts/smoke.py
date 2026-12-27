@@ -6,13 +6,17 @@
 #   scripts/smoke.py                         # generator, 160x45, keys 1-8, ? and Tab
 #   scripts/smoke.py --size 80x24 --secs 5
 #   scripts/smoke.py --keys '25?' -- capture.cu8 --rate 2.048M
-#   scripts/smoke.py --keys 5 --words -- --db /tmp/e.db | grep -E '^[0-9:.]+$'
-#   scripts/smoke.py --keys $'5\x1b[Br' --words -- --iq-dir /tmp/iq | grep IQ
+#   scripts/smoke.py --keys 5 --words -- --demo --db /tmp/e.db | grep -E '^[0-9:.]+$'
+#   scripts/smoke.py --keys $'5\x1b[Br' --words -- --demo --iq-dir /tmp/iq | grep IQ
 #
 # An escape sequence in --keys is one key: $'\x1b[B' is the down arrow.
 #
 # Prints e.g. "ok: exit 0, 3.0 s, cpu 41% of one core (user 1.10 s, sys 0.13 s)".
-# Arguments after `--` go to sdr-viewer. Builds with `cargo build --release`
+# Arguments after `--` go to sdr-viewer; none at all is --demo. Any others
+# without a recording or --demo open the receiver, and keep what it hears in
+# the user's own files unless told --db, --channels, --alerts or --no-….
+# (Builds before 2026-12-27 have no --demo: there the generator is what
+# runs without --rtlsdr.) Builds with `cargo build --release`
 # first unless --no-build or --bin (a binary elsewhere, e.g. on the uConsole:
 # `scripts/smoke.py --bin ./sdr-viewer`; needs only Python 3).
 # --words also prints every distinct piece of text the app wrote, one per
@@ -59,7 +63,7 @@ def main():
 
     pid, fd = pty.fork()
     if pid == 0:
-        os.execv(binary, ["sdr-viewer", *args.app_args])
+        os.execv(binary, ["sdr-viewer", *(args.app_args or ["--demo"])])
     # Without a window size ratatui sees 0x0 and draws nothing.
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 

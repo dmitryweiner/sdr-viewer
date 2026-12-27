@@ -14,10 +14,6 @@ use crate::{Message, rtl433};
 /// The program, found on the `PATH`.
 pub const PROGRAM: &str = "AIS-catcher";
 
-/// What is told when it is not installed: its project's package.
-pub const MISSING: &str =
-    "AIS-catcher is not installed: its .deb from github.com/jvde-github/AIS-catcher/releases";
-
 /// The model its messages are of.
 pub const MODEL: &str = "AIS";
 

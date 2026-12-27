@@ -6,6 +6,7 @@ pub mod file;
 pub mod frame;
 pub mod generator;
 pub mod pace;
+pub mod platform;
 pub mod pocsag;
 pub mod rate;
 pub mod rds;
@@ -15,5 +16,6 @@ pub mod source;
 pub mod units;
 
 pub use frame::{Hop, SpectrumFrame};
+pub use platform::System;
 pub use ring::IqRing;
 pub use source::{GainChange, Iq, Source, SourceError, SourceInfo};

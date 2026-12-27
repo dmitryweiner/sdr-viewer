@@ -56,7 +56,7 @@ jobs:
           sdr-viewer --version
           udevadm verify /usr/lib/udev/rules.d/60-sdr-viewer.rules
           modprobe --showconfig | grep -x 'blacklist dvb_usb_rtl28xxu'
-          sdr-viewer --snapshot 100x30 --screen 8 --secs 12 | tee snapshot.txt | tail -4
+          sdr-viewer --demo --snapshot 100x30 --screen 8 --secs 12 | tee snapshot.txt | tail -4
           grep -q 'Generic-Remote' snapshot.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -67,10 +67,42 @@ jobs:
           name: sdr-viewer-deb-${{ matrix.deb }}
           path: ${{ env.DEB }}
 
-  # A tag vX.Y.Z (the crate's version) makes a release with both packages.
+  # Apple silicon: the checks, and the archive of the release. The app out
+  # of it decodes the generator's remote through Homebrew's rtl_433.
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: ./scripts/check.sh
+      - run: cargo build --release
+      - run: echo "ARCHIVE=$(scripts/mac-archive.sh)" >> "$GITHUB_ENV"
+      - name: Unpack the archive and run it
+        run: |
+          brew install rtl_433
+          mkdir unpacked
+          tar -xzf "$ARCHIVE" -C unpacked --strip-components 1
+          unpacked/sdr-viewer --version
+          unpacked/sdr-viewer --demo --snapshot 100x30 --screen 8 --secs 12 | tee snapshot.txt | tail -4
+          grep -q 'Generic-Remote' snapshot.txt
+          # No receiver there: said so, in a Mac's words, and no demo in
+          # its place.
+          if unpacked/sdr-viewer --snapshot 80x24 2> told.txt; then exit 1; fi
+          cat told.txt
+          grep -q 'none is connected (is it plugged in?' told.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdr-viewer-macos-arm64
+          path: ${{ env.ARCHIVE }}
+
+  # A tag vX.Y.Z (the crate's version) makes a release with both packages
+  # and the Mac's archive.
   release:
     if: github.ref_type == 'tag'
-    needs: [check, build]
+    needs: [check, build, mac]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -79,8 +111,11 @@ jobs:
         with:
           pattern: sdr-viewer-deb-*
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdr-viewer-macos-arm64
       - run: >-
-          gh release create "$GITHUB_REF_NAME" *.deb
+          gh release create "$GITHUB_REF_NAME" *.deb *.tar.gz
           --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
