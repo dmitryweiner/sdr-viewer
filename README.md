@@ -61,7 +61,8 @@ and the built-in generator for the rest
 Any RTL2832U receiver on USB works as it is plugged in: macOS has no
 driver of its own for it, so there is none to install or to remove. The
 archive of a [release](https://github.com/dmitryweiner/sdr-viewer/releases)
-is for Apple silicon, macOS 11 or later:
+is for Apple silicon, macOS 11 or later (not every release has one: then
+build it from source, below):
 
 ```sh
 tar -xzf sdr-viewer_*_macos-arm64.tar.gz

@@ -112,11 +112,12 @@ jobs:
           name: sdr-viewer-macos-arm64
           path: ${{ env.ARCHIVE }}
 
-  # A tag vX.Y.Z (the crate's version) makes a release with both packages
-  # and the Mac's archive.
+  # A tag vX.Y.Z (the crate's version) makes a release with both packages.
+  # It does not wait for a Mac: GitHub may have none free for hours, and
+  # then gives the job up.
   release:
     if: github.ref_type == 'tag'
-    needs: [check, build, decoders, mac]
+    needs: [check, build, decoders]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -125,11 +126,24 @@ jobs:
         with:
           pattern: sdr-viewer-deb-*
           merge-multiple: true
+      - run: >-
+          gh release create "$GITHUB_REF_NAME" *.deb
+          --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # The Mac's archive goes to the release when it is made. When the `mac`
+  # job was given up: `gh run rerun RUN --failed`, and this follows it.
+  release-mac:
+    if: github.ref_type == 'tag'
+    needs: [release, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
       - uses: actions/download-artifact@v4
         with:
           name: sdr-viewer-macos-arm64
-      - run: >-
-          gh release create "$GITHUB_REF_NAME" *.deb *.tar.gz
-          --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+      - run: gh release upload "$GITHUB_REF_NAME" *.tar.gz --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}

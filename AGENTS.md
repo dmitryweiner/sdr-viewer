@@ -30,8 +30,9 @@ the user on this Mac with their receiver (RTL2838, R820T) and merged the
 same day. Not told yet: what the app does when the receiver is pulled
 out, or the Mac sleeps, while it receives. **On a Linux computer**
 (2026-12-27; [plans/2026-12-27-linux.md](plans/2026-12-27-linux.md)):
-PR #70, checked on the user's netbook. Until PR #68 (version 0.1.2) is
-merged no release can have the Mac's archive.
+PR #70, checked on the user's netbook. `v0.1.2` was released the
+same day at the user's word, with both `.deb`s and no archive for a Mac:
+GitHub gave no machine, and the user said not to wait.
 
 Next: the user tries the release's packages
 (<https://github.com/dmitryweiner/sdr-viewer/releases/tag/v0.1.1>,
@@ -170,8 +171,11 @@ open a draft one to get a binary.
 
 A release: the crate's version (`[workspace.package]` in `Cargo.toml`)
 is the release's; push the tag `vX.Y.Z` of it on `main`, and CI makes
-the GitHub release with both packages and the Mac's archive
-(`version.sh` refuses a tag that is not the crate's version). Then raise the version on `main` at once
+the GitHub release with both packages (`version.sh` refuses a tag that
+is not the crate's version). It does not wait for the Mac's archive (the
+user's word, 2026-12-27): `release-mac` adds that when the `mac` job has
+made it; GitHub is often short of Macs and gives the job up after 15
+minutes — `gh run rerun RUN --failed` then. Then raise the version on `main` at once
 (0.1.0 → 0.1.1): the builds between are `X.Y.Z~git<commit time>.<sha>`,
 below the release they lead to. A tag is pushed only at the user's
 word. No test names the version as text (`env!("CARGO_PKG_VERSION")`):
