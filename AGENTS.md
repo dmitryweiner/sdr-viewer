@@ -25,9 +25,11 @@ Phases of the plan (its section 14 has the detail):
 | 8 Polish | started (2026-12-06) with sound, as the user decided (the plan's section 12, "Sound"): the spectrum's cursor heard with `l`, the band's modulation with `M` to change it, the detector's squelch, the system's volume — PR #60, checked on the device with the generator and recordings through a stand-in `aplay` (`scripts/heard.py`), the real `aplay` started there; merged (2026-12-06). GPS next, as the user chose (2026-12-06): the device set up, `gps.sh` (PR #61); in the app as the user decided (2026-12-17; the plan's section 12, "GPS in the app"): our position and the distances — the status line's `GPS 3D·7`, the mesh card's distance from our fix, screen 8's to aircraft, ships and APRS stations, after the name — PR #62; #61 and #62 merged, the interface checked by the user on the device (2026-12-17: "works"). The time without a network, in the app alone as the user decided: the session's first fix holds this machine's clock against the GPS's time and, more than 10 s off, puts the session's times right — the store's rows of it, the novelty detector's, the saved samples', the log's and screen 8's; the pulse keeps the node's — PR #63, merged (2026-12-17). The `.deb` as the user decided (2026-12-17; the plan's section 12, "The `.deb`"): amd64 and arm64, built by CI on every run and installed on its runners, a GitHub release of both on a tag `vX.Y.Z`; the decoders and the player recommended — PR #64, merged; the first release, `v0.1.0`, tagged at the user's word (2026-12-17). The user's asks of 2026-12-21 (the plan's section 12, "Screen 8's stops, the map, long messages"): `[` `]` on screen 8 through the decoders' bands and the feed's messages whole — PR #66; the map (`v` on screens 6 and 8, the crate `sdr-map` with Natural Earth compiled in), moved by the arrows a tenth of the view, its feed of a fixed size, the generator's sources over New York — PR #67; both tried by the user on the device ("everything works great") and merged (2026-12-21). README's screenshots (`scripts/screenshots.sh`) on `main`. Release `v0.1.1` tagged at the user's word (2026-12-21); the version raised to 0.1.2 (PR #68) |
 
 **On a Mac** (2026-12-27, the user's ask;
-[plans/2026-12-27-mac.md](plans/2026-12-27-mac.md)): PR #69, checked on
-this Mac with the user's receiver (RTL2838, R820T); the user is to try
-it. A Linux computer is the stage after. Until PR #68 (version 0.1.2) is
+[plans/2026-12-27-mac.md](plans/2026-12-27-mac.md)): PR #69, tried by
+the user on this Mac with their receiver (RTL2838, R820T) and merged the
+same day. Not told yet: what the app does when the receiver is pulled
+out, or the Mac sleeps, while it receives. A Linux computer is the next
+stage. Until PR #68 (version 0.1.2) is
 merged no release can have the Mac's archive.
 
 Next: the user tries the release's packages
