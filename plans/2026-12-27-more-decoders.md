@@ -56,7 +56,7 @@ The Mac's receiver (R820T) with its antenna, 2026-12-27:
 | ACARS, 11 channels, 130.025–131.850 MHz | 7 min at gain 40, 3 min at gain 30 (16:18–16:28) | no message; no burst on any of the channels in the 3 min recorded. The build reads its own test recording |
 | ACARS again | 30 min at gain 30 (17:19–17:49) | no message |
 | VDL Mode 2, 14 channels, 136.650–136.975 MHz | 20 min at gain 40 (16:29–16:49) | no message; this build of dumpvdl2 was not proved on a recording |
-| DSC, channel 70 | 30 min at gain 40 (16:49–17:19) | *recorded as sound, not decoded yet* |
+| DSC, channel 70 | 30 min at gain 40 (16:49–17:19) | no carrier: the FM noise at 8–20 kHz never fell more than 1.5 dB in 0.1 s; the moments louder at 1.2–2.2 kHz are clicks of interference, without the tones at 1300 and 2100 Hz. The recording was not put through a DSC decoder |
 | Radiosonde, 405.300 MHz | — | *to do in the flight of the night of 2026-12-28, 00:55–03:10 local*. SondeHub had an RS41-SGP of the station 40179 on that frequency in each of the last 11 flights, 00 and 12 UTC, last heard at 00:32–01:25 and 12:38–13:16; by its climb of 4.7 m/s to 27 km each began some two hours earlier |
 | Mode S, 1090 MHz | 2 min on 2026-12-04 | no frame |
 | HFDL, NAVTEX, Weatherfax | cannot be, below the tuner | — |
@@ -78,7 +78,7 @@ rtl_sdr -f 405.25M -s 240000 -g 40 - | rs41mod --IQ 0.208333 --lpIQ --ecc2 --crc
 |---|---|
 | Radiosonde | waits for a flight |
 | ACARS, VDL Mode 2 | backlog: not heard in 40 and 20 minutes |
-| DSC | none yet: the recording is to be decoded |
+| DSC | backlog: no transmission on the channel in 30 minutes |
 | Mode S | backlog: nothing heard at 1090 MHz; an antenna for it first |
 | HFDL, NAVTEX, Weatherfax | backlog: a receiver and an antenna for short wave first; Weatherfax also a screen for pictures |
 

@@ -121,6 +121,9 @@ Built: 1 novelty, 2 alerts, 3 recording on an event, 4 the panorama,
     receiver. Again with an antenna outdoors.
   - VDL Mode 2 (dumpvdl2): nothing in 20 minutes on 14 channels. The
     same.
+  - DSC (a decoder of our own, FSK 1200 baud): no transmission on channel
+    70 in 30 minutes. Calls are rare: again for some hours, or with an
+    antenna outdoors.
   - Mode S beyond ADS-B (our decoder, extended): nothing at 1090 MHz; an
     antenna for it first.
   - HFDL (dumphfdl), NAVTEX (fventuri/navtex), Weatherfax (fldigi):
