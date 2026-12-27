@@ -17,6 +17,7 @@ use sdr_store::mesh::MeshHistory;
 use sdr_tui::mesh::{History, Link, MeshView};
 use sdr_tui::{App, Screen, SourceState, ui};
 
+use crate::platform::System;
 use crate::reader::Update;
 
 const MAX_PACKETS: usize = 40;
@@ -41,7 +42,7 @@ pub fn view(addr: &str, utc_offset_s: i32) -> MeshView {
     let addr = client::with_port(addr);
     let exe = std::env::current_exe().ok();
     let mut view = MeshView::new(Link::Connecting(addr.clone()));
-    view.starter = starter(&addr, exe.as_deref(), Path::is_file);
+    view.starter = starter(&addr, exe.as_deref(), Path::is_file, System::here());
     view.set_utc_offset(utc_offset_s);
     view.set_now(unix_now());
     view
@@ -49,8 +50,13 @@ pub fn view(addr: &str, utc_offset_s: i32) -> MeshView {
 
 /// The command that starts the `meshtasticd` at `addr` when it is this
 /// machine's: the `lora.sh` beside the app `exe` if there is one (it powers
-/// the LoRa radio first), or systemd's.
-pub fn starter(addr: &str, exe: Option<&Path>, exists: impl Fn(&Path) -> bool) -> Option<String> {
+/// the LoRa radio first), or the system's, if it has one.
+pub fn starter(
+    addr: &str,
+    exe: Option<&Path>,
+    exists: impl Fn(&Path) -> bool,
+    system: System,
+) -> Option<String> {
     let host = addr.rsplit_once(':').map_or(addr, |(host, _)| host);
     if !matches!(host, "localhost" | "127.0.0.1" | "[::1]") {
         return None;
@@ -59,10 +65,10 @@ pub fn starter(addr: &str, exe: Option<&Path>, exists: impl Fn(&Path) -> bool) -
         .and_then(Path::parent)
         .map(|dir| dir.join("lora.sh"))
         .filter(|script| exists(script));
-    Some(match script {
-        Some(script) => format!("sudo {} on", script.display()),
-        None => "sudo systemctl start meshtasticd".into(),
-    })
+    match script {
+        Some(script) => Some(format!("sudo {} on", script.display())),
+        None => system.start_meshtasticd().map(String::from),
+    }
 }
 
 /// What earlier runs kept, as the pulse takes it (`MeshView::load_history`):
@@ -157,7 +163,7 @@ pub fn snapshot(addr: &str, (width, height): (u16, u16), secs: f64) -> Result<St
             _ => String::new(),
         };
         let exe = std::env::current_exe().ok();
-        let start = starter(&addr, exe.as_deref(), Path::is_file)
+        let start = starter(&addr, exe.as_deref(), Path::is_file, System::here())
             .map_or(String::new(), |command| {
                 format!("; is it running? Start it: {command}")
             });
@@ -386,17 +392,23 @@ mod tests {
         let exe = Path::new("/home/dmw/sdr-viewer-check/sdr-viewer");
         let beside = |path: &Path| path == Path::new("/home/dmw/sdr-viewer-check/lora.sh");
         assert_eq!(
-            starter("localhost:4403", Some(exe), beside).as_deref(),
+            starter("localhost:4403", Some(exe), beside, System::Linux).as_deref(),
             Some("sudo /home/dmw/sdr-viewer-check/lora.sh on")
         );
         assert_eq!(
-            starter("127.0.0.1:4403", Some(exe), |_| false).as_deref(),
+            starter("127.0.0.1:4403", Some(exe), |_| false, System::Linux).as_deref(),
             Some("sudo systemctl start meshtasticd")
         );
+        // A Mac has none to start.
+        let mac = starter("localhost:4403", Some(exe), |_| false, System::Mac);
+        assert_eq!(mac, None);
         // Another machine's is started there.
-        assert_eq!(starter("192.168.1.246:4403", Some(exe), beside), None);
         assert_eq!(
-            starter("[::1]:4403", None, beside).as_deref(),
+            starter("192.168.1.246:4403", Some(exe), beside, System::Linux),
+            None
+        );
+        assert_eq!(
+            starter("[::1]:4403", None, beside, System::Linux).as_deref(),
             Some("sudo systemctl start meshtasticd")
         );
     }

@@ -14,6 +14,8 @@ use sdr_decode::bridge::Frequencies;
 use sdr_rtl::{RtlConfig, RtlSource};
 use sdr_tui::Screen;
 
+use crate::platform::System;
+
 #[derive(Debug, Parser)]
 #[command(version, about)]
 pub struct Args {
@@ -345,9 +347,7 @@ pub fn open_source(args: &Args, paced: bool) -> Result<Box<dyn Source>, String> 
         // The hardware paces itself.
         return match RtlSource::open(&config) {
             Ok(source) => Ok(Box::new(source)),
-            Err(err) => Err(format!(
-                "cannot open the RTL-SDR: {err} (is it powered and on the bus? `lsusb` lists it as 0bda:2838)"
-            )),
+            Err(err) => Err(System::here().no_receiver(&err)),
         };
     }
     let source: Box<dyn Source> = match &args.file {

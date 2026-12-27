@@ -1,16 +1,19 @@
 //! Alerts in the running app: the rules of the user's file, read at the
-//! start, and the tone — two short beeps, played through the speaker by
-//! `aplay` on a thread of its own, so that nothing waits for the sound.
+//! start, and the tone — two short beeps, played through the speaker by a
+//! player ([`player`]) on a thread of its own, so that nothing waits for
+//! the sound.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc::{Sender, SyncSender, channel};
 use std::thread::JoinHandle;
 
 use sdr_store::alerts::AlertsFile;
 use sdr_tui::alerts::Change;
 
+use crate::platform::System;
+use crate::player::{self, Choice};
 use crate::reader::Update;
 use crate::writer;
 
@@ -108,31 +111,31 @@ pub fn wav() -> Vec<u8> {
     wav
 }
 
-/// Plays `wav` with `aplay` and waits for it to end.
-pub fn aplay(wav: &[u8]) -> Result<(), String> {
-    let mut child = Command::new("aplay")
-        .args(["-q", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| format!("no alert tone: aplay does not start ({err})"))?;
+/// The players of the tone, a WAV on their standard input.
+const PLAYERS: [Choice; 2] = [("aplay", &["-q", "-"]), ("play", &["-q", "-t", "wav", "-"])];
+
+/// Plays `wav` and waits for it to end.
+pub fn play_tone(wav: &[u8]) -> Result<(), String> {
+    play_with(&PLAYERS, wav).map_err(|why| format!("no alert tone: {why}"))
+}
+
+fn play_with(players: &[Choice], wav: &[u8]) -> Result<(), String> {
+    let (program, mut child) = player::start(players, Stdio::piped, System::here())?;
     if let Some(mut stdin) = child.stdin.take() {
-        // A write that fails is told by aplay's exit.
+        // A write that fails is told by the player's exit.
         let _ = stdin.write_all(wav);
     }
-    let output = child
-        .wait_with_output()
-        .map_err(|err| format!("no alert tone: {err}"))?;
+    let output = child.wait_with_output().map_err(|err| err.to_string())?;
     if output.status.success() {
         return Ok(());
     }
     let said = String::from_utf8_lossy(&output.stderr);
     let why = said.lines().next().unwrap_or("it failed").trim();
-    Err(format!("no alert tone: aplay: {why}"))
+    Err(format!("{program}: {why}"))
 }
 
-/// Starts the thread that plays the tone with `play` (such as [`aplay`])
+/// Starts the thread that plays the tone with `play` (such as
+/// [`play_tone`])
 /// each time it is asked to. What is asked while a tone plays is not played after it.
 /// When `play` fails, the interface is told why, once, and no tone is
 /// played again.
@@ -283,6 +286,23 @@ mod tests {
         drop(ask);
         player.join().unwrap();
         assert_eq!(started.try_iter().count(), 0);
+    }
+
+    #[test]
+    fn the_tone_goes_to_the_player_there_is_and_its_failure_is_in_its_words() {
+        let absent: Choice = ("no-such-aplay", &[]);
+        let whole = "test $(wc -c) -eq 4";
+        assert_eq!(
+            play_with(&[absent, ("sh", &["-c", whole])], b"beep"),
+            Ok(())
+        );
+        let fails = "cat > /dev/null; echo no device >&2; exit 1";
+        assert_eq!(
+            play_with(&[absent, ("sh", &["-c", fails])], b"beep"),
+            Err("sh: no device".into())
+        );
+        // sox plays where there is no ALSA.
+        assert_eq!(PLAYERS.map(|(program, _)| program), ["aplay", "play"]);
     }
 
     #[test]

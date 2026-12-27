@@ -1,10 +1,15 @@
 //! The RTL-SDR as a [`Source`].
 //!
-//! The driver (`rtl-sdr-rs` on `nusb`) talks to the device through usbfs
-//! and does not detach the kernel's DVB driver: where `dvb_usb_rtl28xxu`
-//! is bound to the device, it has to be unbound or blacklisted first
-//! (`scripts/hub-speed.sh` does it on the user's uConsole).
+//! The driver (`rtl-sdr-rs` on `nusb`) talks to the device through the
+//! system's own USB interface. On a Mac nothing else wants the receiver.
+//! On Linux the driver does not detach the kernel's DVB driver: where
+//! `dvb_usb_rtl28xxu` is bound to the device, it has to be unbound or
+//! blacklisted first (the `.deb` does, and `scripts/hub-speed.sh` on the
+//! user's uConsole).
 
+use std::fmt;
+
+use rtl_sdr_rs::error::{RtlsdrError, UsbErrorKind};
 use rtl_sdr_rs::{AsyncReadEvent, AsyncReadHandle, DeviceId, RtlSdr, TunerGain};
 use sdr_core::file::SampleFormat;
 use sdr_core::{GainChange, Iq, Source, SourceError, SourceInfo};
@@ -31,6 +36,58 @@ pub struct RtlConfig {
     pub gain_db: Option<f32>,
 }
 
+/// Why the receiver did not open.
+#[derive(Debug)]
+pub enum OpenError {
+    /// No RTL-SDR is on the bus.
+    Absent,
+    /// Another program, or the kernel's driver, has it.
+    Busy,
+    /// The user may not open it.
+    Denied,
+    Other(SourceError),
+}
+
+impl fmt::Display for OpenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            OpenError::Absent => f.write_str("none is connected"),
+            OpenError::Busy => f.write_str("it is in use"),
+            OpenError::Denied => f.write_str("permission denied"),
+            OpenError::Other(err) => err.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for OpenError {}
+
+impl From<SourceError> for OpenError {
+    fn from(err: SourceError) -> Self {
+        OpenError::Other(err)
+    }
+}
+
+impl From<RtlsdrError> for OpenError {
+    fn from(err: RtlsdrError) -> Self {
+        let kind = match &err {
+            RtlsdrError::Usb(usb) => Some(usb.kind()),
+            _ => None,
+        };
+        named(kind).unwrap_or_else(|| OpenError::Other(device_error(err)))
+    }
+}
+
+/// The USB failures that have a name of their own here.
+fn named(kind: Option<UsbErrorKind>) -> Option<OpenError> {
+    match kind? {
+        UsbErrorKind::Busy => Some(OpenError::Busy),
+        UsbErrorKind::PermissionDenied => Some(OpenError::Denied),
+        // Pulled out between being listed and being opened.
+        UsbErrorKind::Disconnected => Some(OpenError::Absent),
+        _ => None,
+    }
+}
+
 pub struct RtlSource {
     stream: AsyncReadHandle,
     info: SourceInfo,
@@ -49,13 +106,15 @@ pub struct RtlSource {
 
 impl RtlSource {
     /// Opens the first RTL-SDR and sets it up.
-    pub fn open(config: &RtlConfig) -> Result<Self, SourceError> {
+    pub fn open(config: &RtlConfig) -> Result<Self, OpenError> {
         let center = checked_center(config.center_hz)?;
-        let mut sdr = RtlSdr::open(DeviceId::Index(0)).map_err(device_error)?;
-        sdr.set_sample_rate(config.sample_rate)
-            .map_err(device_error)?;
-        sdr.set_center_freq(center).map_err(device_error)?;
-        let mut steps = sdr.get_tuner_gains().map_err(device_error)?;
+        if RtlSdr::get_device_count()? == 0 {
+            return Err(OpenError::Absent);
+        }
+        let mut sdr = RtlSdr::open(DeviceId::Index(0))?;
+        sdr.set_sample_rate(config.sample_rate)?;
+        sdr.set_center_freq(center)?;
+        let mut steps = sdr.get_tuner_gains()?;
         steps.sort_unstable();
         let gain = match config.gain_db {
             None => None,
@@ -64,17 +123,15 @@ impl RtlSource {
                     .ok_or_else(|| SourceError::Device("the tuner reports no gain steps".into()))?,
             ),
         };
-        sdr.set_tuner_gain(tuner_gain(gain)).map_err(device_error)?;
-        sdr.reset_buffer().map_err(device_error)?;
-        let tuner = sdr.get_tuner_id().map_err(device_error)?.to_string();
+        sdr.set_tuner_gain(tuner_gain(gain))?;
+        sdr.reset_buffer()?;
+        let tuner = sdr.get_tuner_id()?.to_string();
         let info = SourceInfo {
             sample_rate: config.sample_rate,
             center_hz: config.center_hz,
             description: describe(&tuner, gain),
         };
-        let stream = sdr
-            .into_async_reader(TRANSFERS, TRANSFER_BYTES)
-            .map_err(device_error)?;
+        let stream = sdr.into_async_reader(TRANSFERS, TRANSFER_BYTES)?;
         Ok(RtlSource {
             stream,
             info,
@@ -174,7 +231,7 @@ impl RtlSource {
     }
 }
 
-fn device_error(err: rtl_sdr_rs::error::RtlsdrError) -> SourceError {
+fn device_error(err: RtlsdrError) -> SourceError {
     SourceError::Device(err.to_string())
 }
 
@@ -243,6 +300,24 @@ mod tests {
         assert_eq!(stepped_gain(&R820T, None, 1), Some(254));
         assert_eq!(stepped_gain(&R820T, None, -1), Some(254));
         assert_eq!(stepped_gain(&[], Some(100), 1), None);
+    }
+
+    #[test]
+    fn a_receiver_in_use_forbidden_or_gone_is_told_apart() {
+        let told = |kind| named(Some(kind)).map(|err| err.to_string());
+        assert_eq!(told(UsbErrorKind::Busy).as_deref(), Some("it is in use"));
+        assert_eq!(
+            told(UsbErrorKind::PermissionDenied).as_deref(),
+            Some("permission denied")
+        );
+        assert_eq!(
+            told(UsbErrorKind::Disconnected).as_deref(),
+            Some("none is connected")
+        );
+        // The rest in the driver's own words.
+        assert!(named(Some(UsbErrorKind::Stall)).is_none());
+        let other = OpenError::from(RtlsdrError::RtlsdrErr("no tuner".into()));
+        assert_eq!(other.to_string(), "receiver: no tuner");
     }
 
     #[test]
