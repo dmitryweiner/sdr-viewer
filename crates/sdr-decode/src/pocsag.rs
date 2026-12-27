@@ -72,6 +72,12 @@ pub fn args() -> Vec<String> {
     args.map(String::from).into()
 }
 
+/// Samples of sound handed over are a multiple of this. multimon-ng looks
+/// at every 2nd sample for 1200 baud and every 5th for 512, and before its
+/// 1.3.1 (Ubuntu 24.04 has 1.3.0) lost its place, and every page, when
+/// what it read at once was not a multiple of them.
+const WHOLE: usize = 10;
+
 /// The narrowed channel as multimon-ng's sound: its frequency, the
 /// channel's offset let go, at 22 050 S/s by straight lines between the
 /// channel's samples, 16-bit little-endian.
@@ -83,6 +89,8 @@ pub struct Sound {
     /// the one before the latest: in (0, 1] it is between those two.
     at: f64,
     last: f32,
+    /// Sound that does not make a `WHOLE` yet, some 0.4 ms at most.
+    held: Vec<u8>,
 }
 
 impl Default for Sound {
@@ -92,6 +100,7 @@ impl Default for Sound {
             offset: 0.0,
             at: 1.0,
             last: 0.0,
+            held: Vec::new(),
         }
     }
 }
@@ -100,6 +109,8 @@ impl Sound {
     pub fn push(&mut self, samples: &[Iq], out: &mut Vec<u8>) {
         let follows = 1.0 / (OFFSET_S * RATE as f32);
         let step = f64::from(RATE) / f64::from(SOUND_RATE);
+        let begin = out.len();
+        out.append(&mut self.held);
         for &sample in samples {
             let frequency = self.fm.frequency(sample);
             self.offset += (frequency - self.offset) * follows;
@@ -113,6 +124,8 @@ impl Sound {
             self.at -= 1.0;
             self.last = now;
         }
+        let left = (out.len() - begin) % (2 * WHOLE);
+        self.held = out.split_off(out.len() - left);
     }
 }
 
@@ -231,6 +244,22 @@ mod tests {
             None
         );
         assert_eq!(parse("multimon-ng 1.3.1", FREQ_HZ), None);
+    }
+
+    #[test]
+    fn the_sound_is_handed_over_in_whole_steps_and_none_of_it_is_lost() {
+        let tone: Vec<Iq> = (0..2400)
+            .map(|n| Iq::from_polar(1.0, (n as f32 * 0.05).sin()))
+            .collect();
+        let mut whole = Vec::new();
+        Sound::default().push(&tone, &mut whole);
+        let (mut sound, mut parts) = (Sound::default(), Vec::new());
+        for piece in tone.chunks(655) {
+            let before = parts.len();
+            sound.push(piece, &mut parts);
+            assert_eq!((parts.len() - before) % (2 * WHOLE), 0);
+        }
+        assert_eq!(parts, whole);
     }
 
     #[test]
