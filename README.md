@@ -2,36 +2,29 @@
 
 A console app that watches the air through an RTL-SDR receiver and shows
 what a person would otherwise miss: when, where and how often something
-was transmitted. It was made for the
+was transmitted. It runs on Linux and on a Mac with any RTL2832U receiver
+on USB, and was made for the
 [ClockworkPi uConsole](https://www.clockworkpi.com/uconsole) with the
-HackerGadgets AIO V2 board, and runs on a Mac with a USB receiver
-([Install](#install)) too.
+HackerGadgets AIO V2 board.
 
-**Status: phase 8 of 8 begun** — the spectrum and waterfall
-screen, the channel strip, the spectral density, the periodicity screen and the signal log work on the built-in
-signal generator, on IQ recordings and on an RTL-SDR: tuning, gain and
-zoom from the keyboard, detected events kept in a database, their pictures
-and their samples, alerts on the user's rules with a tone and recordings of
-the signals that meet them. The Meshtastic pulse listens to `meshtasticd`: every
-node's packets on one time axis, their texts, batteries and positions,
-kept in the same database. The novelty detector marks in the log and on
-the channel strip what was not there before at that time of day. The
-panorama sweeps a range wider than the receiver's band: max hold, how
-busy each frequency was, the passes. The decoders' screen shows what
-`rtl_433` decodes in a window of the band — ISM sensors and remotes, a
-car's tyres as one row — and, tuned to their bands, aircraft (ADS-B,
-the app's own decoder), ships (AIS, through AIS-catcher), radio
-amateurs' packets (APRS, through direwolf), pagers (POCSAG, through
-multimon-ng) and the broadcast stations' names and texts (RDS, through
-redsea); `[` and `]` there tune from one decoder's band to the next.
-The channel under the cursor can be listened to: AM, narrow FM or
-broadcast FM, with a squelch. With `gpsd` the app knows where it is:
-the distances to the nodes, aircraft, ships and APRS stations, and the
-session's clock put right by the satellites' time. `v` shows the nodes
-and the decoders' sources on a map of the world compiled in — land,
-sea and cities, offline. Packages for Debian (amd64, arm64) and an
-archive for a Mac come with each release. See
-[plans/PLAN.md](plans/PLAN.md) for what comes next.
+- **See the band**: the spectrum and the waterfall, tuned from the
+  keyboard; a panorama that sweeps a range wider than the receiver's.
+- **See what happened**: every signal detected goes to a log and a
+  database, with its picture and its samples; each channel's occupancy
+  over time, its period, how often each frequency was at each level.
+- **Be told**: alerts on your rules, with a tone and a recording of the
+  signal; a mark on what was not there before at that time of day.
+- **Read it**: sensors, remotes and car tyres (`rtl_433`), aircraft
+  (ADS-B, the app's own decoder), ships (AIS), radio amateurs' packets
+  (APRS), pagers (POCSAG), the broadcast stations' names and texts (RDS).
+- **Hear it**: AM, narrow FM and broadcast FM, with a squelch.
+- **Know where it is**: aircraft, ships, stations and Meshtastic nodes on
+  an offline map of the world, with their distances when there is a GPS.
+- **Watch a Meshtastic network**: every node's packets on one time axis,
+  its texts, battery and position.
+
+It works on recordings too, and on a built-in signal generator, without a
+receiver. It transmits nothing.
 
 ![The spectrum and the waterfall of a busy 433 MHz band](docs/screenshots/spectrum.png)
 
@@ -77,8 +70,8 @@ came through a browser until `xattr` takes its quarantine off ("No such
 xattr" says there was none). `~/.local/bin` is to be on the `PATH`
 (`export PATH=~/.local/bin:$PATH` in `~/.zshrc`).
 
-From source — on an Intel Mac too, which has not been tried — with [Rust](https://rustup.rs) and
-Xcode's command line tools (`xcode-select --install`):
+From source — on an Intel Mac too, which has not been tried — with
+[Rust](https://rustup.rs) and Xcode's command line tools (`xcode-select --install`):
 
 ```sh
 git clone https://github.com/dmitryweiner/sdr-viewer && cd sdr-viewer
@@ -98,38 +91,30 @@ The app itself needs nothing more. What it runs when it is there:
 
 Use a terminal with 24-bit colour: iTerm2, WezTerm, Ghostty and kitty
 have it, Apple's Terminal only since macOS 26. `scripts/term-check.sh`
-shows what yours draws.
-
-When the receiver does not open, the app says why: `none is connected` —
-`ioreg -p IOUSB` lists what is on USB, try another port or cable, or no
-hub; `it is in use` — another program receives with it (another
-`sdr-viewer`, `rtl_tcp`, an SDR app): one at a time can; `it is on a
-port of 12 Mbit/s or less` — its samples need a faster one. For a long
-watch keep the Mac awake: `caffeinate -i sdr-viewer …`.
+shows what yours draws. For a long watch keep the Mac awake: `caffeinate
+-i sdr-viewer …`.
 
 There is no LoRa radio on a Mac: the Meshtastic pulse (screen 6) shows a
 node on the network, `--mesh=HOST`.
 
-### On Debian and its kin
+### On Debian, Ubuntu and their kin
 
-On Debian, Ubuntu, Raspberry Pi OS and their kin, on x86-64 (`amd64`) or
-64-bit ARM (`arm64`), the package of a
-[release](https://github.com/dmitryweiner/sdr-viewer/releases):
+The package of a [release](https://github.com/dmitryweiner/sdr-viewer/releases),
+for x86-64 (`amd64`) or 64-bit ARM (`arm64`, Raspberry Pi OS among them):
 
 ```sh
-sudo apt install ./sdr-viewer_*_arm64.deb
+sudo apt install ./sdr-viewer_*_amd64.deb
 ```
 
-It installs `sdr-viewer`, a udev rule that lets the `plugdev` group open
-an RTL-SDR, and `decoders.sh` (below). The receiver works as it is
-plugged in: Linux takes it as a TV tuner, and the app takes it from that
-driver when it starts — plug it in anew to watch TV with it. Along with
-the app apt installs what it recommends — `rtl-433`, `direwolf` and `multimon-ng` for the decoders'
-screen, `alsa-utils` for the sound: some 60 MB on a fresh Ubuntu, as
-`rtl-433` brings other receivers' libraries (`--no-install-recommends`:
-none of them); `gpsd` and `meshtasticd` are yours to add. For the
-broadcast stations' names (RDS) and the ships (AIS), which Debian has no
-decoders for:
+The receiver works as it is plugged in, with no reboot: Linux takes it as
+a TV tuner, and the app takes it from that driver when it starts (plug it
+in anew to watch TV with it). Along with the app apt installs what it
+recommends — `rtl-433`, `direwolf` and `multimon-ng` for the decoders,
+`alsa-utils` for the sound: some 60 MB on a fresh Ubuntu, as `rtl-433`
+brings other receivers' libraries (`--no-install-recommends`: none of
+them). `gpsd` and `meshtasticd` are yours to add. For the broadcast
+stations' names (RDS) and the ships (AIS), which Debian has no decoders
+for:
 
 ```sh
 /usr/share/sdr-viewer/decoders.sh      # builds redsea and AIS-catcher into ~/.local/bin
@@ -138,24 +123,31 @@ decoders for:
 It asks for the password to install what the build needs. If it made
 `~/.local/bin`, log in again so that the shell finds it.
 
-On another Linux take the binary out of the package, or build it
-(`cargo install --path crates/sdr-viewer`, with a C compiler): the
-package's is static and runs on any Linux of its architecture. In a
-desktop session the receiver opens as it is; over ssh or on a console it
-needs the package's udev rule, or `sudo`. The app says which it is:
-`permission denied`, `it is in use` by another program, `none is
-connected`.
-
 A slow machine is enough: a netbook of 2010 (Atom N450) keeps up, on
-about one of its two threads with a decoder running. The made-up signals of `--demo` cost it
-more than the air and run slower than time there. With other
-programs busy give it `--rate 1.2M` (see "Listening").
+about one of its two threads with a decoder running. The made-up signals
+of `--demo` cost it more than the air and run slower than time there.
+With other programs busy give it `--rate 1.2M` (see [Listening](#listening)).
+
+### On the uConsole
+
+The `arm64` package, as above. The AIO V2's modules have no power until
+something switches them on: [docs/hardware.md](docs/hardware.md) tells
+how on the device the app was made on, and what its USB hub needed; for
+another one begin with the [hardware check](docs/hardware-check.md).
+
+### On another Linux
+
+The binary in the package is static and runs on any Linux of its
+architecture: take it out, or build it (`cargo install --path
+crates/sdr-viewer`, with a C compiler). In a desktop session the receiver
+opens as it is; over ssh or on a console it needs the package's udev
+rule, which lets the `plugdev` group open it, or `sudo`.
 
 ### Between releases
 
 Every CI run builds them too — the artifacts `sdr-viewer-macos-arm64`,
 `sdr-viewer-deb-amd64` and `sdr-viewer-deb-arm64` —, versioned
-`0.1.0~git…`: below the release they lead to.
+`X.Y.Z~git…`: below the release they lead to.
 
 ## Run
 
@@ -173,28 +165,51 @@ RTL-SDR, and says so when there is none: it never shows made-up signals
 unasked. `--demo` is the built-in signal generator — an aircraft called
 `DEMO1`, two stations, a pager and more, none of them on the air. The
 source is named at the left end of the status line: `rtl-sdr r820t,
-29.7 dB`, or `generator`.
-
-The RTL-SDR is driven by the pure-Rust `rtl-sdr-rs`; no `librtlsdr` is
-needed.
+29.7 dB`, or `generator`. The receiver is driven by the pure-Rust
+`rtl-sdr-rs`; no `librtlsdr` is needed.
 
 Recordings: raw interleaved IQ as `rtl_sdr` writes it (`.cu8`, also `.raw`
 and `.bin`), or `.cs8`, `.cs16`, `.cf32`; `--format` names it otherwise,
 `--loop` plays it again and again.
 
-Keys: `1`–`8` switch screens, `Tab` / `Shift+Tab` walk them, `?` help,
-`q` quit. On the spectrum:
+When the receiver does not open, the app says why:
+
+| It says | What to do |
+|---|---|
+| `none is connected` | look for it with `lsusb`, on a Mac with `ioreg -p IOUSB`; try another port or cable, or no hub |
+| `it is in use` | another program receives with it — another `sdr-viewer`, `rtl_tcp`, an SDR app: one at a time can |
+| `it is on a port of 12 Mbit/s or less` | its samples need a faster port |
+| `permission denied` | on Linux, the udev rule: see [On another Linux](#on-another-linux) |
+
+### Keys everywhere
+
+`1`–`8` switch screens, `Tab` / `Shift+Tab` walk them, `?` shows the open
+screen's keys, `q` quits.
+
+### The status line
+
+The status line at the bottom names the source and the rate samples
+arrive at. Beside it, only when there is something to tell: `clip 2.4%` —
+the share of samples at full scale, the receiver is overloaded (yellow
+from 0.1%, red from 1%: lower the gain with `G`); `lost 0.05 s` — samples
+the receiver delivered and the app did not take in time, since the start.
+
+## Screens
+
+### 1 Spectrum
+
+The spectrum of the band received, with its max hold, over the waterfall.
 
 | Key | What |
 |---|---|
 | `←` `→` | move a frequency cursor (`Shift` — faster, `Esc` puts it away) |
 | `Enter` | tune to the cursor |
-| `d` | `rtl_433` hears around the cursor (see "Decoders") |
+| `d` | `rtl_433` hears around the cursor (see [Decoders](#8-decoders)) |
 | `f` | type a frequency: `433.92M`, `144800k`, `1.09G` |
 | `[` `]` | tune down, up by half of what is visible |
 | `+` `-` | zoom in, out (up to ×16) around the cursor |
 | `g` `G` `a` | gain up, down a step of the tuner; automatic |
-| `l` | listen at the cursor (see "Listening"); again: silence |
+| `l` | listen at the cursor (see [Listening](#listening)); again: silence |
 | `M` | the sound's modulation: NFM, AM, WFM |
 | `Space` | pause |
 | `m` | reset max hold |
@@ -211,24 +226,20 @@ The dotted line over the noise is the detector's threshold, 8 dB above the
 noise floor it follows: a bar that crosses it becomes an event in the log.
 The header says how far above that floor the peak, or the cursor, is.
 
-The status line at the bottom names the source and the rate samples
-arrive at. Beside it, only when there is something to tell: `clip 2.4%` —
-the share of samples at full scale, the receiver is overloaded (yellow
-from 0.1%, red from 1%: lower the gain with `G`); `lost 0.05 s` — samples
-the receiver delivered and the app did not take in time, since the start.
+### 2 Channels
 
 The channel strip (`2`) answers "what happened while I wasn't looking?":
 one row per channel, the lowest frequency at the top, and all rows on one
 time axis with now at the right. A column is a second; the bar in it is
 the share of that second the channel was busy, and the shortest burst
 still leaves the lowest bar. On the right: the channel's period when it
-repeats for sure (see the periodicity screen below), the share of the
+repeats for sure (see [Periodicity](#3-periodicity)), the share of the
 shown time the channel was busy, and how long it has been quiet (`now`
 while a signal is on). A channel outside the band being received is
 dimmed. Before the name, `!` marks a channel with an alert on its band,
-`!R` one whose alert records (see "Alerts"), and a yellow `✦` one that
+`!R` one whose alert records (see [Alerts](#alerts)), and a yellow `✦` one that
 had something new in the 4 hours the strip keeps; the columns it was new
-in are yellow (see "What is new").
+in are yellow (see [What is new](#what-is-new)).
 
 ```
 !R  LPD 17       ····▂····▂····▂····▂····▂····▂····▂····  5.00 s  6.0%   4 s
@@ -242,8 +253,8 @@ in are yellow (see "What is new").
 | `+` `-` | fewer, more seconds to a column: 1, 10, 60, 300 |
 | `n` | only the channels with something new (`✦`), or all again |
 | `Enter` | tune to the selected channel and show the spectrum |
-| `d` | `rtl_433` hears around the selected channel (see "Decoders") |
-| `!` | an alert on the selected channel; again, none (see "Alerts") |
+| `d` | `rtl_433` hears around the selected channel (see [Decoders](#8-decoders)) |
+| `!` | an alert on the selected channel; again, none (see [Alerts](#alerts)) |
 | `R` `R` | its alert records (it asks once); `R` once, it records no more |
 | `X` `X` | let go of the channels the app made (it asks once): from the strip and from the file; those with a name or `hide` stay, and so do those with a signal on at that moment |
 
@@ -255,34 +266,7 @@ would sit on the very channel tuned to. A real carrier that narrow,
 exactly on the centre, is not counted either while it is there: tune a
 little aside to watch it.
 
-### The channels file
-
-A channel is made by itself where a signal is found that is in none: for
-an event at least 10 dB above the noise, as wide as the event and at least
-10 kHz (at most 500 are made in a run). With a receiver the channels are
-kept in `sdr-viewer/channels.toml` under `$XDG_CONFIG_HOME` or `~/.config`
-(`--channels FILE` elsewhere — and for a recording or the generator, which
-keep none otherwise; `--no-channels` reads and writes no file). The file
-is yours to edit:
-
-```toml
-[[channel]]
-name = "LPD 17"      # optional; without it the row shows the frequency
-freq_mhz = 433.475   # the centre
-width_khz = 12.5
-hide = true          # optional: no row, and no new channel made there
-```
-
-The app reads the file when it starts and only ever adds new channels to
-its end: your names, order and comments stay as they are. Edit it while
-the app is not running, or your changes show only at the next start. To
-get rid of a row — the receiver's own spike at the centre frequency, say —
-hide the channel instead of removing it, or it is made again. `X` pressed
-twice on the strip removes the channels that have neither a name nor
-`hide` and no signal on at that moment — after a transmitter beside the
-receiver has left dozens of them; give a name to what is to stay. A file that
-does not read as TOML stops the app at the start with the line that is
-wrong; it is never overwritten.
+### 3 Periodicity
 
 The periodicity screen (`3`) answers "does this signal repeat, and with
 what period?" for the channel selected on the strip (the selection is one
@@ -312,6 +296,8 @@ strength: two bursts are not yet a rhythm. A carrier that never goes off
 has no period here — its level is not looked at — and a channel that was
 not being received reads as silent.
 
+### 4 Density
+
 The spectral density (`4`) answers "which frequencies are busy at all?":
 frequency runs across and level up, as on the spectrum, and a point is the
 brighter, the more of the time the signal was at that level. The noise is
@@ -327,7 +313,9 @@ are its keys. With the cursor on, the header tells how much of the time
 the frequency under it was above the detector's threshold (`busy 4.1%`).
 `m` starts the picture afresh; `Space` holds it still.
 
-On the signal log (`5`) — one row per signal the detector found: when it
+### 5 Log
+
+The signal log (`5`) has one row per signal the detector found: when it
 began, how long it lasted, where, how wide, how strong, and after that
 who sent it when a decoder read it (`Toyota d78481b0`: a message of
 screen 8 that began within 100 ms of when the event began, in its band
@@ -342,33 +330,35 @@ still hears 433.92):
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | select an event; the list holds still until `Esc`, and the event's picture appears under it |
 | `+` `-` | raise, lower the level above the noise below which events are hidden (10 dB at the start); hidden events are kept |
 | `s` | sort by time, level, duration, frequency |
-| `n` | only the new events (`✦`, see "What is new"), or all again |
+| `n` | only the new events (`✦`, see [What is new](#what-is-new)), or all again |
 | `Enter` | tune to the selected event and show the spectrum |
 | `r` | save the selected event's IQ samples |
-| `!` | an alert on the selected event's band; again, none (see "Alerts") |
+| `!` | an alert on the selected event's band; again, none (see [Alerts](#alerts)) |
 | `X` `X` | erase the log (it asks once): every ended event, those of earlier runs too, and with a database from the database as well; the events on now stay |
 
 The picture of the selected event is a small spectrogram made of its
 samples: time runs across, from 50 ms before the event to 50 ms after it
 (of a long one, the first 3 s), frequency runs up, four widths of the
 event and at least 40 kHz; `▲` marks where the event begins and ends. It
-needs the samples to be still held (see below), like saving.
+needs the samples to be still held (see [Saving an event's samples](#saving-an-events-samples)), like
+saving.
+
+### 6 Meshtastic
 
 The Meshtastic pulse (`6`) answers "is my mesh network alive?". It
 talks to `meshtasticd` over its API (TCP port 4403) — `--mesh` on the
 same machine, `--mesh=HOST[:PORT]` on another; the app transmits nothing
-itself. **Start `meshtasticd` first**: on the uConsole it does not start
-at boot, and `sudo ~/sdr-viewer-check/lora.sh on` powers the LoRa radio
-and starts it (`off` stops it). While the daemon does not answer, the
-pulse says so and gives the command that starts it (the `lora.sh`
-beside the app, or `systemctl`), and connects by itself once it is up.
+itself. `meshtasticd`, with a LoRa radio of its own, is to run first:
+while it does not answer, the pulse says so, gives the command that
+starts it where that is this machine's to do (`systemctl`, or the
+`scripts/lora.sh` beside the app, which powers the uConsole's radio too),
+and connects by itself once it is up.
 
 One row per node the daemon knows or that was heard in the last day —
 the node itself first, then the last heard — with its short and long
 name, a tick for each of its packets on one time axis of the wall clock
 (those of earlier runs too, from the database, before the node answers),
-and on
-the right how long ago it was last heard (`heard`), and the SNR, RSSI
+and on the right how long ago it was last heard (`heard`), and the SNR, RSSI
 and hops of its last packet. The axis is on top: what a column stands
 for (a minute at first), the time of day, and now at the right edge. The
 columns begin on whole minutes (or whatever a column stands for), so at
@@ -393,7 +383,7 @@ The card counts a node's packets in the last 24 hours, or since `m`, and
 tells what the node last told of itself: its battery (or "powered"),
 voltage, how busy the channel is and its own airtime; where it is (to
 the metre or, when its sender rounded it, "±365 m"), and how far that is
-from us while the GPS has a fix (see GPS below), else from where the
+from us while the GPS has a fix (see [GPS](#gps)), else from where the
 node itself is, when it has told that.
 Under the list are the last texts of every channel the node reads, the
 newest last — those of the last week in the database too:
@@ -408,7 +398,7 @@ last.
 | Key | What |
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a node (`Esc` lets go) |
-| `v` | the nodes on a map, or the list (see "The map"): on the map the arrows move it (Shift: a view), `PgUp` `PgDn` select, `c` fits all again |
+| `v` | the nodes on a map, or the list (see [The map](#the-map)): on the map the arrows move it (Shift: a view), `PgUp` `PgDn` select, `c` fits all again |
 | `+` `-` | less, more time to a column: 10 s, 30 s, 1 m, 5 m, 15 m, 1 h; on the map, closer and further |
 | `s` | sort by the last heard, or by hops: the fewest first (0 is heard directly), the unknown last |
 | `a` | only the nodes heard in the last 15 minutes, or all |
@@ -418,16 +408,17 @@ last.
 The node itself stays on top whatever is chosen; under the rows a line
 tells what the list shows when it is not everything.
 
-`--mesh` alone opens no receiver at all — on the uConsole the SDR and the
-LoRa radio are not used together — and the screens of the receiver say
-so; with a recording or `--rtlsdr` both run.
+`--mesh` alone opens no receiver, and the screens of the receiver say so;
+with a recording or `--rtlsdr` both run.
 
 ```sh
 sdr-viewer --mesh                                      # meshtasticd on this machine
-sdr-viewer --mesh=192.168.1.246 --snapshot 160x45 --screen 6 --secs 20
+sdr-viewer --mesh=192.168.1.20                         # another machine's
 ```
 
-The panorama (`7`) answers "which frequencies are busy at all?" over a
+### 7 Panorama
+
+The panorama (`7`) answers "where is anything at all?" over a
 range wider than the receiver's 2.4 MHz: the sweep tunes to one piece of
 it after another — 1.92 MHz each, the middle of the band, heard for 50
 ms after 5 ms to settle; an RTL-SDR's retune takes some 75 ms more, so
@@ -469,7 +460,189 @@ The receiver's own spike, on the centre of every piece, is filled from
 the bins beside it: a real carrier that narrow exactly there is lost
 too.
 
-### Listening
+### 8 Decoders
+
+The decoders' screen (`8`) answers "what exactly is being sent?". The
+app hands [`rtl_433`](https://github.com/merbanan/rtl_433) — which knows
+hundreds of sensors, remotes and meters — the samples it receives: only
+one program can open the RTL-SDR. `rtl_433` hears a window of 250 kHz,
+the width it takes by itself, cut out of the band and narrowed: around
+433.92 MHz while the band holds it (`--rtl433 FREQ` names another: 315M
+or 915M for North America's sensors), otherwise around the band's
+middle; `d` on the spectrum, the density or the channel strip moves it to the
+cursor or the selected channel (as long as the band holds it there). It
+runs whenever the app receives, unless `--no-rtl433`, and needs
+`rtl_433` installed (see [Install](#install); the screen says how when it is
+missing). While the panorama sweeps it hears nothing, like the detector.
+
+One row a device, its model and id: a tick for each message on the wall
+clock's axis, now at the right, how long ago it was last heard, how many
+messages in the last day and what its last one said, short (`23.4°C
+61% batt ok`). A transmitter's copies of one transmission — a remote
+sends its code five times a press — are one message, and so is one
+transmission two of `rtl_433`'s decoders read as two models. A car's
+tyres' pressure sensors are one row: sensors of one model heard within
+a minute whose ids differ in the last three digits alone
+(`Hyundai-VDO 413468·· ×4`), its feed naming each tyre. Under the rows the
+latest messages with their frequency, level and every field, of the
+selected device alone while one is — each whole, a long one (a page)
+wrapped under its text. With the event database (see [The
+event database](#the-event-database)) every message is kept for 7 days and the screen starts
+with the last day of them; erasing the log (`X` `X` on screen 5) leaves
+them, `X` `X` here erases them.
+
+| Key | What |
+|---|---|
+| `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a device (`Esc` lets go) |
+| `v` | the devices on a map, or the list (see [The map](#the-map)): on the map the arrows move it (Shift: a view), `PgUp` `PgDn` select, `c` fits all again |
+| `[` `]` | tune to the decoders' next band down or up, round: RDS (100 MHz), APRS (300 kHz above `--aprs`), AIS (162 MHz), POCSAG (300 kHz above `--pocsag`), `rtl_433` (300 kHz above `--rtl433`, its window put back there), ADS-B (1090 MHz) — beside a channel, so the receiver's spike is not on it |
+| `+` `-` | less, more time to a column: 10 s, 30 s, 1 m, 5 m, 15 m, 1 h; on the map, closer and further |
+| `X` `X` | erase every device (it asks once): the rows, the feed, and with a database the decoders' messages there too; what is decoded from then on is caught afresh. The log's events stay |
+
+The built-in generator has a remote at 433.95 MHz, pressed every 7 s
+from 3.5 s on, which `rtl_433` reads as a `Generic-Remote`:
+
+```sh
+sdr-viewer --demo --snapshot 160x45 --screen 8 --secs 12   # its two presses
+```
+
+#### Aircraft: ADS-B
+
+Tuned to 1090 MHz (`f 1090M`, `--center 1090M`; the band's
+centre within a tenth of the rate of it, at 2 MS/s or more), the
+decoders' screen hears aircraft instead: the app's own decoder of Mode
+S extended squitters reads the whole band, and `rtl_433` is silent
+there. A row an aircraft, by its address (`738de0`), says what its
+frames told, each as last told: the callsign, the barometric altitude,
+the speed and track over the ground (or the airspeed and heading), the
+climb, and the position, from an even and an odd frame within 10 s, and
+how far it is while the GPS has a fix (see [GPS](#gps)). The messages are
+kept like `rtl_433`'s. ADS-B is decoded with `--no-rtl433` too. The
+generator has an aircraft at 1090 MHz, `DEMO1`, four frames a second:
+
+```sh
+sdr-viewer --demo --center 1090M --snapshot 160x45 --screen 8 --secs 5
+```
+
+An aircraft wants an antenna for 1090 MHz and a sky the walls do not
+hide: with an ordinary antenna indoors, two minutes brought no frame.
+
+#### Ships: AIS
+
+Tuned to 162 MHz (`f 162M`, `--center 162M`: both channels,
+161.975 and 162.025 MHz, in the band, at a multiple of 96 kS/s — 2.4
+MS/s is), the screen hears ships through
+[AIS-catcher](https://github.com/jvde-github/AIS-catcher) (see
+"Install"). The app narrows the band to 96 kS/s around 162 MHz and serves it to AIS-catcher
+as an rtl_tcp server on this machine; AIS-catcher sends each message
+back as a datagram, and shares nothing with aiscatcher.org (`-X off`).
+A row a ship, by its MMSI: its name, speed, course, heading, status and
+position as last told. AIS-catcher decodes blocks of 1.4 s, so a ship
+shows up to 1.4 s after it called, and its messages have no place in
+the samples: they are of when they came, and mark no event of the log.
+Kept like `rtl_433`'s. Within reach of a port a minute at 162 MHz (gain
+40 dB) brought 214 messages of 44 ships:
+
+```sh
+sdr-viewer air-162.cu8 --rate 2.4M --center 162M --snapshot 160x45 --screen 8 --secs 60
+```
+
+#### Radio amateurs' packets: APRS
+
+With the APRS channel in the band — 144.800 MHz, Europe's,
+Africa's and the Middle East's, or another named with `--aprs FREQ`
+(`--aprs 144.39M` in North America) — at a multiple of 24 kS/s, as 2.4
+MS/s is, the screen hears radio amateurs' packets through [direwolf](https://github.com/wb2osz/direwolf)
+(see [Install](#install)). The app narrows the channel to 24 kS/s,
+takes the receiver's own offset out, demodulates FM and hands direwolf
+the sound; direwolf's own network ports stay off. A row a station, by
+its callsign (an object or an item by its name): speed, course,
+altitude and comment, the position; in the feed also the path the
+packet came by and the station's software. A packet shows as soon as it
+ends. The generator has a station at 144.8 MHz, `N0CALL-9`, beaconing
+every 10 s from 2.5 s:
+
+```sh
+sdr-viewer --demo --center 144.8M --snapshot 160x45 --screen 8 --secs 15
+```
+
+#### Pagers: POCSAG
+
+With the pager's channel in the band — 166.350 MHz, or
+another named with `--pocsag FREQ` — the screen hears its pages through
+[multimon-ng](https://github.com/EliasOenal/multimon-ng) (see
+"Install"). The app narrows the channel to 24 kS/s,
+demodulates FM, lets the channel's own offset go and hands multimon-ng
+the sound at its 22 050 S/s; every rate, 512, 1200 and 2400 baud, is
+listened for. A row a pager's address: its last page's text (a page
+with none is a tone). Pages are of when they came. multimon-ng reads a
+codeword of zeros as a page to an address under 8: those are left out.
+Pages are people's messages; receiving them is subject to the law of
+where you are. A network's channel is local: the panorama's peaks with
+how busy each was (`--snapshot --screen 7`) show what comes and goes,
+and `scripts/find-pagers.py` tells which of them are pagers. On one
+network 30 minutes brought 21 pages to some seven addresses. The
+generator pages `1234567` every 10 s from 1.5 s:
+
+```sh
+sdr-viewer --demo --center 166.35M --snapshot 160x45 --screen 8 --secs 12
+```
+
+#### Broadcast stations: RDS
+
+Tuned to the FM broadcast band (87.5–108 MHz, `f 101M`,
+`--center 101M`), the screen hears what its stations send beside their
+programme through [redsea](https://github.com/windytan/redsea) (see
+"Install"). The app goes round the band's stations: a
+spectrum of the band shows where they are (the mean power within 50 kHz
+of each point of a 50 kHz raster, 6 dB over the band's median, the
+strongest within 100 kHz: an FM station's power is its carrier's,
+whatever it plays), and each is heard in turn — narrowed to 171 kS/s,
+redsea's own rate, FM-demodulated and handed to a redsea of its own —
+until its name and RadioText are read: 4 s for a station with no RDS,
+3 s for one that sends its name alone, 12 s at most; then the band is
+looked at again. A row a transmitter, by its frequency (its PI is its
+id): its name, programme type and RadioText. A visit is one message,
+kept when it says something new or a minute after the station's last.
+Broadcast transmitters near by are strong: there, at gain 15 a third of
+the samples were at full scale; at `--gain 1` none, and 20 s at 101 MHz
+read five stations:
+
+```sh
+sdr-viewer fm-101.cu8 --rate 2.4M --center 101M --snapshot 160x45 --screen 8 --secs 20
+```
+
+The generator has two stations: `SDR DEMO` at 99.6 MHz with a
+RadioText and `SDR NEWS` at 100.4 MHz with its name alone
+(`--demo --center 100M`).
+
+### The map
+
+`v` on the pulse (6) and on the decoders (8) shows, in place of the
+list, the nodes, aircraft, ships and APRS stations that told where they
+are, and our GPS fix (`⊕ here`): a node `●` (the one the app talks to
+`◉`), an aircraft `▲`, a ship `◆`, an APRS station `■`, each named
+beside it, dimmed when its position is old (15 minutes for a node, 5
+for the decoders). The land is filled and the sea dark, with the cities:
+the larger, the further out they show (at the closest every one of some
+50 000 people), no name over another. The map opens fitted to every
+source and the fix; `+` and `-` go closer and further around the
+selected source, or around the fix. On the map the arrows move it, a
+tenth of the view (with Shift a whole view); from then on it stays
+where it was put — the sources move on it, `+` and `-` are around its
+middle — until `c` fits every source again. `PgUp` and `PgDn` select
+the source before or after, in the list's order, `Esc` lets go; `v`
+again is the list. Under the map the latest messages keep a size of
+their own — a quarter of the screen on screen 8, between 3 and 10
+lines — so the map does not jump as they come. The scale is at the bottom
+left, with how many of the list told no position. The map is compiled in — the whole world, offline,
+1.7 MB of the binary: Natural Earth's 1:10m land, minor islands and
+populated places (public domain, <https://www.naturalearthdata.com>),
+packed by `scripts/make-map.py`. The generator's aircraft (`--demo --center
+1090M`) and APRS station (`--demo --center 144.8M`) are over New York, so the
+map has something to show without a receiver.
+
+## Listening
 
 `l` listens at the cursor — in the middle of the view when there is
 none — to the headphones or the speaker; the sound follows the cursor,
@@ -512,237 +685,7 @@ Around 433 and 868 MHz there is little to listen to: sensors and remotes
 send bursts of some hundredths of a second, and with the squelch shut
 between them the sound is clicks, not a voice cut up. `8` decodes them.
 
-### Decoders
-
-The decoders' screen (`8`) answers "what exactly is being sent?". The
-app hands [`rtl_433`](https://github.com/merbanan/rtl_433) — which knows
-hundreds of sensors, remotes and meters — the samples it receives: only
-one program can open the RTL-SDR. `rtl_433` hears a window of 250 kHz,
-the width it takes by itself, cut out of the band and narrowed: around
-433.92 MHz while the band holds it (`--rtl433 FREQ` names another: 315M
-or 915M for North America's sensors), otherwise around the band's
-middle;
-`d` on the spectrum, the density or the channel strip moves it to the
-cursor or the selected channel (as long as the band holds it there). It
-runs whenever the app receives, unless `--no-rtl433`, and needs
-`rtl_433` installed (see "Install"; the screen says how when it is
-missing). While the panorama sweeps it hears nothing,
-like the detector.
-
-One row a device, its model and id: a tick for each message on the wall
-clock's axis, now at the right, how long ago it was last heard, how many
-messages in the last day and what its last one said, short (`23.4°C
-61% batt ok`). A transmitter's copies of one transmission — a remote
-sends its code five times a press — are one message, and so is one
-transmission two of `rtl_433`'s decoders read as two models. A car's
-tyres' pressure sensors are one row: sensors of one model heard within
-a minute whose ids differ in the last three digits alone
-(`Hyundai-VDO 413468·· ×4`), its feed naming each tyre. Under the rows the
-latest messages with their frequency, level and every field, of the
-selected device alone while one is — each whole, a long one (a page)
-wrapped under its text. With the event database (see "The
-event database") every message is kept for 7 days and the screen starts
-with the last day of them; erasing the log (`X` `X` on screen 5) leaves
-them, `X` `X` here erases them.
-
-| Key | What |
-|---|---|
-| `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a device (`Esc` lets go) |
-| `v` | the devices on a map, or the list (see "The map"): on the map the arrows move it (Shift: a view), `PgUp` `PgDn` select, `c` fits all again |
-| `[` `]` | tune to the decoders' next band down or up, round: RDS (100 MHz), APRS (300 kHz above `--aprs`), AIS (162 MHz), POCSAG (300 kHz above `--pocsag`), `rtl_433` (300 kHz above `--rtl433`, its window put back there), ADS-B (1090 MHz) — beside a channel, so the receiver's spike is not on it |
-| `+` `-` | less, more time to a column: 10 s, 30 s, 1 m, 5 m, 15 m, 1 h; on the map, closer and further |
-| `X` `X` | erase every device (it asks once): the rows, the feed, and with a database the decoders' messages there too; what is decoded from then on is caught afresh. The log's events stay |
-
-The built-in generator has a remote at 433.95 MHz, pressed every 7 s
-from 3.5 s on, which `rtl_433` reads as a `Generic-Remote`:
-
-```sh
-sdr-viewer --demo --snapshot 160x45 --screen 8 --secs 12   # its two presses
-```
-
-**ADS-B.** Tuned to 1090 MHz (`f 1090M`, `--center 1090M`; the band's
-centre within a tenth of the rate of it, at 2 MS/s or more), the
-decoders' screen hears aircraft instead: the app's own decoder of Mode
-S extended squitters reads the whole band, and `rtl_433` is silent
-there. A row an aircraft, by its address (`738de0`), says what its
-frames told, each as last told: the callsign, the barometric altitude,
-the speed and track over the ground (or the airspeed and heading), the
-climb, and the position, from an even and an odd frame within 10 s, and
-how far it is while the GPS has a fix (see GPS below). The messages are
-kept like `rtl_433`'s. ADS-B is decoded with `--no-rtl433` too. The
-generator has an aircraft at 1090 MHz, `DEMO1`, four frames a second:
-
-```sh
-sdr-viewer --demo --center 1090M --snapshot 160x45 --screen 8 --secs 5
-```
-
-On the user's uConsole, with the antenna it has, two minutes at 1090
-MHz (gain 40 and 49.6 dB) brought no frame at all: an aircraft wants an
-antenna for 1090 MHz and a sky the walls do not hide.
-
-**AIS.** Tuned to 162 MHz (`f 162M`, `--center 162M`: both channels,
-161.975 and 162.025 MHz, in the band, at a multiple of 96 kS/s — 2.4
-MS/s is), the screen hears ships through
-[AIS-catcher](https://github.com/jvde-github/AIS-catcher), which must be
-installed (see "Install"; on Debian the project's `.deb`; the screen
-says so otherwise). The app
-narrows the band to 96 kS/s around 162 MHz and serves it to AIS-catcher
-as an rtl_tcp server on this machine; AIS-catcher sends each message
-back as a datagram, and shares nothing with aiscatcher.org (`-X off`).
-A row a ship, by its MMSI: its name, speed, course, heading, status and
-position as last told. AIS-catcher decodes blocks of 1.4 s, so a ship
-shows up to 1.4 s after it called, and its messages have no place in
-the samples: they are of when they came, and mark no event of the log.
-Kept like `rtl_433`'s. Within reach of a port a minute at 162 MHz (gain
-40 dB) brought 214 messages of 44 ships:
-
-```sh
-sdr-viewer air-162.cu8 --rate 2.4M --center 162M --snapshot 160x45 --screen 8 --secs 60
-```
-
-**APRS.** With the APRS channel in the band — 144.800 MHz, Europe's,
-Africa's and the Middle East's, or another named with `--aprs FREQ`
-(`--aprs 144.39M` in North America) — at a multiple of 24 kS/s, as 2.4
-MS/s is, the screen hears radio
-amateurs' packets through [direwolf](https://github.com/wb2osz/direwolf)
-(see "Install"). The app narrows the channel to 24 kS/s,
-takes the receiver's own offset out, demodulates FM and hands direwolf
-the sound; direwolf's own network ports stay off. A row a station, by
-its callsign (an object or an item by its name): speed, course,
-altitude and comment, the position; in the feed also the path the
-packet came by and the station's software. A packet shows as soon as it
-ends. The generator has a station at 144.8 MHz, `N0CALL-9`, beaconing
-every 10 s from 2.5 s:
-
-```sh
-sdr-viewer --demo --center 144.8M --snapshot 160x45 --screen 8 --secs 15
-```
-
-**POCSAG.** With the pager's channel in the band — 166.350 MHz, or
-another named with `--pocsag FREQ` — the screen hears its pages through
-[multimon-ng](https://github.com/EliasOenal/multimon-ng) (`sudo apt
-install multimon-ng`). The app narrows the channel to 24 kS/s,
-demodulates FM, lets the channel's own offset go and hands multimon-ng
-the sound at its 22 050 S/s; every rate, 512, 1200 and 2400 baud, is
-listened for. A row a pager's address: its last page's text (a page
-with none is a tone). Pages are of when they came. multimon-ng reads a
-codeword of zeros as a page to an address under 8: those are left out.
-Pages are people's messages; receiving them is subject to the law of
-where you are. A network's channel is local: the panorama's peaks with
-how busy each was (`--snapshot --screen 7`) show what comes and goes,
-and `scripts/find-pagers.py` tells which of them are pagers. On one
-network 30 minutes brought 21 pages to some seven addresses. The
-generator pages `1234567` every 10 s from 1.5 s:
-
-```sh
-sdr-viewer --demo --center 166.35M --snapshot 160x45 --screen 8 --secs 12
-```
-
-**RDS.** Tuned to the FM broadcast band (87.5–108 MHz, `f 101M`,
-`--center 101M`), the screen hears what its stations send beside their
-programme through [redsea](https://github.com/windytan/redsea), which
-must be built (`meson setup build && meson compile -C build`; the
-screen says so otherwise). The app goes round the band's stations: a
-spectrum of the band shows where they are (the mean power within 50 kHz
-of each point of a 50 kHz raster, 6 dB over the band's median, the
-strongest within 100 kHz: an FM station's power is its carrier's,
-whatever it plays), and each is heard in turn — narrowed to 171 kS/s,
-redsea's own rate, FM-demodulated and handed to a redsea of its own —
-until its name and RadioText are read: 4 s for a station with no RDS,
-3 s for one that sends its name alone, 12 s at most; then the band is
-looked at again. A row a transmitter, by its frequency (its PI is its
-id): its name, programme type and RadioText. A visit is one message,
-kept when it says something new or a minute after the station's last.
-Broadcast transmitters near by are strong: there, at gain 15 a third of
-the samples were at full scale; at `--gain 1` none, and 20 s at 101 MHz
-read five stations:
-
-```sh
-sdr-viewer fm-101.cu8 --rate 2.4M --center 101M --snapshot 160x45 --screen 8 --secs 20
-```
-
-The generator has two stations: `SDR DEMO` at 99.6 MHz with a
-RadioText and `SDR NEWS` at 100.4 MHz with its name alone
-(`--demo --center 100M`).
-
-### The map
-
-`v` on the pulse (6) and on the decoders (8) shows, in place of the
-list, the nodes, aircraft, ships and APRS stations that told where they
-are, and our GPS fix (`⊕ here`): a node `●` (the one the app talks to
-`◉`), an aircraft `▲`, a ship `◆`, an APRS station `■`, each named
-beside it, dimmed when its position is old (15 minutes for a node, 5
-for the decoders). The land is filled and the sea dark, with the cities:
-the larger, the further out they show (at the closest every one of some
-50 000 people), no name over another. The map opens fitted to every
-source and the fix; `+` and `-` go closer and further around the
-selected source, or around the fix. On the map the arrows move it, a
-tenth of the view (with Shift a whole view); from then on it stays
-where it was put — the sources move on it, `+` and `-` are around its
-middle — until `c` fits every source again. `PgUp` and `PgDn` select
-the source before or after, in the list's order, `Esc` lets go; `v`
-again is the list. Under the map the latest messages keep a size of
-their own — a quarter of the screen on screen 8, between 3 and 10
-lines — so the map does not jump as they come. The scale is at the bottom left, with how many of the list
-told no position. The map is compiled in — the whole world, offline,
-1.7 MB of the binary: Natural Earth's 1:10m land, minor islands and
-populated places (public domain, <https://www.naturalearthdata.com>),
-packed by `scripts/make-map.py`. The generator's aircraft (`--center
-1090M`) and APRS station (`--center 144.8M`) are over New York, so the
-map has something to show without a receiver.
-
-### GPS
-
-The app asks `gpsd` on the same machine for where it is
-(`--gps HOST[:PORT]` another one, `--no-gps` none), and asks again every
-5 s while there is none: start `gpsd`, or power the GPS, whenever you
-like. Once it has told a fix, the status line says `GPS 3D·7` — a 3D
-fix of seven satellites —, `GPS no fix`, or `GPS silent` when it has
-told nothing for 5 s; before that it says nothing. While there is a
-fix, the Meshtastic card measures a node's distance from it, and the
-decoders' screen tells how far an aircraft, a ship or an APRS station
-is right after its name (`DEMO1  1.1 km away  12000 ft …`). Without
-`gpsd` the app works as it does without a GPS.
-
-A machine without a clock of its own, or a network, may start with the
-wrong time. The session's first fix holds the clock against the GPS's
-time: when they are more than 10 s apart the status line says so
-("this machine's clock is 8 d behind the GPS: the session's times are
-the GPS's"), and the session's times — its events and messages in the
-database, the log, the decoders' screen, saved samples — are the GPS's
-from then on, those before moved with them. The system's clock is not
-changed, and the Meshtastic pulse keeps the node's times. A snapshot asks `gpsd`
-only when given `--gps`, and waits up to 3 s for its fix:
-
-```sh
-sdr-viewer --demo --center 1090M --snapshot 160x45 --screen 8 --secs 5 --gps localhost
-```
-
-### Saving an event's samples
-
-The app holds the last 30 s of samples in memory (`--iq-buffer SECS`;
-2 bytes a sample, 144 MB at 2.4 MS/s; `0` holds none), so an event can be
-saved after it was seen: `r` on a selected row of the log writes its
-samples, with 50 ms before and after, as a [SigMF](https://sigmf.org) pair
-of files into `sdr-viewer/iq` under `$XDG_DATA_HOME` or `~/.local/share`
-(`--iq-dir DIR` elsewhere):
-
-```
-20261112T170451.250Z_433.925MHz.sigmf-data   # cu8, the whole received band
-20261112T170451.250Z_433.925MHz.sigmf-meta   # rate, frequency, time; the event as an annotation
-```
-
-The name is when the event began (UTC) and its centre; for a recording or
-the generator, which do not run by the wall clock, the time in the stream
-(`at-12.345s_…`). The data file is what `rtl_sdr` would have written, so
-`rtl_433 -r`, `inspectrum` or `sdr-viewer FILE --format cu8` read it.
-
-Only what is still held can be saved: an event older than the buffer, one
-from before a retune, or one of an earlier run in the log's history has no
-samples. A source finer than 8 bits (a `.cs16` or `.cf32` recording, the
-generator) is saved in 8.
-
-### Alerts
+## Alerts
 
 A rule says what is worth an alert: a band the signal's centre is in, how
 long it must have been on, how far its peak stands above the noise. The
@@ -777,7 +720,7 @@ A rule with `record = true` records what meets it: the signal's own
 band, not the whole 2.4 MHz, nor more than the rule's — moved to zero and
 narrowed to at least two and a half times the signal's width, 50 kS/s
 for a narrow one (a 200 kHz recording a second against 4.8 MB) — from a second before the event (the
-samples held in memory, see "Saving an event's samples") to a second
+samples held in memory, see [Saving an event's samples](#saving-an-events-samples)) to a second
 after it ends. The next alert of the same rule in that band while it
 runs goes into the same recording. The recordings go to `alerts/` in the
 directory where `r` saves (`--iq-dir`), as SigMF pairs of `ci16_le`
@@ -822,9 +765,9 @@ you wrote stays as it is, byte for byte, comments too. Edit it while the
 app is not running, or your changes hold only from the next start. A rule that does not read —
 a key mistyped too — stops the app at the start with what is wrong.
 
-### What is new
+## What is new
 
-With the event database (below) the app learns what is usual on each
+With the [event database](#the-event-database) the app learns what is usual on each
 frequency at each time of day, and the log marks with a yellow `✦` an
 event that was not: one on a frequency where, on the days before, in the
 same hour of the day (±1 h), the app listened and heard nothing. The
@@ -849,6 +792,88 @@ To see it without waiting a day, on a database of a check (never your own
 day back and makes every band listened to 40 minutes long; the next run
 with `--db test.db` within an hour of the same time of day marks what the
 first did not hear.
+
+## Saving an event's samples
+
+The app holds the last 30 s of samples in memory (`--iq-buffer SECS`;
+2 bytes a sample, 144 MB at 2.4 MS/s; `0` holds none), so an event can be
+saved after it was seen: `r` on a selected row of the log writes its
+samples, with 50 ms before and after, as a [SigMF](https://sigmf.org) pair
+of files into `sdr-viewer/iq` under `$XDG_DATA_HOME` or `~/.local/share`
+(`--iq-dir DIR` elsewhere):
+
+```
+20261112T170451.250Z_433.925MHz.sigmf-data   # cu8, the whole received band
+20261112T170451.250Z_433.925MHz.sigmf-meta   # rate, frequency, time; the event as an annotation
+```
+
+The name is when the event began (UTC) and its centre; for a recording or
+the generator, which do not run by the wall clock, the time in the stream
+(`at-12.345s_…`). The data file is what `rtl_sdr` would have written, so
+`rtl_433 -r`, `inspectrum` or `sdr-viewer FILE --format cu8` read it.
+
+Only what is still held can be saved: an event older than the buffer, one
+from before a retune, or one of an earlier run in the log's history has no
+samples. A source finer than 8 bits (a `.cs16` or `.cf32` recording, the
+generator) is saved in 8.
+
+## GPS
+
+The app asks `gpsd` on the same machine for where it is
+(`--gps HOST[:PORT]` another one, `--no-gps` none), and asks again every
+5 s while there is none: start `gpsd`, or power the GPS, whenever you
+like. Once it has told a fix, the status line says `GPS 3D·7` — a 3D
+fix of seven satellites —, `GPS no fix`, or `GPS silent` when it has
+told nothing for 5 s; before that it says nothing. While there is a
+fix, the Meshtastic card measures a node's distance from it, and the
+decoders' screen tells how far an aircraft, a ship or an APRS station
+is right after its name (`DEMO1  1.1 km away  12000 ft …`). Without
+`gpsd` the app works as it does without a GPS.
+
+A machine without a clock of its own, or a network, may start with the
+wrong time. The session's first fix holds the clock against the GPS's
+time: when they are more than 10 s apart the status line says so
+("this machine's clock is 8 d behind the GPS: the session's times are
+the GPS's"), and the session's times — its events and messages in the
+database, the log, the decoders' screen, saved samples — are the GPS's
+from then on, those before moved with them. The system's clock is not
+changed, and the Meshtastic pulse keeps the node's times. A snapshot asks `gpsd`
+only when given `--gps`, and waits up to 3 s for its fix:
+
+```sh
+sdr-viewer --demo --center 1090M --snapshot 160x45 --screen 8 --secs 5 --gps localhost
+```
+
+## The files it keeps
+
+### The channels file
+
+A channel is made by itself where a signal is found that is in none: for
+an event at least 10 dB above the noise, as wide as the event and at least
+10 kHz (at most 500 are made in a run). With a receiver the channels are
+kept in `sdr-viewer/channels.toml` under `$XDG_CONFIG_HOME` or `~/.config`
+(`--channels FILE` elsewhere — and for a recording or the generator, which
+keep none otherwise; `--no-channels` reads and writes no file). The file
+is yours to edit:
+
+```toml
+[[channel]]
+name = "LPD 17"      # optional; without it the row shows the frequency
+freq_mhz = 433.475   # the centre
+width_khz = 12.5
+hide = true          # optional: no row, and no new channel made there
+```
+
+The app reads the file when it starts and only ever adds new channels to
+its end: your names, order and comments stay as they are. Edit it while
+the app is not running, or your changes show only at the next start. To
+get rid of a row — the receiver's own spike at the centre frequency, say —
+hide the channel instead of removing it, or it is made again. `X` pressed
+twice on the strip removes the channels that have neither a name nor
+`hide` and no signal on at that moment — after a transmitter beside the
+receiver has left dozens of them; give a name to what is to stay. A file that
+does not read as TOML stops the app at the start with the line that is
+wrong; it is never overwritten.
 
 ### The event database
 
@@ -918,11 +943,15 @@ sqlite3 ~/.local/share/sdr-viewer/events.db "
   FROM mesh_packets ORDER BY received_s DESC LIMIT 20"
 ```
 
-Without a terminal — the screen as text, the strongest signals and the
-detected events of the first seconds of a recording:
+## Without a terminal
+
+`--snapshot COLSxROWS` opens no interface: it prints the screen as text,
+the strongest signals and the detected events of the first `--secs`, of a
+recording, the receiver or the generator — for a script, or a look over
+ssh:
 
 ```sh
-cargo run --release -- capture.cu8 --rate 2.4M --center 433.92M --snapshot 160x45 --secs 10
+sdr-viewer capture.cu8 --rate 2.4M --center 433.92M --snapshot 160x45 --secs 10
 ```
 
 `--screen 2` prints the channel strip instead of the spectrum, `--screen 3`
@@ -937,16 +966,17 @@ many pieces it took. `--screen 8` waits for `rtl_433` to decode the
 `--secs` and lists its messages in the stream's time — ADS-B's at
 `--center 1090M`.
 
-On the uConsole: install the `arm64` package, or take the static
-binary from the CI artifact `sdr-viewer-aarch64`. The first run on a device is the
-[hardware check](docs/hardware-check.md).
-
 ## Develop
 
 ```sh
 ./scripts/check.sh      # fmt + clippy + tests, the same as CI
 scripts/deb.sh TARGET   # the .deb of a release build (cargo-deb)
+scripts/mac-archive.sh  # the Mac's archive of a release build
 ```
+
+How the app is built and why is in [plans/PLAN.md](plans/PLAN.md), what
+is not done in [plans/BACKLOG.md](plans/BACKLOG.md), the commands, the
+scripts and the measured costs in [AGENTS.md](AGENTS.md).
 
 ## License
 

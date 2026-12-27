@@ -1,6 +1,7 @@
 # Backlog
 
-What is not done, as of 2026-12-17, after the first release (`v0.1.0`).
+What is not done, as of 2026-12-27, after `v0.1.2`: every phase of the
+plan is done.
 Gathered from the plan ([PLAN.md](PLAN.md): the ideas of section 6, the
 phases of 8, the open questions of 13 and the known limits of 14),
 `AGENTS.md` and `docs/hardware.md`. Nothing here is decided: what to
@@ -8,7 +9,10 @@ build, and how, is the user's to choose, and a decision goes into the
 plan's section 12 as before. What the user decided against ("not
 taken" in section 12) is not listed.
 
-## Phase 8, what is left
+## Of phase 8's list, not built
+
+The phase was closed at the user's word on 2026-12-27; these two are ideas
+like the others.
 
 - **Bookmarks and the frequency plan** (idea 5 of section 6; 5.1's
   bookmark labels; the `b` key of section 5). Labels on the spectrum —
