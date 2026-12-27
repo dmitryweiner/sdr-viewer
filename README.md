@@ -145,8 +145,8 @@ needs the package's udev rule, or `sudo`. The app says which it is:
 `permission denied`, `it is in use` by another program, `none is
 connected`.
 
-A slow machine is enough: a netbook of 2010 (Atom N450) keeps up, on some
-80% of one of its two threads. The made-up signals of `--demo` cost it
+A slow machine is enough: a netbook of 2010 (Atom N450) keeps up, on
+about one of its two threads with a decoder running. The made-up signals of `--demo` cost it
 more than the air and run slower than time there.
 
 ### Between releases

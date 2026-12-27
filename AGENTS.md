@@ -514,7 +514,10 @@ core, two threads), 2 GB, Ubuntu 26.04, amd64, the receiver on a 480
 Mbit/s port, a desktop session logged in — over ssh the receiver opens
 thanks to it. Our files are in `~/sdr-viewer-check/`: `sdr-viewer` (CI's
 static binary, replaced freely), `smoke.py`, `heard.py`, `lpd433.cu8`,
-`deb/` (multimon-ng 1.3.0 and 1.3.1 unpacked, not installed), `dvb.py
+`deb/` (`all/`: rtl_433, direwolf and multimon-ng 1.3.1 with their
+libraries, unpacked, not installed — `PATH=~/sdr-viewer-check/deb/all/usr/bin:$PATH
+LD_LIBRARY_PATH=~/sdr-viewer-check/deb/all/usr/lib/x86_64-linux-gnu`; and
+multimon-ng 1.3.0), `dvb.py
 [attach]` (detaches the kernel's driver as the app does, or gives the
 receiver back). The app detaches the driver and nobody gives it back
 until the receiver is plugged in anew. The generator is slower than time
@@ -1161,7 +1164,10 @@ alone.
 On the Atom N450 (2026-12-27, the receiver at 2.4 MS/s, 160×45, 15 s, no
 decoder installed): spectrum 83% of a core of its two threads (0.12 s of
 samples lost in all), channels 75%, log 74%, decoders 73%; 10 s received
-in 11.5 s of run.
+in 11.5 s of run. With the decoders (20 s; the decoder's process is in
+the number): spectrum with `rtl_433` 106% (0.14 s lost), screen 8 with
+`rtl_433` 95%, with multimon-ng 96%, ADS-B 90%, listening to WFM at 101
+MHz 88% (0.15 s lost).
 
 Before phasors and the noise table the generator took 70% of a CM4 core:
 measure on the device, the Mac's numbers do not scale.
