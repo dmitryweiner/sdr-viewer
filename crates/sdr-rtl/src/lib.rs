@@ -9,6 +9,7 @@
 
 use std::fmt;
 
+use nusb::{MaybeFuture, Speed};
 use rtl_sdr_rs::error::{RtlsdrError, UsbErrorKind};
 use rtl_sdr_rs::{AsyncReadEvent, AsyncReadHandle, DeviceId, RtlSdr, TunerGain};
 use sdr_core::file::SampleFormat;
@@ -45,6 +46,8 @@ pub enum OpenError {
     Busy,
     /// The user may not open it.
     Denied,
+    /// It is on a port of 12 Mbit/s or less.
+    Slow,
     Other(SourceError),
 }
 
@@ -54,6 +57,9 @@ impl fmt::Display for OpenError {
             OpenError::Absent => f.write_str("none is connected"),
             OpenError::Busy => f.write_str("it is in use"),
             OpenError::Denied => f.write_str("permission denied"),
+            OpenError::Slow => {
+                f.write_str("it is on a port of 12 Mbit/s or less, too slow for its samples")
+            }
             OpenError::Other(err) => err.fmt(f),
         }
     }
@@ -75,6 +81,20 @@ impl From<RtlsdrError> for OpenError {
         };
         named(kind).unwrap_or_else(|| OpenError::Other(device_error(err)))
     }
+}
+
+/// Whether a port cannot carry the receiver's samples: at 2.4 MS/s they
+/// are 38 Mbit/s. One whose speed the system does not tell is tried.
+fn too_slow(speed: Option<Speed>) -> bool {
+    matches!(speed, Some(Speed::Low | Speed::Full))
+}
+
+/// The speed of the port the first receiver is on.
+fn port_speed(vendor: u16, product: u16) -> Option<Speed> {
+    let mut devices = nusb::list_devices().wait().ok()?;
+    devices
+        .find(|device| device.vendor_id() == vendor && device.product_id() == product)?
+        .speed()
 }
 
 /// The USB failures that have a name of their own here.
@@ -108,8 +128,12 @@ impl RtlSource {
     /// Opens the first RTL-SDR and sets it up.
     pub fn open(config: &RtlConfig) -> Result<Self, OpenError> {
         let center = checked_center(config.center_hz)?;
-        if RtlSdr::get_device_count()? == 0 {
-            return Err(OpenError::Absent);
+        let first = RtlSdr::list_devices()?.into_iter().next();
+        let first = first.ok_or(OpenError::Absent)?;
+        // Opened there it gives nothing, and on the uConsole it resets the
+        // hub the keyboard is on.
+        if too_slow(port_speed(first.vendor_id, first.product_id)) {
+            return Err(OpenError::Slow);
         }
         let mut sdr = RtlSdr::open(DeviceId::Index(0))?;
         sdr.set_sample_rate(config.sample_rate)?;
@@ -318,6 +342,14 @@ mod tests {
         assert!(named(Some(UsbErrorKind::Stall)).is_none());
         let other = OpenError::from(RtlsdrError::RtlsdrErr("no tuner".into()));
         assert_eq!(other.to_string(), "receiver: no tuner");
+    }
+
+    #[test]
+    fn a_port_of_12_mbit_is_too_slow_and_an_unknown_one_is_tried() {
+        assert!(too_slow(Some(Speed::Full)) && too_slow(Some(Speed::Low)));
+        assert!(!too_slow(Some(Speed::High)) && !too_slow(Some(Speed::Super)));
+        assert!(!too_slow(None));
+        assert!(OpenError::Slow.to_string().contains("12 Mbit/s"));
     }
 
     #[test]

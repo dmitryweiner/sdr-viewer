@@ -20,7 +20,7 @@ use crate::platform::no_receiver;
 #[command(version, about)]
 pub struct Args {
     /// An IQ recording to play (.cu8, .cs8, .cs16, .cf32; .raw and .bin are
-    /// read as cu8). Without it the built-in signal generator runs.
+    /// read as cu8). Without one the first RTL-SDR is opened.
     pub file: Option<PathBuf>,
 
     /// Sample rate, e.g. 2.4M or 2048k.
@@ -39,18 +39,24 @@ pub struct Args {
     #[arg(long = "loop")]
     pub looping: bool,
 
-    /// Receive from the first RTL-SDR instead of a file or the generator.
+    /// Receive from the first RTL-SDR: what runs without a recording or
+    /// --demo anyway; beside --mesh it is to be asked for.
     #[arg(long, conflicts_with_all = ["file", "format", "looping"])]
     pub rtlsdr: bool,
 
-    /// Tuner gain in dB for --rtlsdr, set to the tuner's nearest step;
+    /// Run the built-in signal generator, no receiver: made-up signals,
+    /// an aircraft, stations and a pager among them, to try the app on.
+    #[arg(long, conflicts_with_all = ["file", "format", "looping", "rtlsdr"])]
+    pub demo: bool,
+
+    /// The receiver's tuner gain in dB, set to the tuner's nearest step;
     /// automatic without it.
-    #[arg(long, requires = "rtlsdr")]
+    #[arg(long, conflicts_with_all = ["file", "demo"])]
     pub gain: Option<f32>,
 
     /// Sweep this range from the start, on the panorama (screen 7): the
     /// receiver goes over it a piece at a time, again and again, and the
-    /// detector waits. With --rtlsdr or the generator; a recording cannot
+    /// detector waits. With a receiver or --demo; a recording cannot
     /// be retuned.
     #[arg(long, value_name = "LOW-HIGH", value_parser = parse_range_arg, conflicts_with = "file")]
     pub sweep: Option<(f64, f64)>,
@@ -73,37 +79,37 @@ pub struct Args {
     pub secs: f64,
 
     /// Keep the detected events in this SQLite file, and the mesh's
-    /// packets. With --rtlsdr and with --mesh they are kept anyway, in
+    /// packets. With a receiver and with --mesh they are kept anyway, in
     /// sdr-viewer/events.db under $XDG_DATA_HOME or ~/.local/share; a
     /// recording or the generator is kept only when this names a file.
     #[arg(long, value_name = "FILE", conflicts_with = "snapshot")]
     pub db: Option<PathBuf>,
 
-    /// Keep no events and no packets, not even with --rtlsdr or --mesh.
+    /// Keep no events and no packets, not even with a receiver or --mesh.
     #[arg(long, conflicts_with = "db")]
     pub no_db: bool,
 
     /// The channels of the channel strip: a TOML file read at the start,
     /// to which the channels made for new signals are added. With
-    /// --rtlsdr it is sdr-viewer/channels.toml under $XDG_CONFIG_HOME or
+    /// a receiver it is sdr-viewer/channels.toml under $XDG_CONFIG_HOME or
     /// ~/.config anyway; a recording or the generator has a file only
     /// when this names one. A snapshot reads it and adds nothing.
     #[arg(long, value_name = "FILE")]
     pub channels: Option<PathBuf>,
 
-    /// Read and write no channels file, not even with --rtlsdr.
+    /// Read and write no channels file, not even with a receiver.
     #[arg(long, conflicts_with = "channels")]
     pub no_channels: bool,
 
     /// The alerts' rules: a TOML file read at the start, made with an
-    /// example if it is not there. With --rtlsdr it is
+    /// example if it is not there. With a receiver it is
     /// sdr-viewer/alerts.toml under $XDG_CONFIG_HOME or ~/.config anyway;
     /// a recording or the generator has rules only when this names a
     /// file. A snapshot reads it and makes nothing.
     #[arg(long, value_name = "FILE")]
     pub alerts: Option<PathBuf>,
 
-    /// Read no alerts file, not even with --rtlsdr.
+    /// Read no alerts file, not even with a receiver.
     #[arg(long, conflicts_with = "alerts")]
     pub no_alerts: bool,
 
@@ -193,9 +199,36 @@ pub fn gps_addr(args: &Args) -> Option<String> {
     ))
 }
 
+/// Where the samples come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Receiver,
+    Recording,
+    Generator,
+}
+
+/// What the arguments ask for: the receiver when they say nothing; no
+/// source at all for the mesh alone.
+pub fn origin(args: &Args) -> Option<Origin> {
+    if args.file.is_some() {
+        Some(Origin::Recording)
+    } else if args.demo {
+        Some(Origin::Generator)
+    } else if args.rtlsdr || args.mesh.is_none() {
+        Some(Origin::Receiver)
+    } else {
+        None
+    }
+}
+
+/// Whether the samples are of the air, now: what is heard is kept.
+pub fn receives(args: &Args) -> bool {
+    origin(args) == Some(Origin::Receiver)
+}
+
 /// Whether there is to be a source of samples: not for the mesh alone.
 pub fn wants_source(args: &Args) -> bool {
-    args.mesh.is_none() || args.file.is_some() || args.rtlsdr
+    origin(args).is_some()
 }
 
 /// The longest --iq-buffer: 10 minutes are 2.9 GB at 2.4 MS/s.
@@ -207,7 +240,7 @@ pub fn db_path(args: &Args, env: impl Fn(&str) -> Option<String>) -> Option<Path
     if args.no_db || args.snapshot.is_some() {
         return None;
     }
-    if args.db.is_some() || !args.rtlsdr {
+    if args.db.is_some() || !receives(args) {
         return args.db.clone();
     }
     Some(data_dir(env)?.join("events.db"))
@@ -251,7 +284,7 @@ fn config_file(
     if none {
         return None;
     }
-    if named.is_some() || !args.rtlsdr || args.snapshot.is_some() {
+    if named.is_some() || !receives(args) || args.snapshot.is_some() {
         return named.clone();
     }
     let set = |name: &str| {
@@ -338,7 +371,7 @@ pub fn open_source(args: &Args, paced: bool) -> Result<Box<dyn Source>, String> 
     if sample_rate == 0 {
         return Err("the sample rate must be above zero".into());
     }
-    if args.rtlsdr {
+    if receives(args) {
         let config = RtlConfig {
             sample_rate,
             center_hz: args.center,
@@ -471,7 +504,7 @@ mod tests {
     #[test]
     fn a_recording_or_the_generator_is_kept_only_when_asked() {
         let home = [("HOME", "/home/dmw")];
-        assert_eq!(db_path(&args(&[]), env(&home)), None);
+        assert_eq!(db_path(&args(&["--demo"]), env(&home)), None);
         assert_eq!(db_path(&args(&["capture.cu8"]), env(&home)), None);
         assert_eq!(
             db_path(&args(&["capture.cu8", "--db", "x.db"]), env(&home)),
@@ -487,7 +520,8 @@ mod tests {
     fn the_channels_file_is_the_users_config_for_a_receiver_or_the_one_named() {
         let home = [("HOME", "/home/u")];
         let path = |list: &[&str]| channels_path(&args(list), env(&home));
-        assert_eq!(path(&[]), None);
+        assert_eq!(path(&["--demo"]), None);
+        assert_eq!(path(&[]), path(&["--rtlsdr"]));
         assert_eq!(path(&["x.cu8"]), None);
         assert_eq!(
             path(&["--rtlsdr"]),
@@ -518,7 +552,8 @@ mod tests {
     fn the_alerts_file_is_the_users_config_for_a_receiver_or_the_one_named() {
         let home = [("HOME", "/home/u")];
         let path = |list: &[&str]| alerts_path(&args(list), env(&home));
-        assert_eq!(path(&[]), None);
+        assert_eq!(path(&["--demo"]), None);
+        assert_eq!(path(&[]), path(&["--rtlsdr"]));
         assert_eq!(path(&["x.cu8"]), None);
         assert_eq!(
             path(&["--rtlsdr"]),
@@ -609,8 +644,39 @@ mod tests {
     }
 
     #[test]
-    fn without_a_file_runs_the_generator_with_the_defaults() {
-        let source = open_source(&args(&[]), true).unwrap();
+    fn without_arguments_the_receiver_is_opened_as_with_rtlsdr() {
+        let from = |list: &[&str]| origin(&args(list));
+        assert_eq!(from(&[]), Some(Origin::Receiver));
+        assert_eq!(from(&["--rtlsdr"]), Some(Origin::Receiver));
+        assert_eq!(
+            from(&["--center", "100M", "--gain", "1"]),
+            Some(Origin::Receiver)
+        );
+        assert_eq!(from(&["--demo"]), Some(Origin::Generator));
+        assert_eq!(from(&["x.cu8"]), Some(Origin::Recording));
+        // The mesh alone opens none.
+        assert_eq!(from(&["--mesh"]), None);
+        assert_eq!(from(&["--mesh", "--rtlsdr"]), Some(Origin::Receiver));
+        assert_eq!(from(&["--mesh", "--demo"]), Some(Origin::Generator));
+        assert_eq!(from(&["--mesh", "x.cu8"]), Some(Origin::Recording));
+        // Its events are kept like those of --rtlsdr.
+        let home = [("HOME", "/home/dmw")];
+        assert_eq!(
+            db_path(&args(&[]), env(&home)),
+            db_path(&args(&["--rtlsdr"]), env(&home))
+        );
+        let refused = |list: &[&str]| {
+            Args::try_parse_from(std::iter::once("sdr-viewer").chain(list.iter().copied())).is_err()
+        };
+        assert!(refused(&["--demo", "x.cu8"]));
+        assert!(refused(&["--demo", "--rtlsdr"]));
+        assert!(refused(&["--demo", "--gain", "30"]));
+        assert!(refused(&["x.cu8", "--gain", "30"]));
+    }
+
+    #[test]
+    fn the_demo_runs_the_generator_with_the_defaults() {
+        let source = open_source(&args(&["--demo"]), true).unwrap();
         let info = source.info();
         assert_eq!(info.description, "generator");
         assert_eq!(info.sample_rate, 2_400_000);
@@ -619,7 +685,11 @@ mod tests {
 
     #[test]
     fn rate_and_centre_accept_suffixes() {
-        let source = open_source(&args(&["--rate", "1M", "--center", "144.8M"]), true).unwrap();
+        let source = open_source(
+            &args(&["--demo", "--rate", "1M", "--center", "144.8M"]),
+            true,
+        )
+        .unwrap();
         assert_eq!(source.info().sample_rate, 1_000_000);
         assert_eq!(source.info().center_hz, 144_800_000.0);
     }
@@ -691,7 +761,7 @@ mod tests {
         assert_eq!((named.aprs_hz, named.window_hz), (144.39e6, 315e6));
         assert!(parse(&["--rtl433", "315M", "--no-rtl433"]).is_err());
         assert!(parse(&["--rtlsdr", "x.cu8"]).is_err());
-        assert!(parse(&["--gain", "30"]).is_err());
+        assert!(parse(&["--gain", "loud"]).is_err());
         assert_eq!(args(&["--rtlsdr", "--gain", "29.7"]).gain, Some(29.7));
         assert_eq!(args(&["--snapshot", "160x45"]).snapshot, Some((160, 45)));
         assert!(open_source(&args(&["--rate", "0"]), true).is_err());

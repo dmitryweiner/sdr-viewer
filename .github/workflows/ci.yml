@@ -56,7 +56,7 @@ jobs:
           sdr-viewer --version
           udevadm verify /usr/lib/udev/rules.d/60-sdr-viewer.rules
           modprobe --showconfig | grep -x 'blacklist dvb_usb_rtl28xxu'
-          sdr-viewer --snapshot 100x30 --screen 8 --secs 12 | tee snapshot.txt | tail -4
+          sdr-viewer --demo --snapshot 100x30 --screen 8 --secs 12 | tee snapshot.txt | tail -4
           grep -q 'Generic-Remote' snapshot.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -86,10 +86,11 @@ jobs:
           mkdir unpacked
           tar -xzf "$ARCHIVE" -C unpacked --strip-components 1
           unpacked/sdr-viewer --version
-          unpacked/sdr-viewer --snapshot 100x30 --screen 8 --secs 12 | tee snapshot.txt | tail -4
+          unpacked/sdr-viewer --demo --snapshot 100x30 --screen 8 --secs 12 | tee snapshot.txt | tail -4
           grep -q 'Generic-Remote' snapshot.txt
-          # No receiver there: said so, in a Mac's words.
-          if unpacked/sdr-viewer --rtlsdr --snapshot 80x24 2> told.txt; then exit 1; fi
+          # No receiver there: said so, in a Mac's words, and no demo in
+          # its place.
+          if unpacked/sdr-viewer --snapshot 80x24 2> told.txt; then exit 1; fi
           cat told.txt
           grep -q 'none is connected (is it plugged in?' told.txt
       - uses: actions/upload-artifact@v4

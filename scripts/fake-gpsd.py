@@ -6,7 +6,7 @@ time the clock's, or --ahead SECS ahead of it (as if this machine's
 clock were behind) — or, with --no-fix, the time alone. Python 3 alone.
 
     scripts/fake-gpsd.py [--port 2948] [--at 40.74,-73.99] [--ahead 0] [--no-fix]
-    cargo run --release -- --gps localhost:2948 --center 1090M
+    cargo run --release -- --demo --gps localhost:2948 --center 1090M
     scripts/fake-gpsd.py --ahead 691200    # a clock eight days behind
 
 The generator's aircraft (DEMO1, at 1090 MHz) is over 40.75 N 73.98 W,

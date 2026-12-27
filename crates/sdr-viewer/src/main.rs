@@ -417,7 +417,7 @@ impl Reception {
         let worker = {
             let dir = cli::iq_dir(args, |name| std::env::var(name).ok());
             let updates = updates_tx.clone();
-            let clock = args.rtlsdr.then_some(started);
+            let clock = cli::receives(args).then_some(started);
             std::thread::spawn(move || {
                 jobs::run(jobs_rx, (dir.as_deref(), record_limit), clock, |update| {
                     let _ = updates.send(update);

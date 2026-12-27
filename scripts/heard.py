@@ -8,8 +8,8 @@ so on the device too; nothing is played there.
 
     scripts/heard.py [--secs 6] [--keys l] [--tones 400,1100] [--keep FILE]
                      [--bin PATH] [--no-build] -- APP-ARGS
-    scripts/heard.py --tones 400,1100,2900,7300 -- --center 99.6M
-    scripts/heard.py --secs 6 -- --center 166.35M   # the demo's pager
+    scripts/heard.py --tones 400,1100,2900,7300 -- --demo --center 99.6M
+    scripts/heard.py --secs 6 -- --demo --center 166.35M   # the demo's pager
     scripts/heard.py --bin ./sdr-viewer -- fm-101-g1.cu8 --center 101M --loop
 """
 import argparse

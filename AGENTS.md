@@ -61,9 +61,14 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
 
 - `./scripts/check.sh` — `fmt --check` + `clippy -D warnings` + tests, the
   same as CI. Must pass before any work is called done.
-- `cargo run --release [-- FILE --rate 2.4M --center 433.92M --loop]` — the
-  app; without a file the demo generator runs.
-- `cargo run --release -- --rtlsdr --center 433.92M [--gain 30] [--rate 2.4M]`
+- **Without arguments the app opens the receiver** (the user's word,
+  2026-12-27) and keeps what it hears in the user's own files; `--demo`
+  is the generator, never run unasked. What this file measured or
+  checked "with the generator" before that date had no `--demo`, and the
+  builds of then (those on the device) do not know it.
+- `cargo run --release -- --demo` or `-- FILE --rate 2.4M --center 433.92M [--loop]` —
+  the app on the generator, or playing a recording.
+- `cargo run --release -- [--rtlsdr] --center 433.92M [--gain 30] [--rate 2.4M]`
   — receive from an RTL-SDR. Events go to
   `~/.local/share/sdr-viewer/events.db` (`--db FILE` elsewhere, and for a
   recording or the generator too; `--no-db` nowhere). The channels made
@@ -80,7 +85,7 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
 - With any source: `--iq-buffer SECS` (30; 0 = none) is the IQ ring in
   memory, `--iq-dir DIR` (default `~/.local/share/sdr-viewer/iq`) is where
   `r` in the log saves an event's samples as SigMF.
-- `cargo run --release -- [FILE … | --rtlsdr …] --snapshot 160x45 [--secs 10]`
+- `cargo run --release -- [FILE … | --demo | --rtlsdr …] --snapshot 160x45 [--secs 10]`
   — no terminal: analyses the start of the stream (unpaced for files and
   the generator), prints the spectrum screen as text, the max-hold
   peaks and the detector's events. The way to look at a recording, at the air, or at the picture from
@@ -92,7 +97,7 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
 - `cargo test --release -p sdr-core -p sdr-dsp -- --ignored --nocapture
   bench_` — cost of the generator, of the IQ ring and of the
   downconverter of an alert's recording per sample.
-- `cargo run --release -- [--rtlsdr …] --sweep 430M-440M` — the panorama
+- `cargo run --release -- [--demo | --rtlsdr …] --sweep 430M-440M` — the panorama
   (screen 7) sweeping that range from the start; `--snapshot 160x45
   --screen 7 --secs 10` prints it after the seconds (a range by
   `--sweep`, or the band around `--center`), and its max hold's peaks
@@ -255,8 +260,8 @@ the SigMF test did, and the raise to 0.1.1 broke it.
   its length, its level every 100 ms (the squelch is 0.00) and the
   tones asked for. Python 3 with numpy, so on the device too, where
   nothing is then played. The generator's station: `--tones
-  400,1100,2900,7300 -- --center 99.6M` (WFM; 0.17, 0.13, 0.075, 0.022);
-  its pager: `--secs 6 -- --center 166.35M` (NFM: silence, 1.7 s of the
+  400,1100,2900,7300 -- --demo --center 99.6M` (WFM; 0.17, 0.13, 0.075, 0.022);
+  its pager: `--secs 6 -- --demo --center 166.35M` (NFM: silence, 1.7 s of the
   page from 1.5 s, silence).
 - `scripts/fake-gpsd.py [--port 2948] [--at LAT,LON] [--ahead SECS]
   [--no-fix]` — a stand-in `gpsd` for checks without a GPS: a TPV and a
@@ -586,8 +591,9 @@ a crate is added in the phase that needs it):
 - `sdr-rtl` — `RtlSource`: the RTL-SDR through `rtl-sdr-rs` (pure Rust on
   `nusb`), queued transfers, gain along the tuner's own steps, retuning;
   samples of a driver's generation before the latest change are let go;
-  `OpenError`: none connected, in use, not permitted, or the driver's
-  words.
+  `OpenError`: none connected, in use, not permitted, on a port of 12
+  Mbit/s or less (not opened there: on the uConsole that resets the
+  hub), or the driver's words.
 - `sdr-mesh` — `meshtasticd`'s TCP API: `proto` (Meshtastic's protobuf
   files of `proto/`, tag v2.7.26, compiled by `build.rs` with `protox`
   and `prost-build`, no `protoc`), `frame` (0x94 0xC3 + length;

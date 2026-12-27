@@ -18,6 +18,11 @@ pub fn no_receiver(system: System, why: &OpenError) -> String {
             "is another program receiving with it, or the kernel's DVB driver \
              holding it? `sudo modprobe -r dvb_usb_rtl28xxu` lets it go"
         }
+        (OpenError::Slow, System::Mac) => "try another port, or without the hub",
+        (OpenError::Slow, System::Linux) => {
+            "try another port, or without the hub; on the uConsole \
+             scripts/sdr-viewer-rx.sh switches its hub"
+        }
         (OpenError::Denied, System::Linux) => {
             "a udev rule lets a user open it: see the README's Install"
         }
@@ -25,7 +30,11 @@ pub fn no_receiver(system: System, why: &OpenError) -> String {
             return format!("cannot open the RTL-SDR: {why}");
         }
     };
-    format!("cannot open the RTL-SDR: {why} ({hint})")
+    let demo = match why {
+        OpenError::Absent => "; --demo runs without one",
+        _ => "",
+    };
+    format!("cannot open the RTL-SDR: {why} ({hint}){demo}")
 }
 
 /// How to get a player of sound.
@@ -55,13 +64,34 @@ mod tests {
         assert_eq!(
             no_receiver(System::Mac, &OpenError::Absent),
             "cannot open the RTL-SDR: none is connected \
-             (is it plugged in? `ioreg -p IOUSB` lists what is on USB)"
+             (is it plugged in? `ioreg -p IOUSB` lists what is on USB); --demo runs without one"
         );
         assert_eq!(
             no_receiver(System::Linux, &OpenError::Absent),
             "cannot open the RTL-SDR: none is connected \
-             (is it powered and on the bus? `lsusb` lists it as 0bda:2838)"
+             (is it powered and on the bus? `lsusb` lists it as 0bda:2838); --demo runs without one"
         );
+    }
+
+    #[test]
+    fn a_receiver_on_a_slow_port_is_told_what_to_do_where_it_is() {
+        let mac = no_receiver(System::Mac, &OpenError::Slow);
+        assert!(
+            mac.contains("too slow for its samples (try another port"),
+            "{mac}"
+        );
+        assert!(!mac.contains("uConsole"), "{mac}");
+        let linux = no_receiver(System::Linux, &OpenError::Slow);
+        assert!(linux.contains("sdr-viewer-rx.sh"), "{linux}");
+    }
+
+    #[test]
+    fn without_a_receiver_the_demo_is_offered() {
+        for system in [System::Mac, System::Linux] {
+            let told = no_receiver(system, &OpenError::Absent);
+            assert!(told.ends_with("; --demo runs without one"), "{told}");
+        }
+        assert!(!no_receiver(System::Mac, &OpenError::Busy).contains("--demo"));
     }
 
     #[test]
