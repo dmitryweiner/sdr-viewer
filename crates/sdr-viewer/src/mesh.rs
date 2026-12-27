@@ -10,14 +10,14 @@ use std::sync::mpsc::SyncSender;
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
 
-use sdr_core::SourceInfo;
+use sdr_core::{SourceInfo, System};
 use sdr_mesh::client::{self, Timing};
 use sdr_mesh::update::{BROADCAST, Content, MeshUpdate, Packet, Sent};
 use sdr_store::mesh::MeshHistory;
 use sdr_tui::mesh::{History, Link, MeshView};
 use sdr_tui::{App, Screen, SourceState, ui};
 
-use crate::platform::System;
+use crate::platform::start_meshtasticd;
 use crate::reader::Update;
 
 const MAX_PACKETS: usize = 40;
@@ -67,7 +67,7 @@ pub fn starter(
         .filter(|script| exists(script));
     match script {
         Some(script) => Some(format!("sudo {} on", script.display())),
-        None => system.start_meshtasticd().map(String::from),
+        None => start_meshtasticd(system).map(String::from),
     }
 }
 

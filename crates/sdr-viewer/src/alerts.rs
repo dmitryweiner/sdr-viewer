@@ -9,10 +9,10 @@ use std::process::Stdio;
 use std::sync::mpsc::{Sender, SyncSender, channel};
 use std::thread::JoinHandle;
 
+use sdr_core::System;
 use sdr_store::alerts::AlertsFile;
 use sdr_tui::alerts::Change;
 
-use crate::platform::System;
 use crate::player::{self, Choice};
 use crate::reader::Update;
 use crate::writer;

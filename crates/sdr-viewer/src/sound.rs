@@ -11,10 +11,9 @@ use std::sync::mpsc::{
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use sdr_core::{Iq, SourceInfo};
+use sdr_core::{Iq, SourceInfo, System};
 use sdr_decode::listen::{Listen, Listener, SOUND_RATE};
 
-use crate::platform::System;
 use crate::player;
 use crate::reader::Update;
 

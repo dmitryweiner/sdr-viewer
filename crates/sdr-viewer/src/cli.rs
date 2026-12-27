@@ -9,12 +9,12 @@ use sdr_core::file::{FileSource, SampleFormat};
 use sdr_core::generator::{Generator, GeneratorConfig};
 use sdr_core::pace::{Paced, SystemClock};
 use sdr_core::units::parse_hz;
-use sdr_core::{Source, SourceInfo};
+use sdr_core::{Source, SourceInfo, System};
 use sdr_decode::bridge::Frequencies;
 use sdr_rtl::{RtlConfig, RtlSource};
 use sdr_tui::Screen;
 
-use crate::platform::System;
+use crate::platform::no_receiver;
 
 #[derive(Debug, Parser)]
 #[command(version, about)]
@@ -347,7 +347,7 @@ pub fn open_source(args: &Args, paced: bool) -> Result<Box<dyn Source>, String> 
         // The hardware paces itself.
         return match RtlSource::open(&config) {
             Ok(source) => Ok(Box::new(source)),
-            Err(err) => Err(System::here().no_receiver(&err)),
+            Err(err) => Err(no_receiver(System::here(), &err)),
         };
     }
     let source: Box<dyn Source> = match &args.file {

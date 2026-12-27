@@ -16,9 +16,6 @@ use crate::{Message, rtl433};
 /// The program, found on the `PATH`.
 pub const PROGRAM: &str = "multimon-ng";
 
-/// What is told when it is not installed.
-pub const MISSING: &str = "multimon-ng is not installed: sudo apt install multimon-ng";
-
 /// The model its messages are of.
 pub const MODEL: &str = "POCSAG";
 

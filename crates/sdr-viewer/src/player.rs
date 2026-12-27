@@ -5,7 +5,9 @@
 use std::io;
 use std::process::{Child, Command, Stdio};
 
-use crate::platform::System;
+use sdr_core::System;
+
+use crate::platform::player_hint;
 
 /// A player: its program and its arguments.
 pub type Choice<'a> = (&'static str, &'a [&'a str]);
@@ -34,7 +36,7 @@ pub fn start(
     Err(format!(
         "no player is installed, neither {}: {}",
         names.join(" nor "),
-        system.player_hint()
+        player_hint(system)
     ))
 }
 

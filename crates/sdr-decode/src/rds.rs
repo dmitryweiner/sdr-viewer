@@ -21,9 +21,6 @@ use crate::{Device, Message, rtl433};
 /// The program, found on the `PATH`.
 pub const PROGRAM: &str = "redsea";
 
-/// What is told when it is not installed.
-pub const MISSING: &str = "redsea is not installed: build it from github.com/windytan/redsea";
-
 /// The model its messages are of.
 pub const MODEL: &str = "RDS";
 

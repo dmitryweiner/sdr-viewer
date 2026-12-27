@@ -1707,7 +1707,8 @@ mod tests {
             "{text}"
         );
         // AIS-catcher's why is its own.
-        app.decoders.link = Link::Stopped(sdr_decode::ais::MISSING.into());
+        let missing = sdr_decode::bridge::Decoder::Ais.missing(sdr_core::System::here());
+        app.decoders.link = Link::Stopped(missing.into());
         let text = render_text(&app, 160, 24);
         assert!(text.contains("\n AIS-catcher is not installed"), "{text}");
         app.decoders.link = Link::Off;
