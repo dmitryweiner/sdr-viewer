@@ -12,6 +12,7 @@ pub mod rate;
 pub mod rds;
 pub mod ring;
 mod rng;
+pub mod rs41;
 pub mod source;
 pub mod units;
 

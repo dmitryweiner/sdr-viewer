@@ -169,6 +169,12 @@ pub struct Args {
     #[arg(long, value_name = "FREQ", value_parser = parse_hz_arg, default_value = "144.8M")]
     pub aprs: f64,
 
+    /// The radiosonde's channel: while the band holds it, rs41mod (when
+    /// installed) decodes an RS41 there. Each weather station's sondes
+    /// have a frequency of their own in 400.15–406 MHz.
+    #[arg(long, value_name = "FREQ", value_parser = parse_hz_arg, default_value = "405.3M")]
+    pub sonde: f64,
+
     /// Where rtl_433's window is while the band holds it, until d moves
     /// it; elsewhere in the band's middle. 433.92M in Europe; 315M or
     /// 915M for North America's sensors.
@@ -187,6 +193,7 @@ pub fn frequencies(args: &Args) -> Frequencies {
     Frequencies {
         aprs_hz: args.aprs,
         pager_hz: args.pocsag,
+        sonde_hz: args.sonde,
         window_hz: args.rtl433,
     }
 }
@@ -785,6 +792,7 @@ mod tests {
         assert_eq!(frequencies(&args(&[])), Frequencies::default());
         let american = args(&["--aprs", "144.39M", "--rtl433", "315M"]);
         let named = frequencies(&american);
+        assert_eq!(args(&["--sonde", "402.7M"]).sonde, 402.7e6);
         assert_eq!((named.aprs_hz, named.window_hz), (144.39e6, 315e6));
         assert!(parse(&["--rtl433", "315M", "--no-rtl433"]).is_err());
         assert!(parse(&["--rtlsdr", "x.cu8"]).is_err());

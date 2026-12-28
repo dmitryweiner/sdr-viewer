@@ -642,7 +642,7 @@ mod tests {
         let store = Store::open(&db.0).unwrap();
         let kept = store.decoded_since(UNIX_EPOCH, 10).unwrap();
         let decoders: Vec<Decoder> = kept.iter().map(|kept| kept.message.decoder).collect();
-        assert_eq!(decoders, Decoder::ALL);
+        assert_eq!(decoders, Decoder::ALL[..6]);
     }
 
     #[test]

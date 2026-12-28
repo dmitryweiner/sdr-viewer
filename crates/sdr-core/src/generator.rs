@@ -7,7 +7,7 @@ use num_complex::Complex64;
 
 use crate::rng::SplitMix64;
 use crate::source::{Iq, Source, SourceError, SourceInfo};
-use crate::{pocsag, rds};
+use crate::{pocsag, rds, rs41};
 
 /// A carrier at an absolute frequency, optionally switched on and off.
 #[derive(Debug, Clone, PartialEq)]
@@ -95,6 +95,38 @@ impl Fm {
         }
     }
 
+    /// The demo's radiosonde, sending all the time: ±2.4 kHz, a frame a
+    /// second.
+    pub fn rs41_demo(freq_hz: f64, level_dbfs: f32) -> Self {
+        // A degree of longitude there, metres.
+        const DEGREE_M: f64 = 84_400.0;
+        let (_, east, up) = DEMO_SONDE.velocity;
+        let frames: Vec<_> = (0..DEMO_FLIGHT_S)
+            .map(|second| {
+                let flown = f64::from(second);
+                rs41::frame(&rs41::Sonde {
+                    number: DEMO_SONDE.number + second,
+                    longitude: DEMO_SONDE.longitude + east * flown / DEGREE_M,
+                    altitude_m: DEMO_SONDE.altitude_m + up * flown,
+                    gps: (
+                        DEMO_SONDE.gps.0,
+                        DEMO_SONDE.gps.1 + 1_000 * u32::from(second),
+                    ),
+                    ..DEMO_SONDE
+                })
+            })
+            .collect();
+        Fm {
+            freq_hz,
+            level_dbfs,
+            first_s: 0.0,
+            period_s: f64::from(DEMO_FLIGHT_S),
+            sound: rs41::sound(&frames),
+            sound_rate: rs41::BAUD,
+            deviation_hz: 2_400.0,
+        }
+    }
+
     /// A broadcast station sending RDS, all the time: ±75 kHz, its MPX
     /// one cycle of its groups, looped.
     pub fn rds(freq_hz: f64, level_dbfs: f32, mpx: Vec<f32>) -> Self {
@@ -109,6 +141,21 @@ impl Fm {
         }
     }
 }
+
+/// The demo's radiosonde as its loop of `DEMO_FLIGHT_S` begins: 12 km
+/// over New York, climbing 5 m/s in a wind of 20 m/s from the west.
+pub const DEMO_SONDE: rs41::Sonde = rs41::Sonde {
+    serial: "SDR00001",
+    number: 3_000,
+    latitude: 40.78,
+    longitude: -73.95,
+    altitude_m: 12_000.0,
+    velocity: (0.0, 20.0, 5.0),
+    gps: (2_450, 43_200_000),
+};
+
+/// The seconds of its flight, a frame each, before they come round.
+const DEMO_FLIGHT_S: u16 = 20;
 
 /// The demo pager's address and text.
 pub const DEMO_PAGER: (u32, &str) = (1_234_567, "sdr-viewer demo page");
@@ -266,7 +313,7 @@ impl GeneratorConfig {
     /// remote pressed every 7 s within the window `rtl_433` hears; tuned
     /// to 1090 MHz, an aircraft; tuned to 144.8 MHz, an APRS station
     /// beaconing every 10 s; tuned to 166.35 MHz, a pager paged every
-    /// 10 s from 1.5 s; tuned to 100 MHz, two broadcast stations sending
+    /// 10 s from 1.5 s; tuned to 405.3 MHz, a radiosonde; tuned to 100 MHz, two broadcast stations sending
     /// RDS.
     pub fn demo() -> Self {
         GeneratorConfig {
@@ -295,6 +342,7 @@ impl GeneratorConfig {
             fm: [
                 Fm::aprs_demo(144.8e6, -40.0, 2.5, 10.0),
                 Fm::pocsag_demo(166.35e6, -40.0, 1.5, 10.0),
+                Fm::rs41_demo(405.3e6, -40.0),
             ]
             .into_iter()
             .chain(

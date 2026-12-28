@@ -21,6 +21,8 @@ pub enum Kind {
     Ship,
     /// An APRS station.
     Station,
+    /// A radiosonde.
+    Balloon,
     Other,
 }
 

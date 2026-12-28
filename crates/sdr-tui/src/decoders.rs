@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sdr_decode::bridge::{Decoder, DecoderUpdate};
-use sdr_decode::{Device, Message, adsb, ais, aprs, rds};
+use sdr_decode::{Device, Message, rds};
 use sdr_gps::Place;
 
 use crate::axis::TimeAxis;
@@ -320,10 +320,11 @@ impl DecodersView {
                         .iter()
                         .find_map(|name| named(name))
                         .unwrap_or_else(|| row.name()),
-                    kind: match row.device.model.as_str() {
-                        adsb::MODEL => Kind::Aircraft,
-                        ais::MODEL => Kind::Ship,
-                        aprs::MODEL => Kind::Station,
+                    kind: match row.decoder() {
+                        Decoder::Adsb => Kind::Aircraft,
+                        Decoder::Ais => Kind::Ship,
+                        Decoder::Aprs => Kind::Station,
+                        Decoder::Sonde => Kind::Balloon,
                         _ => Kind::Other,
                     },
                     fresh: self.now().saturating_sub(row.last_heard) <= FRESH_S,
@@ -571,7 +572,17 @@ fn place_of(fields: &[(String, String)]) -> Option<Place> {
 /// A field as a summary tells it; None for one it leaves out.
 fn part(name: &str, value: &str) -> Option<String> {
     // In the feed alone: how it came, and what sent it.
-    if ["mic", "path", "system", "function", "baud"].contains(&name) {
+    if [
+        "mic",
+        "path",
+        "system",
+        "function",
+        "baud",
+        "satellites",
+        "frame",
+    ]
+    .contains(&name)
+    {
         return None;
     }
     if name == "battery_ok" {
@@ -1130,6 +1141,27 @@ pub(crate) mod tests {
         assert_eq!(
             summary(&said),
             "66.7 km/h  88°  37 m  test car  32.81667°  34.98333°"
+        );
+    }
+
+    #[test]
+    fn a_radiosonde_is_summed_up_by_its_height_climb_drift_and_weather() {
+        let fields = [
+            ("altitude_m", "14373"),
+            ("climb_m_s", "6"),
+            ("drift_km_h", "37"),
+            ("drift_deg", "49"),
+            ("temperature_C", "-51.5"),
+            ("humidity", "1"),
+            ("latitude", "46.02"),
+            ("longitude", "16.36"),
+            ("satellites", "8"),
+            ("frame", "3231"),
+        ];
+        let sonde = message("RS41", "L1830070", 1.0, &fields);
+        assert_eq!(
+            summary(&sonde.fields),
+            "14373 m  6 m/s  37 km/h  49°  -51.5°C  1%  46.02°  16.36°"
         );
     }
 
