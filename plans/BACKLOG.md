@@ -25,6 +25,11 @@ like the others.
   visible. The novelty detector's `heard` table (5 kHz cells, 10-minute
   buckets, a week) is close to what it needs.
 
+## Windows, not done
+
+- **RDS on Windows**: redsea has no build for it; MSYS2 may make one.
+- **A signed program, or an installer**: SmartScreen asks once now.
+
 ## Ideas of section 6 not built
 
 Built: 1 novelty, 2 alerts, 3 recording on an event, 4 the panorama,

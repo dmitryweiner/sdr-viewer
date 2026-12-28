@@ -31,7 +31,11 @@ same day. Not told yet: what the app does when the receiver is pulled
 out, or the Mac sleeps, while it receives. **On a Linux computer**
 (2026-12-27; [plans/2026-12-27-linux.md](plans/2026-12-27-linux.md)):
 PR #70, tried by the user on their netbook
-and merged the same day. **`v1.0.0` released** at the user's word
+and merged the same day. **On Windows** (2026-12-28, the user's ask;
+[plans/2026-12-28-windows.md](plans/2026-12-28-windows.md)): PR #73,
+checked on GitHub's Windows — the interface in its console, the four
+decoders, the sound through a virtual card — and not yet with a receiver:
+the user will try it on their Windows computer before the merge. **`v1.0.0` released** at the user's word
 (2026-12-27; <https://github.com/dmitryweiner/sdr-viewer/releases/tag/v1.0.0>),
 with everything above, both `.deb`s and the Mac's archive. `v0.1.2` was released the
 same day at the user's word, with both `.deb`s and no archive for a Mac:
@@ -164,14 +168,19 @@ on a native runner, the tests and a static `…-unknown-linux-musl` release
 build, its `.deb` (`scripts/deb.sh`), installed there with what it
 recommends from Ubuntu's archive and run (the rule through `udevadm
 verify`, no blacklist, the generator's
-remote decoded by Ubuntu's `rtl_433`). Artifacts: `sdr-viewer-aarch64` —
+remote decoded by Ubuntu's `rtl_433`). On Windows (x86-64, MSVC, the C runtime in the binary)
+`check.sh` in Git Bash, the zip (`scripts/windows-archive.sh`), the app
+out of it with the decoders of `decoders.ps1`; and `windows-sound`, with
+a virtual sound card, which a release does not wait for: the tone, and
+direwolf, which needs a sound output to start. Artifacts: `sdr-viewer-aarch64` —
 the binary for the device —, `sdr-viewer-x86_64`, `sdr-viewer-deb-arm64`,
-`sdr-viewer-deb-amd64` and `sdr-viewer-macos-arm64`. A branch without a pull request gets no run:
+`sdr-viewer-deb-amd64`, `sdr-viewer-macos-arm64` and
+`sdr-viewer-windows-x64`. A branch without a pull request gets no run:
 open a draft one to get a binary.
 
 A release: the crate's version (`[workspace.package]` in `Cargo.toml`)
 is the release's; push the tag `vX.Y.Z` of it on `main`, and CI makes
-the GitHub release with both packages (`version.sh` refuses a tag that
+the GitHub release with both packages and Windows' zip (`version.sh` refuses a tag that
 is not the crate's version). It does not wait for the Mac's archive (the
 user's word, 2026-12-27): `release-mac` adds that when the `mac` job has
 made it; GitHub is often short of Macs and gives the job up after 15
@@ -196,6 +205,14 @@ the SigMF test did, and the raise to 0.1.1 broke it.
 - `scripts/mac-archive.sh` — the Mac's archive of the release build
   (`target/mac/sdr-viewer_VERSION_macos-arm64.tar.gz`): the binary
   stripped, its ad hoc signature proved, `decoders.sh`, README, LICENSE.
+- `scripts/windows-archive.sh` — Windows' archive of the release build
+  made there (`target/windows/sdr-viewer_VERSION_windows-x64.zip`), in
+  Git Bash with 7-Zip: the program, `decoders.ps1`, README, LICENSE;
+  fails when the C runtime is not in the program.
+- `scripts/decoders.ps1 [-Dir DIR] [rtl_433|AIS-catcher|direwolf|multimon-ng]…`
+  — for Windows: the decoders from their own releases, pinned by version
+  and SHA-256, into `decoders\` beside itself, where the app looks before
+  the `PATH`. In the zip. No `pwsh` on the Mac: CI's jobs run it.
 - `scripts/version.sh` — the version of a package of this commit, for
   both of them.
 - `scripts/decoders.sh [--prefix DIR] [redsea|multimon-ng|AIS-catcher]…`
@@ -206,6 +223,9 @@ the SigMF test did, and the raise to 0.1.1 broke it.
   with apt's packages (sudo asks). A new version: raise the tag and
   the commit there, then `PATH=DIR/bin:$PATH cargo test -p sdr-decode --
   --ignored live_`, which CI's job `decoders` does on Ubuntu.
+- A Windows build from the Mac, to see that it compiles: `cargo zigbuild
+  --release --target x86_64-pc-windows-gnu -p sdr-viewer`, half a minute;
+  what is released is CI's.
 - A Linux x86-64 build from the Mac, without waiting for CI: `cargo
   zigbuild --release --target x86_64-unknown-linux-musl -p sdr-viewer`
   (`brew install zig`, `cargo install cargo-zigbuild`; installed
@@ -835,6 +855,9 @@ a crate is added in the phase that needs it):
   `alerts` (read, or make, the alerts file; the thread that carries out
   on it what `!` and `R` changed, one write a change; the tone's WAV and
   its thread, which plays it with the player there is),
+  `speaker` (Windows: the sound card itself — `Queue` between the
+  sound's thread and the card's, tested anywhere, `Sink` its writer's
+  end, `Speaker` with `cpal`),
   `player` (`start`: the first installed of the players named — `aplay`,
   sox's `play` — for the tone and for listening), `platform` (what the
   user is told to do, by the `System`: the receiver that did not open, a
@@ -1016,6 +1039,14 @@ a crate is added in the phase that needs it):
 - On Linux only `dvb_usb_rtl28xxu` is ever detached from the receiver:
   a program that receives holds it as `usbfs`, and the same request
   (USBDEVFS_DISCONNECT) would throw it out.
+- **Windows** (`System::Windows`): `rtl_433` leaves its standard input in
+  text mode there, where a byte 0x1A ends it and 0x0D 0x0A loses one, so
+  the bridge moves the samples clear of both bytes
+  (`rtl433::keep_clear_of_text_mode`); direwolf holds its output back in
+  a pipe and has no `/dev/stdout`, so its log is a file the bridge follows
+  (`bridge::follow`), without the path of a packet. `cpal` is a dependency
+  there alone: on Linux it would need ALSA's shared library. The files are
+  in `%APPDATA%` and `%LOCALAPPDATA%`, by the variables alone, as `XDG_…`.
 - What differs by system is told by a function of `sdr_core::System`
   (`sdr-viewer`'s `platform`, `Decoder::missing`), tested for both
   systems on either; `cfg!(target_os)` is in `System::here()`, and in
@@ -1310,6 +1341,13 @@ measure on the device, the Mac's numbers do not scale.
   mending had the tens without the one and changed nothing: reproduce with
   the program itself, its arguments and the pieces' true size (300 bytes)
   before believing the reason.
+- **A test's path under `/dev/null` can be made on Windows** (`\dev\null`
+  is a directory like any other): what must not be writable is below a
+  file (`Cargo.toml/iq`). A process's status is "exit code" there, "exit
+  status" elsewhere. `.gitattributes` keeps every line end as it is.
+- **PowerShell takes the first bare argument for the first parameter**:
+  `decoders.ps1 direwolf` put everything into a folder `direwolf` until
+  `PositionalBinding = $false`.
 - **zsh**: `"$H:path"` applies a modifier to `$H`; write `"${H}:path"`.
   And `set -- $var` does not split `$var` (`${=var}` does); a loop over
   "FILE FREQ" pairs is a bash script.
