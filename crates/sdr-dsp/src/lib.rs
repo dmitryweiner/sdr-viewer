@@ -4,6 +4,7 @@ pub mod analyzer;
 pub mod average;
 pub mod ddc;
 pub mod period;
+pub mod resample;
 
 pub use analyzer::{Analyzer, AnalyzerConfig};
 pub use average::FrameAverager;

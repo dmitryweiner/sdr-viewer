@@ -321,7 +321,7 @@ impl DecodersView {
                         .find_map(|name| named(name))
                         .unwrap_or_else(|| row.name()),
                     kind: match row.decoder() {
-                        Decoder::Adsb | Decoder::Acars => Kind::Aircraft,
+                        Decoder::Adsb | Decoder::Acars | Decoder::Vdl2 => Kind::Aircraft,
                         Decoder::Ais => Kind::Ship,
                         Decoder::Aprs => Kind::Station,
                         Decoder::Sonde => Kind::Balloon,
@@ -594,6 +594,7 @@ fn part(name: &str, value: &str) -> Option<String> {
     }
     if [
         "flight",
+        "tail",
         "shipname",
         "comment",
         "ps",

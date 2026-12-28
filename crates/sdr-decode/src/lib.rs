@@ -16,6 +16,7 @@ pub mod repeats;
 pub mod rtl433;
 pub mod sonde;
 pub mod timeline;
+pub mod vdl2;
 pub mod window;
 
 use std::time::Duration;

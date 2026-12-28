@@ -14,6 +14,10 @@ const PER_BIT: usize = SOUND_RATE as usize / BAUD;
 /// The bytes of ones before a block, for the receiver to follow.
 const PREKEY: usize = 16;
 
+/// And all the bytes before the block's own: those, two that find its bits,
+/// two that find its bytes, the header's mark.
+pub(crate) const BEFORE: usize = PREKEY + 5;
+
 /// What an aircraft sends.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Block {

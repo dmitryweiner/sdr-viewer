@@ -3,8 +3,9 @@
 The user's ask (2026-12-27), after `v1.0.0`: ACARS, VDL Mode 2, HFDL,
 NAVTEX, Weatherfax, DSC, radiosondes, and more of Mode S than ADS-B.
 
-Status: agreed on 2026-12-28; being built: the radiosonde, ACARS and VDL
-Mode 2.
+Status: agreed and built on 2026-12-28, not merged and not tried on the air
+yet: PR #74 (screen 8 by the decoder), #75 (the radiosonde), #76 (ACARS),
+and VDL Mode 2's, each on the one before.
 
 ## Decisions
 
@@ -78,7 +79,7 @@ The Mac's receiver (R820T) with its antenna, 2026-12-27:
 |---|---|---|
 | ACARS, 11 channels, 130.025–131.850 MHz | 7 min at gain 40, 3 min at gain 30 (16:18–16:28) | no message; no burst on any of the channels in the 3 min recorded. The build reads its own test recording |
 | ACARS again | 30 min at gain 30 (17:19–17:49) | no message |
-| VDL Mode 2, 14 channels, 136.650–136.975 MHz | 20 min at gain 40 (16:29–16:49) | no message; this build of dumpvdl2 was not proved on a recording |
+| VDL Mode 2, 14 channels, 136.650–136.975 MHz | 20 min at gain 40 (16:29–16:49) | no message; the build reads the model burst of its own `test/` (proved on 2026-12-28) |
 | DSC, channel 70 | 30 min at gain 40 (16:49–17:19) | no carrier: the FM noise at 8–20 kHz never fell more than 1.5 dB in 0.1 s; the moments louder at 1.2–2.2 kHz are clicks of interference, without the tones at 1300 and 2100 Hz. intercept's decoder over the recording: no message (it was not proved on a known good one) |
 | Radiosonde, 405.300 MHz | — | the night of 2026-12-28 was not received (the antenna was being changed); again with the new antenna. SondeHub had an RS41-SGP of the station 40179 on that frequency in each of the last 11 flights, 00 and 12 UTC, last heard at 00:32–01:25 and 12:38–13:16; by its climb of 4.7 m/s to 27 km each began some two hours earlier |
 | Mode S, 1090 MHz | 2 min on 2026-12-04 | no frame |
@@ -103,6 +104,31 @@ rtl_sdr -f 405.25M -s 240000 -g 40 - | rs41mod --IQ 0.208333 --lpIQ --ecc2 --crc
 | DSC | backlog: no transmission on the channel in 30 minutes |
 | Mode S | backlog: nothing heard at 1090 MHz; an antenna for it first |
 | HFDL, NAVTEX, Weatherfax | backlog: a receiver and an antenna for short wave first; Weatherfax also a screen for pictures |
+
+## As built
+
+- Proved without the air: `rs41mod`, and the app through it, on rs1729's
+  recordings of real sondes of 2014 and 2015 (temperature too); acarsdec,
+  and the app, on its own recording of real aircraft (5 of 7 messages); the
+  generator's three by the real programs. dumpvdl2 corrects nothing in the
+  generator's burst.
+- A receiver more than some 5 kHz off is not followed at 405 MHz (at 8 kHz
+  nothing is read): `--sonde` then names the frequency the spectrum shows.
+  The error of the user's receivers is not known: look at it first.
+- acarsdec reads a strong aircraft on several channels at once, the wrong
+  one first: the loudest of the copies within 0.2 s is told.
+- VDL2's ten channels, not all fourteen, at 420 kS/s: dumpvdl2 costs a
+  thread a channel. On the Mac screen 8 took 53% of a core with it, 43% with
+  ACARS, 42% with the sonde, 38% with `rtl_433`'s window (the generator,
+  160×45, 12 s). The CM4 and the Atom were not on the network: not measured.
+
+## To do with the new antenna
+
+1. The sonde at 405.6 MHz during a flight (begun about 11:00 and 23:00 UTC),
+   its frequency on the spectrum against 405.300; ACARS at 130.94 MHz and
+   VDL2 at 137.1 MHz, an hour each.
+2. A piece of each into `testdata/`.
+3. The cost on the CM4, and whether its four cores keep up with VDL2.
 
 ## Steps
 

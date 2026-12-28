@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the decoders the system's own archive does not have — redsea
-# (RDS), AIS-catcher (AIS), rs41mod (radiosondes) and acarsdec (ACARS),
-# and for a Mac multimon-ng (POCSAG) — and puts the programs in ~/.local/bin, each at the version the app was tried
+# (RDS), AIS-catcher (AIS), rs41mod (radiosondes), acarsdec (ACARS) and
+# dumpvdl2 (VDL Mode 2), and for a Mac multimon-ng (POCSAG) — and puts the programs in ~/.local/bin, each at the version the app was tried
 # with, checked by its commit. The rest are packages: `brew install
 # rtl_433 direwolf sox`; on Debian and Ubuntu the app's .deb brings them.
 #
@@ -22,12 +22,12 @@ wanted=()
 while (($#)); do
   case $1 in
     --prefix) prefix=${2:?--prefix wants a directory}; shift 2 ;;
-    redsea | multimon-ng | AIS-catcher | rs41mod | acarsdec) wanted+=("$1"); shift ;;
-    *) echo "usage: decoders.sh [--prefix DIR] [redsea|multimon-ng|AIS-catcher|rs41mod|acarsdec]..." >&2; exit 2 ;;
+    redsea | multimon-ng | AIS-catcher | rs41mod | acarsdec | dumpvdl2) wanted+=("$1"); shift ;;
+    *) echo "usage: decoders.sh [--prefix DIR] [redsea|multimon-ng|AIS-catcher|rs41mod|acarsdec|dumpvdl2]..." >&2; exit 2 ;;
   esac
 done
 if ((${#wanted[@]} == 0)); then
-  wanted=(redsea AIS-catcher rs41mod acarsdec)
+  wanted=(redsea AIS-catcher rs41mod acarsdec dumpvdl2)
   # Debian has multimon-ng.
   command -v apt-get > /dev/null || wanted+=(multimon-ng)
 fi
@@ -148,6 +148,23 @@ build_acarsdec() {
     -DALSA=OFF -DMQTT=OFF -DCMAKE_C_STANDARD_LIBRARIES=-lm
   cmake --build "$work/build" --parallel
   put "$work/build/acarsdec" acarsdec
+}
+
+build_dumpvdl2() {
+  need "cmake pkgconf glib" "git gcc cmake pkgconf libglib2.0-dev"
+  build_libacars
+  fetch https://github.com/szpajder/dumpvdl2.git v2.7.0 \
+    686e87f2294ef6275855ba7364bd4bb9a0f8f56a
+  local off=()
+  local option
+  for option in RTLSDR MIRISDR SDRPLAY SDRPLAY3 SOAPYSDR ZMQ ETSY_STATSD SQLITE; do
+    off+=("-D$option=OFF")
+  done
+  PKG_CONFIG_PATH=$work/libacars/lib/pkgconfig \
+    cmake -S "$work/src" -B "$work/build" -DCMAKE_BUILD_TYPE=Release \
+    "${off[@]}" -DCMAKE_C_STANDARD_LIBRARIES=-lm
+  cmake --build "$work/build" --parallel
+  put "$work/build/src/dumpvdl2" dumpvdl2
 }
 
 for decoder in "${wanted[@]}"; do

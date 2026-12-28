@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use sdr_core::{Iq, SourceInfo, System};
 use sdr_dsp::Downconverter;
+use sdr_dsp::resample::Resampler;
 
 use crate::Message;
 use crate::acars::{self, Loudest};
@@ -36,6 +37,7 @@ use crate::repeats::Repeats;
 use crate::rtl433;
 use crate::sonde;
 use crate::timeline::Timeline;
+use crate::vdl2;
 use crate::window;
 
 /// Which decoder hears.
@@ -49,10 +51,11 @@ pub enum Decoder {
     Rds,
     Sonde,
     Acars,
+    Vdl2,
 }
 
 impl Decoder {
-    pub const ALL: [Decoder; 8] = [
+    pub const ALL: [Decoder; 9] = [
         Decoder::Rtl433,
         Decoder::Adsb,
         Decoder::Ais,
@@ -61,6 +64,7 @@ impl Decoder {
         Decoder::Rds,
         Decoder::Sonde,
         Decoder::Acars,
+        Decoder::Vdl2,
     ];
 
     /// The decoder of a `name`, as its messages are kept.
@@ -81,6 +85,7 @@ impl Decoder {
             Decoder::Rds => "RDS",
             Decoder::Sonde => "Radiosonde",
             Decoder::Acars => "ACARS",
+            Decoder::Vdl2 => "VDL2",
         }
     }
 
@@ -95,6 +100,7 @@ impl Decoder {
             Decoder::Pocsag => Some(4),
             Decoder::Sonde => Some(5),
             Decoder::Acars => Some(6),
+            Decoder::Vdl2 => Some(7),
             Decoder::Adsb => None,
         }
     }
@@ -108,6 +114,7 @@ impl Decoder {
             Decoder::Pocsag => pocsag::PROGRAM,
             Decoder::Sonde => sonde::PROGRAM,
             Decoder::Acars => acars::PROGRAM,
+            Decoder::Vdl2 => vdl2::PROGRAM,
             _ => self.name(),
         }
     }
@@ -151,6 +158,10 @@ impl Decoder {
             (Decoder::Acars, System::Windows) => {
                 "acarsdec is not installed: it has no build for Windows"
             }
+            (Decoder::Vdl2, System::Windows) => {
+                "dumpvdl2 is not installed: it has no build for Windows"
+            }
+            (Decoder::Vdl2, _) => "dumpvdl2 is not installed: the app's decoders.sh builds it",
             (Decoder::Acars, _) => "acarsdec is not installed: the app's decoders.sh builds it",
             (Decoder::Sonde, _) => "rs41mod is not installed: the app's decoders.sh builds it",
             (Decoder::Rds, _) => "redsea is not installed: the app's decoders.sh builds it",
@@ -206,7 +217,7 @@ pub struct Feed {
     kept: Vec<Vec<Iq>>,
     dropped: u64,
     /// Whether `rtl_433`, AIS-catcher, direwolf, redsea, multimon-ng,
-    /// rs41mod and acarsdec hear: a band of a decoder that does not is not handed over.
+    /// rs41mod, acarsdec and dumpvdl2 hear: a band of a decoder that does not is not handed over.
     heard: Arc<[AtomicBool; DECODERS]>,
     /// The decoder of the last piece's band: coming to a band nobody
     /// hears is told with an empty piece, so the screen learns why.
@@ -223,7 +234,7 @@ pub struct Inlet {
 }
 
 /// The decoders run as processes, which may be missing.
-const DECODERS: usize = 7;
+const DECODERS: usize = 8;
 
 /// Where the decoders of one channel hear, and where `rtl_433`'s window
 /// is while the band holds it: their region's, or what the user named
@@ -364,7 +375,8 @@ impl Feed {
 
 /// Which decoder a band is for: ADS-B while it is centred on 1090 MHz,
 /// AIS on 162 MHz, APRS, POCSAG and radiosondes on their channels at
-/// `frequencies`, ACARS in the band of its channels,
+/// `frequencies`, ACARS and VDL Mode 2 in the bands of
+/// their channels,
 /// RDS in the FM broadcast band, otherwise `rtl_433`'s window.
 pub fn decoder_of(center_hz: f64, rate: u32, frequencies: &Frequencies) -> Decoder {
     if adsb::hears(center_hz, rate) {
@@ -379,6 +391,8 @@ pub fn decoder_of(center_hz: f64, rate: u32, frequencies: &Frequencies) -> Decod
         Decoder::Sonde
     } else if acars::hears(center_hz, rate) {
         Decoder::Acars
+    } else if vdl2::hears(center_hz, rate) {
+        Decoder::Vdl2
     } else if rds::hears(center_hz, rate) {
         Decoder::Rds
     } else {
@@ -408,6 +422,7 @@ impl Setup {
                 Decoder::Aprs => frequencies.aprs_hz,
                 Decoder::Pocsag => frequencies.pager_hz,
                 Decoder::Sonde => frequencies.sonde_hz,
+                Decoder::Vdl2 => vdl2::CENTER_HZ,
                 // The whole band.
                 Decoder::Acars => piece.center_hz,
                 _ => piece.window_hz,
@@ -431,6 +446,7 @@ impl Setup {
             Decoder::Sonde => {
                 Downconverter::exactly(self.rate, offset, sonde::decimation(self.rate))
             }
+            Decoder::Vdl2 => Downconverter::exactly(self.rate, offset, vdl2::decimation(self.rate)),
             _ => Downconverter::to_rate(self.rate, offset, window::WIDTH_HZ),
         })
     }
@@ -488,6 +504,7 @@ pub fn spawn_decoders(rtl433: bool) -> Spawn {
             Decoder::Pocsag => (pocsag::PROGRAM, true),
             Decoder::Sonde => (sonde::PROGRAM, true),
             Decoder::Acars => (acars::PROGRAM, true),
+            Decoder::Vdl2 => (vdl2::PROGRAM, true),
             Decoder::Rtl433 | Decoder::Adsb => return None,
         };
         let pipe = || if piped { Stdio::piped() } else { Stdio::null() };
@@ -658,6 +675,12 @@ struct Session {
     setup: Setup,
     /// None when the decoder takes the whole band.
     ddc: Option<Downconverter>,
+    /// For dumpvdl2, whose rate no decimation gives; and the narrowed
+    /// samples on their way to it.
+    resampler: Option<Resampler>,
+    narrowed: Vec<Iq>,
+    /// The rate its decoder is given.
+    rate: f64,
     /// For direwolf, redsea and multimon-ng, which take sound: the
     /// channel demodulated.
     sound: Option<Sound>,
@@ -709,7 +732,10 @@ impl Session {
         T: Fn(DecoderUpdate) + Send + 'static,
     {
         let ddc = setup.downconverter();
-        let rate = (ddc.as_ref()).map_or(f64::from(setup.rate), Downconverter::output_rate);
+        let rate = match setup.decoder {
+            Decoder::Vdl2 => f64::from(vdl2::RATE),
+            _ => (ddc.as_ref()).map_or(f64::from(setup.rate), Downconverter::output_rate),
+        };
         let name = setup.decoder.program();
         let failed =
             |what: &str, err: io::Error| NotStarted::Failed(format!("{name}: {what}: {err}"));
@@ -752,6 +778,7 @@ impl Session {
             None if setup.decoder == Decoder::Rds => rds::args(rate),
             None if setup.decoder == Decoder::Pocsag => pocsag::args(),
             None if setup.decoder == Decoder::Sonde => sonde::args(),
+            None if setup.decoder == Decoder::Vdl2 => vdl2::args(),
             None if setup.decoder == Decoder::Acars => acars::args(setup.center_hz, setup.rate),
             None => rtl433::args(setup.window_hz, rate),
         };
@@ -829,6 +856,9 @@ impl Session {
         Ok(Session {
             setup,
             ddc,
+            resampler: (decoder == Decoder::Vdl2).then(vdl2::resampler),
+            narrowed: Vec::new(),
+            rate,
             sound: match decoder {
                 Decoder::Aprs => Some(Sound::Fm(Fm::new(rate, aprs::DEVIATION_HZ))),
                 Decoder::Rds => Some(Sound::Fm(Fm::new(rate, rds::DEVIATION_HZ))),
@@ -848,8 +878,7 @@ impl Session {
 
     /// The rate its decoder is given.
     fn rate(&self) -> f64 {
-        let whole = f64::from(self.setup.rate);
-        (self.ddc.as_ref()).map_or(whole, Downconverter::output_rate)
+        self.rate
     }
 
     /// What its station's visit has read: nothing for another decoder.
@@ -866,9 +895,14 @@ impl Session {
             timeline.mark(self.written, piece.first);
         }
         out.clear();
-        match &mut self.ddc {
-            Some(ddc) => ddc.push(&piece.samples, out),
-            None => out.extend_from_slice(&piece.samples),
+        match (&mut self.ddc, &mut self.resampler) {
+            (Some(ddc), Some(resampler)) => {
+                self.narrowed.clear();
+                ddc.push(&piece.samples, &mut self.narrowed);
+                resampler.push(&self.narrowed, out);
+            }
+            (Some(ddc), None) => ddc.push(&piece.samples, out),
+            (None, _) => out.extend_from_slice(&piece.samples),
         }
         bytes.clear();
         match &mut self.sound {
@@ -1042,6 +1076,7 @@ fn read<T>(
             Decoder::Aprs => packets.read(line, freq_hz).map(|message| (None, message)),
             Decoder::Pocsag => pocsag::parse(line, freq_hz).map(|message| (None, message)),
             Decoder::Sonde => frames.read(line, freq_hz).map(|message| (None, message)),
+            Decoder::Vdl2 => vdl2::parse(line).map(|message| (None, message)),
             _ => rtl433::parse(line),
         };
         let Some((position_s, mut message)) = parsed else {
@@ -1401,6 +1436,7 @@ mod tests {
         assert_eq!(decoder_of(405.6e6, RATE, &usual), Decoder::Sonde);
         assert_eq!(decoder_of(acars::CENTER_HZ, RATE, &usual), Decoder::Acars);
         assert_eq!(decoder_of(125e6, RATE, &usual), Decoder::Rtl433);
+        assert_eq!(decoder_of(136.975e6, RATE, &usual), Decoder::Vdl2);
         assert_eq!(decoder_of(166.35e6, RATE, &named), Decoder::Rtl433);
         assert_eq!(decoder_of(153e6, RATE, &named), Decoder::Pocsag);
         assert_eq!(decoder_of(144.39e6, RATE, &named), Decoder::Aprs);
@@ -2071,6 +2107,46 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
         assert_eq!(page.device.id, Some(DEMO_PAGER.0.to_string()));
         let text = page.fields.iter().find(|(name, _)| name == "message");
         assert_eq!(text.map(|(_, said)| said.as_str()), Some(DEMO_PAGER.1));
+    }
+
+    /// The demo's aircraft through the bridge to the dumpvdl2 installed.
+    #[test]
+    #[ignore = "needs dumpvdl2 installed"]
+    fn live_dumpvdl2_reads_the_demo_s_aircraft() {
+        use sdr_core::Source;
+        use sdr_core::generator::{DEMO_VDL2, Generator, GeneratorConfig};
+
+        let mut generator = Generator::new(GeneratorConfig::demo());
+        generator.tune(vdl2::CENTER_HZ + 300e3).unwrap();
+        let info = generator.info();
+        let (mut feed, inlet) = channel(1_000, Frequencies::default());
+        let mut buf = vec![Iq::new(0.0, 0.0); 16 * 1024];
+        let mut first = 0;
+        // At 1 s, for 30 ms.
+        while first < 2 * u64::from(info.sample_rate) {
+            let n = generator.read(&mut buf).unwrap();
+            assert!(feed.hand(&buf[..n], first, &info, 433.92e6));
+            first += n as u64;
+        }
+        drop(feed);
+        let (told, updates) = mpsc::channel();
+        run(inlet, spawn_decoders(false), move |update| {
+            let _ = told.send(update);
+        });
+        let updates: Vec<DecoderUpdate> = updates.try_iter().collect();
+        let messages = messages(&updates);
+        assert_eq!(messages.len(), 1, "{updates:?}");
+        let told = messages[0];
+        assert_eq!(told.decoder, Decoder::Vdl2);
+        assert_eq!(told.device.id.as_deref(), Some("738de0"));
+        assert_eq!(told.freq_hz, Some(136.975e6));
+        let field = |name: &str| {
+            let found = told.fields.iter().find(|(field, _)| field == name);
+            found.map(|(_, said)| said.as_str())
+        };
+        let (_, _, block) = DEMO_VDL2;
+        assert_eq!(field("tail"), Some(block.tail));
+        assert_eq!(field("message"), Some(block.text));
     }
 
     /// The demo's aircraft through the bridge to the acarsdec installed.
