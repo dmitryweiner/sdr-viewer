@@ -2,8 +2,8 @@
 
 A console app that watches the air through an RTL-SDR receiver and shows
 what a person would otherwise miss: when, where and how often something
-was transmitted. It runs on Linux, on a Mac and on Windows with any
-RTL2832U receiver on USB, and was made for the
+was transmitted. It runs on Linux, on a Mac and on Windows with an
+RTL-SDR on USB ([which ones](#supported-devices)), and was made for the
 [ClockworkPi uConsole](https://www.clockworkpi.com/uconsole) with the
 HackerGadgets AIO V2 board.
 
@@ -48,6 +48,38 @@ and the built-in generator for the rest
 ![The map: an aircraft, an APRS station and the GPS fix over New York](docs/screenshots/map.png)
 
 **`v`, the map** — the sources that told where they are, the GPS fix and the cities: the generator's aircraft and APRS station fly and drive over New York.
+
+## Supported devices
+
+**Receivers**: the USB ones with an RTL2832U chip and a Rafael Micro
+tuner, R820T, R820T2 or R828D — most "RTL-SDR" sticks sold today. They
+hear 24–1766 MHz.
+
+| Receiver | |
+|---|---|
+| RTL2838 stick with an R820T | tried on a Mac and on Linux |
+| HackerGadgets AIO V2, the uConsole's board (R820T) | tried; the app was made on it |
+| RTL-SDR Blog V3, V4, V4 Lite; NooElec's and other sticks with these tuners | the driver knows them, not tried; short waves, which the V3 and V4 can receive, the app does not tune to |
+| sticks with another tuner (E4000, FC0012, FC0013, FC2580) | no |
+| HackRF, Airspy, SDRplay, LimeSDR and other SDRs | not live; [their recordings](#run) play |
+
+**Computers**:
+
+| Computer | How |
+|---|---|
+| ClockworkPi uConsole (CM4) | the `arm64` package; tried |
+| Raspberry Pi and other 64-bit ARM with Linux | the `arm64` package, or its static binary; not tried on others than the uConsole |
+| PC with Linux, x86-64 | the `amd64` package, or its static binary; tried, an Atom N450 netbook is enough |
+| Mac, Apple silicon, macOS 11 or later | the archive; tried |
+| Mac, Intel | from source; not tried |
+| PC with Windows 10 or later, x86-64 | the zip; its decoders and sound are checked, the receiver has not been tried yet |
+| 32-bit systems | no build |
+
+The receiver needs a USB port of 480 Mbit/s (USB 2.0 High Speed).
+
+**Beside them**, when there is one: any GPS that `gpsd` reads, for the
+[distances](#gps), and a Meshtastic radio run by `meshtasticd`, for the
+[pulse](#6-meshtastic).
 
 ## Install
 
@@ -198,9 +230,7 @@ rule, which lets the `plugdev` group open it, or `sudo`.
 
 ### Between releases
 
-Every CI run builds them too — the artifacts `sdr-viewer-macos-arm64`,
-`sdr-viewer-windows-x64`, `sdr-viewer-deb-amd64` and `sdr-viewer-deb-arm64` —, versioned
-`X.Y.Z~git…`: below the release they lead to.
+The newest code is built from the sources, as told above for each system.
 
 ## Run
 
@@ -1097,7 +1127,7 @@ many pieces it took. `--screen 8` waits for `rtl_433` to decode the
 ## Develop
 
 ```sh
-./scripts/check.sh      # fmt + clippy + tests, the same as CI
+./scripts/check.sh      # fmt + clippy + tests, the same as CI on a pull request
 scripts/deb.sh TARGET   # the .deb of a release build (cargo-deb)
 scripts/mac-archive.sh  # the Mac's archive of a release build
 scripts/windows-archive.sh  # Windows' (in Git Bash there)

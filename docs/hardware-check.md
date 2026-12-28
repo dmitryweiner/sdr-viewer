@@ -6,7 +6,7 @@ section 2 that came from the forum, and prices the CPU. Write the answers
 into `docs/hardware.md` (create it) — the plan's risks in section 11 are
 decided from them.
 
-Copy to the device: the `sdr-viewer` binary from the CI artifact
+Copy to the device: the `sdr-viewer` binary from the `release.yml` artifact
 `sdr-viewer-aarch64` (any successful run of the `aarch64` job), plus
 `scripts/term-check.sh` and `scripts/smoke.py`.
 

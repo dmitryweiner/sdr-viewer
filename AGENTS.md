@@ -173,8 +173,14 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   live_` — what 10 s of a real `gpsd` bring; on the device the test
   binary is built as `bench-on-device.sh` builds one, the GPS on.
 
-CI (`.github/workflows/ci.yml`) runs on pull requests, on `main` and on
-tags `v*`: `check.sh` on Linux x86-64; on macOS (Apple silicon)
+CI (`.github/workflows/ci.yml`) runs `check.sh` on Linux x86-64 on pull
+requests and on `main`, and nothing else (the user's word, 2026-12-28;
+[plans/2026-12-28-ci.md](plans/2026-12-28-ci.md)). Everything else is
+`.github/workflows/release.yml`, on tags `v*` and by hand on any branch,
+`gh workflow run release.yml --ref BRANCH`: **run it before a tag is
+pushed**, and for a change that Linux's tests do not see — the decoders
+(their `live_` tests), a Mac, Windows, the packages. It is `check.sh`
+again; on macOS (Apple silicon)
 `check.sh`, a release build and its archive (`scripts/mac-archive.sh`),
 the app unpacked from it decoding the generator's remote through
 Homebrew's `rtl_433`; for `aarch64` and `x86_64`, each
@@ -189,8 +195,7 @@ a virtual sound card, which a release does not wait for: the tone, and
 direwolf, which needs a sound output to start. Artifacts: `sdr-viewer-aarch64` —
 the binary for the device —, `sdr-viewer-x86_64`, `sdr-viewer-deb-arm64`,
 `sdr-viewer-deb-amd64`, `sdr-viewer-macos-arm64` and
-`sdr-viewer-windows-x64`. A branch without a pull request gets no run:
-open a draft one to get a binary.
+`sdr-viewer-windows-x64`: a branch's binary is a run by hand away.
 
 A release: the crate's version (`[workspace.package]` in `Cargo.toml`)
 is the release's; push the tag `vX.Y.Z` of it on `main`, and CI makes
@@ -356,8 +361,9 @@ touching USB.
   their keyboard drops.
 - Never run plain `rtl_*` tools or `sdr-viewer --rtlsdr` at 12M: they get
   no data and reset the hub.
-- A new binary: download the PR's `sdr-viewer-aarch64` artifact
-  (`gh run download RUN -n sdr-viewer-aarch64`) and `scp` it to
+- A new binary: make and download the branch's `sdr-viewer-aarch64` artifact
+  (`gh workflow run release.yml --ref BRANCH`, then `gh run download RUN
+  -n sdr-viewer-aarch64`) and `scp` it to
   `~/sdr-viewer-check/sdr-viewer`. `smoke.py` and `heard.py` there are
   PR #60's; `fakebin/aplay` there drops the sound it is given
   (`PATH=~/sdr-viewer-check/fakebin:$PATH` to measure listening without
@@ -574,6 +580,7 @@ there (10 s take 26): measure on the air or on a recording.
 | [plans/2026-12-27-mac.md](plans/2026-12-27-mac.md) | The app on a Mac with a USB RTL-SDR: what works as it is, the decisions, the steps; Linux computers after it |
 | [plans/2026-12-27-linux.md](plans/2026-12-27-linux.md) | The app on a Linux computer: the user's netbook, what stands in the way, the decisions, the steps |
 | [plans/2026-12-28-windows.md](plans/2026-12-28-windows.md) | The app on Windows: what stands in the way, the decisions, the steps |
+| [plans/2026-12-28-ci.md](plans/2026-12-28-ci.md) | What CI runs and when: one check on a pull request, the rest for a release or by hand; how often each job failed before |
 | [plans/2026-12-27-more-decoders.md](plans/2026-12-27-more-decoders.md) | Radiosondes, ACARS, VDL2, DSC, Mode S, HFDL, NAVTEX, Weatherfax: what is heard on the air is built, the rest goes to the backlog; what was listened to and how |
 | [plans/BACKLOG.md](plans/BACKLOG.md) | What is not done (2026-12-17, after `v0.1.0`), gathered from the plan, this file and the hardware notes; an item built is removed from it |
 | [docs/hardware.md](docs/hardware.md) | What phase 0 found on the device, and what is installed there |
