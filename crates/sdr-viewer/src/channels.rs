@@ -27,10 +27,15 @@ fn write(path: &Path, changes: &[Change]) -> Result<(), String> {
     for change in changes {
         match change {
             Change::Made(channel) => made.push(channel.clone()),
-            Change::ForgetMade { keep } => {
+            Change::Told { center_hz, mode } => {
                 sdr_store::channels::add(path, &made)?;
                 made.clear();
-                sdr_store::channels::forget(path, keep)?;
+                sdr_store::channels::tell(path, *center_hz, *mode)?;
+            }
+            Change::ForgetMade { band, keep } => {
+                sdr_store::channels::add(path, &made)?;
+                made.clear();
+                sdr_store::channels::forget(path, *band, keep)?;
             }
         }
     }
@@ -56,6 +61,7 @@ pub fn save(path: PathBuf, updates: SyncSender<Update>) -> (Sender<Vec<Change>>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sdr_decode::listen::Mode;
     use std::sync::mpsc::sync_channel;
 
     fn made(center_hz: f64) -> Channel {
@@ -64,6 +70,7 @@ mod tests {
             center_hz,
             width_hz: 10e3,
             hidden: false,
+            mode: None,
         }
     }
 
@@ -93,14 +100,23 @@ mod tests {
         let changes = [
             Change::Made(made(434.1e6)),
             Change::ForgetMade {
+                band: (433e6, 435e6),
                 keep: vec![made(433.7e6)],
             },
             Change::Made(made(434.3e6)),
+            Change::Told {
+                center_hz: 433.7e6,
+                mode: Mode::Nfm,
+            },
         ];
         new.send(changes.to_vec()).unwrap();
         drop(new);
         saver.join().unwrap();
-        assert_eq!(load(&path).unwrap(), [made(433.7e6), made(434.3e6)]);
+        let told = Channel {
+            mode: Some(Mode::Nfm),
+            ..made(433.7e6)
+        };
+        assert_eq!(load(&path).unwrap(), [told, made(434.3e6)]);
         assert_eq!(notices.try_iter().count(), 0);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }

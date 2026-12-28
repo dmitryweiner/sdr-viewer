@@ -13,7 +13,7 @@ use sdr_detect::Rule;
 use sdr_detect::alert::DEFAULT_MIN_ABOVE_DB;
 use toml::{Table, Value};
 
-use crate::channels::{blank_or_comment, is_header_of, tables, without};
+use crate::channels::{change, is_header_of, tables, with_key, without};
 
 /// What a new file is.
 pub const HEADER: &str = "\
@@ -264,64 +264,13 @@ pub fn set_record(text: &str, band: &Rule) -> Result<(String, usize), String> {
             .flatten();
         if rule.is_some_and(|rule| rule.same_band(band) && rule.record != band.record) {
             changed += 1;
-            out += &with_record(&table, band.record);
+            out += &with_key(&table, "record", &band.record.to_string());
         } else {
             out.extend(table.iter().copied());
         }
     }
     parse(&out)?;
     Ok((out, changed))
-}
-
-/// A rule's table with `record = value`.
-fn with_record(table: &[&str], value: bool) -> String {
-    let is_record = |line: &str| {
-        !blank_or_comment(line)
-            && line
-                .split_once('=')
-                .is_some_and(|(key, _)| key.trim() == "record")
-    };
-    let line = table.iter().position(|line| is_record(line));
-    if let Some(at) = line {
-        let (key, old) = table[at].split_once('=').expect("a key's line");
-        let rest = old.trim_start();
-        let spaces = &old[..old.len() - rest.len()];
-        // It reads, so it is one of the two.
-        let after = rest.strip_prefix("true").or(rest.strip_prefix("false"));
-        let line = format!("{key}={spaces}{value}{}", after.unwrap_or_default());
-        return [&table[..at], &[line.as_str()], &table[at + 1..]]
-            .concat()
-            .concat();
-    }
-    // After its last key, before the blank and comment lines that end it.
-    let tail = (table.iter().rev())
-        .take_while(|line| blank_or_comment(line))
-        .count();
-    let (keys, tail) = table.split_at(table.len() - tail);
-    let mut out = keys.concat();
-    if !out.ends_with('\n') {
-        out.push('\n');
-    }
-    let _ = writeln!(out, "record = {value}");
-    out + &tail.concat()
-}
-
-/// Carries `edit` out on the file at `path` as it is on the disk now; no
-/// file is nothing to do. The new text replaces the old in one step.
-fn change(
-    path: &Path,
-    edit: impl FnOnce(&str) -> Result<(String, usize), String>,
-) -> Result<usize, String> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(err) => return Err(err.to_string()),
-    };
-    let (text, changed) = edit(&text)?;
-    if changed > 0 {
-        crate::channels::replace(path, &text)?;
-    }
-    Ok(changed)
 }
 
 /// Removes the rules of `band`'s band from the file at `path` (see

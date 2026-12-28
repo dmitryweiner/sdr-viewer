@@ -3,7 +3,7 @@ source: crates/sdr-tui/src/ui.rs
 expression: terminal.backend()
 ---
 "1 Spectrum 2 Channels 3 Period 4 Density 5 Log 6 Mesh 7 Panorama 8 Decoders     "
-" 4 channels · 1 with new · 1 s a column · the last 38 s                         "
+" 4 channels, all of the band (a) · 1 with new · 1 s a column · the last 38 s    "
 "    a name too l ?    ······································            0%     —"
 "  ✦ LPD 17       ?    ···▂····▂····▂····▂····▂····▂····▂·▃··          6.6%   2 s"
 "    433.700 MHz  ?    ████████······························           21%  30 s"

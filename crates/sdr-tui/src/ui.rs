@@ -42,15 +42,16 @@ const BAND_KEYS: [(&str, &str); 11] = [
     ("Space", "pause"),
 ];
 
-const CHANNEL_KEYS: [(&str, &str); 8] = [
+const CHANNEL_KEYS: [(&str, &str); 9] = [
     ("↑, ↓", "select a channel (PgUp, PgDn, Home, End)"),
     ("+, -", "fewer, more seconds to a column"),
-    ("n", "only the channels with something new (✦), or all"),
+    ("a", "every channel of the band, or only those to hear"),
+    ("n", "only the channels with something new (✦), or not"),
     ("Enter", "tune to the selected channel"),
     ("d", "rtl_433 hears around the selected channel"),
     ("!", "alert on the selected channel (!), or no more"),
     ("R, R", "its alert records (!R); R once: no more"),
-    ("X, X", "let go of the silent channels the app made"),
+    ("X, X", "let go of the band's silent channels the app made"),
 ];
 
 const PERIOD_KEYS: [(&str, &str); 3] = [
@@ -160,7 +161,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Screen::Channels => {
             let judged = app.log.clock().is_some();
             let views = (&app.channels, &app.alerts);
-            crate::channels_ui::draw(frame, views, &app.source, judged, body)
+            crate::channels_ui::draw(frame, views, judged, body)
         }
         Screen::Density => {
             let (view, map) = (&app.spectrum, app.density.as_ref());
@@ -561,7 +562,8 @@ mod tests {
 
     /// A minute of a band: a named channel with a burst every 5 s, one
     /// made for a carrier that is still on, one made for a signal that
-    /// stopped half a minute ago, and one of the user's far from here.
+    /// stopped half a minute ago, and one of the user's without a signal:
+    /// every channel of the band, asked for.
     fn app_on_the_channels() -> App {
         use crate::channels::ChannelsView;
         use crate::log::tests::event;
@@ -575,10 +577,11 @@ mod tests {
             center_hz,
             width_hz: 25e3,
             hidden: false,
+            mode: None,
         };
         app.channels = ChannelsView::new(vec![
             mine("LPD 17", 433.475e6),
-            mine("a name too long for its column", 144.8e6),
+            mine("a name too long for its column", 432.9e6),
             Channel {
                 hidden: true,
                 ..mine("spike", 433.92e6)
@@ -613,6 +616,8 @@ mod tests {
         };
         // By two judgements.
         app.on_answers(&[answer, answer]);
+        app.channels.set_telling(true);
+        app.channels.toggle_all();
         app
     }
 
@@ -717,7 +722,7 @@ mod tests {
         app.alerts = AlertsView::new(
             vec![
                 rule("gate", 433.475e6, 25e3, true),
-                rule("far", 144.8e6, 25e3, false),
+                rule("edge", 432.9e6, 25e3, false),
                 // A rule over a whole band marks every channel in it.
                 rule("ISM", 433.92e6, 1.74e6, true),
             ],
@@ -776,9 +781,32 @@ mod tests {
         let mut app = app();
         app.screen = Screen::Channels;
         let text = render_text(&app, 80, 24);
-        assert!(text.contains(" 0 channels · 1 s a column"), "{text}");
         assert!(
-            text.contains("No channels yet: one is made where a signal is found."),
+            text.contains(" 0 channels · none told: no samples are held"),
+            "{text}"
+        );
+        assert!(
+            text.contains("No channels in this band yet: one is made where a signal is found."),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_strip_shows_what_can_be_heard_and_counts_the_rest() {
+        let mut app = app_on_the_channels();
+        app.channels.toggle_all();
+        insta::assert_snapshot!(render(&app, 80, 24).backend());
+        // A band with nothing to hear in it says where the others are.
+        app.channels = crate::channels::ChannelsView::default();
+        app.channels.set_telling(true);
+        app.on_events(vec![crate::log::tests::event(0, 40, 475.0, 20.0)]);
+        let text = render_text(&app, 80, 24);
+        assert!(
+            text.contains(" 0 channels · 0 data, 1 not told (a) ·"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Nothing to listen to in this band yet: a shows the other channels."),
             "{text}"
         );
     }
@@ -797,8 +825,7 @@ mod tests {
         let terminal = render(&app, 160, 45);
         insta::assert_snapshot!(terminal.backend());
         let buffer = terminal.backend().buffer();
-        // The second row is selected; the fourth is on now; the first is
-        // not in the received band. The names begin after the alerts'
+        // The second row is selected; the fourth is on now. The names begin after the alerts'
         // marks, which the selection takes in.
         assert!(
             buffer[(0, 3)]
@@ -810,7 +837,6 @@ mod tests {
         assert!(style(3).add_modifier.contains(Modifier::REVERSED));
         assert!(!style(4).add_modifier.contains(Modifier::REVERSED));
         assert!(style(5).add_modifier.contains(Modifier::BOLD));
-        assert_eq!(style(2).fg, Some(Color::DarkGray));
     }
 
     #[test]
@@ -940,7 +966,10 @@ mod tests {
     fn rows_are_aligned_in_time_and_tell_share_and_silence() {
         let text = render_text(&app_on_the_channels(), 80, 24);
         let rows: Vec<&str> = text.lines().collect();
-        assert_eq!(rows[1], " 4 channels · 1 s a column · the last 38 s");
+        assert_eq!(
+            rows[1],
+            " 4 channels, all of the band (a) · 1 s a column · the last 38 s"
+        );
         // 38 columns: seconds 22 to 59, after the marks and what each
         // carries, told of one alone.
         // A 0.3 s burst every 5 s, the last at 55.2 s.

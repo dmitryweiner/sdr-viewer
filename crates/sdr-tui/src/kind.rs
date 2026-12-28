@@ -105,6 +105,15 @@ pub struct Carried {
 }
 
 impl Carried {
+    /// Told in an earlier run, tuned to `hz`.
+    pub fn known(kind: Kind, hz: f64) -> Self {
+        Carried {
+            told: Some(kind),
+            hz: Some(hz),
+            ..Carried::default()
+        }
+    }
+
     pub fn told(&self) -> Option<Kind> {
         self.told
     }

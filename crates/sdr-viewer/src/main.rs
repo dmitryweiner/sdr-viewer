@@ -389,6 +389,8 @@ impl Reception {
             alerts_path,
         } = files;
         app.channels = ChannelsView::new(listed);
+        // What they carry is told of the samples held.
+        app.channels.set_telling(args.iq_buffer > 0.0);
         app.alerts = AlertsView::new(rules.clone(), alerts_path.is_some());
         let (new_rules, rules_saver) = alerts_path
             .map(|path| alerts::save(path, updates_tx.clone()))

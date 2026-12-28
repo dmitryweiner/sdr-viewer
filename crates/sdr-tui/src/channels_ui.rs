@@ -11,11 +11,10 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use sdr_core::SourceInfo;
 use sdr_core::units::format_hz;
 
 use crate::alerts::AlertsView;
-use crate::channels::{ChannelsView, Row, format_ago};
+use crate::channels::{ChannelsView, Row, Unshown, format_ago};
 use crate::density_ui::percent;
 use crate::kind::Kind;
 use crate::period::format_period;
@@ -46,7 +45,6 @@ const NEW: Color = Color::Yellow;
 pub(crate) fn draw(
     frame: &mut Frame,
     (view, alerts): (&ChannelsView, &AlertsView),
-    source: &SourceInfo,
     judged: bool,
     area: Rect,
 ) {
@@ -60,10 +58,13 @@ pub(crate) fn draw(
     let columns = usize::from(area.width - LABEL - FIGURES);
     frame.render_widget(header_line(view, rows.len(), columns, judged), header);
     if rows.is_empty() {
+        let unshown = view.unshown();
         let text = if view.only_new() {
-            "No channel has had anything new yet."
+            "No channel of this band has had anything new yet."
+        } else if unshown != Unshown::default() {
+            "Nothing to listen to in this band yet: a shows the other channels."
         } else {
-            "No channels yet: one is made where a signal is found."
+            "No channels in this band yet: one is made where a signal is found."
         };
         frame.render_widget(Paragraph::new(text).centered().dark_gray(), list);
         return;
@@ -83,7 +84,6 @@ pub(crate) fn draw(
         draw_row(
             frame,
             (view, alerts),
-            source,
             *row,
             selected == Some(y),
             columns,
@@ -99,6 +99,23 @@ fn header_line(view: &ChannelsView, rows: usize, columns: usize, judged: bool) -
         Span::raw(format!(" {rows}")).bold(),
         dim(format!(" channel{}", if rows == 1 { "" } else { "s" })),
     ];
+    // What is not shown, or why nothing is told.
+    if !view.telling() {
+        spans.push(dim(" · none told: no samples are held".into()));
+    } else if view.only_new() {
+        // The words after say which these are.
+    } else if view.shows_all() {
+        spans.push(dim(", all of the band (a)".into()));
+    } else {
+        let Unshown { data, untold } = view.unshown();
+        spans.extend([
+            dim(" · ".into()),
+            Span::raw(data.to_string()),
+            dim(" data, ".into()),
+            Span::raw(untold.to_string()),
+            dim(" not told (a)".into()),
+        ]);
+    }
     if judged {
         let new = view.with_new();
         spans.push(dim(" · ".into()));
@@ -120,7 +137,6 @@ fn header_line(view: &ChannelsView, rows: usize, columns: usize, judged: bool) -
 fn draw_row(
     frame: &mut Frame,
     (view, alerts): (&ChannelsView, &AlertsView),
-    source: &SourceInfo,
     row: Row,
     selected: bool,
     columns: usize,
@@ -131,14 +147,10 @@ fn draw_row(
         Some(name) => name.chars().take(width).collect(),
         None => format_hz(row.channel.center_hz),
     };
-    // A channel outside the band being received can show nothing new.
-    let received =
-        (row.channel.center_hz - source.center_hz).abs() <= f64::from(source.sample_rate) / 2.0;
     let active = view.active(row.index);
-    let mut style = match (active, received) {
-        (true, _) => Style::new().fg(BUSY).add_modifier(Modifier::BOLD),
-        (false, true) => Style::new(),
-        (false, false) => Style::new().fg(Color::DarkGray),
+    let mut style = match active {
+        true => Style::new().fg(BUSY).add_modifier(Modifier::BOLD),
+        false => Style::new(),
     };
     let mut plain = Style::new();
     if selected {

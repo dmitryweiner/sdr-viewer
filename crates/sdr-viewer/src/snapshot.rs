@@ -67,6 +67,9 @@ pub fn run(
         return panorama(source, app, (width, height), secs, range, Instant::now);
     }
     app.channels = ChannelsView::new(channels);
+    app.channels.set_telling(screen == Screen::Channels);
+    // No key can be pressed here to see those with nothing to hear.
+    app.channels.toggle_all();
     // The strip marks the channels that have one.
     app.alerts = AlertsView::new(rules.clone(), false);
     let mut pipeline = Pipeline::new(info.sample_rate);
@@ -474,7 +477,7 @@ fn write_alerts(text: &mut String, alerts: &[Alert]) {
 /// none does: what the periodicity screen is printed for.
 fn select_most_periodic(channels: &mut ChannelsView) {
     let strength = |index: usize| channels.period(index).map_or(0.0, |period| period.strength);
-    let rows = channels.rows();
+    let rows = channels.band_rows();
     let indices = rows.iter().map(|row| row.index);
     // Of equals the first row, not the last.
     let best = indices
@@ -490,7 +493,7 @@ fn select_most_periodic(channels: &mut ChannelsView) {
 /// How many channels carry what, and those that were judged, with what
 /// was told of each and how many times.
 fn write_kinds(text: &mut String, view: &ChannelsView, answers: &[Answer]) {
-    let rows = view.rows();
+    let rows = view.band_rows();
     let word = |index: usize| view.kind(index).map_or("not told", Kind::word);
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for row in &rows {
@@ -815,6 +818,7 @@ mod tests {
             center_hz: 433.5e6,
             width_hz: 25e3,
             hidden: false,
+            mode: None,
         }];
         // An alert on it, which records.
         let alert = Rule {
@@ -837,7 +841,7 @@ mod tests {
         .unwrap();
         let screen: Vec<&str> = text.lines().take(30).collect();
         assert!(
-            screen[1].contains("3 channels · 1 s a column · the last 5 s"),
+            screen[1].contains("3 channels, all of the band (a) · 1 s a column · the last 5 s"),
             "{text}"
         );
         // On all the time, and on at the end.

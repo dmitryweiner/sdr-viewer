@@ -5,6 +5,7 @@
 use std::fmt::Write;
 use std::path::Path;
 
+use sdr_decode::listen::Mode;
 use sdr_detect::Channel;
 use toml::{Table, Value};
 
@@ -12,20 +13,22 @@ use toml::{Table, Value};
 pub const HEADER: &str = "\
 # SDR Viewer's channels: the rows of the channel strip (screen 2).
 #
-# A channel is made here by itself wherever a signal is found that is in
-# none. The file is yours to edit while the app is not running — it only
-# adds new channels to the end, and reads the file when it starts:
+# A channel is made here by itself when a signal is told to be one that can
+# be listened to. The file is yours to edit while the app is not running —
+# it only adds new channels to the end and writes `mode` into those it made,
+# and reads the file when it starts:
 #
 #   [[channel]]
 #   name = \"LPD 17\"      # optional; without it the row shows the frequency
 #   freq_mhz = 433.475   # the centre
 #   width_khz = 12.5
+#   mode = \"NFM\"         # optional: NFM, AM, WFM, USB, LSB or CW
 #   hide = true          # optional: no row, and no new channel made there
 #
 # Removing a channel only lets it be made again; hide it instead.
 # X pressed twice on the channel strip removes from this file the channels
-# that have neither a name nor `hide` and no signal on at that moment:
-# give a name to what is to stay.
+# of the band received then that have neither a name nor `hide` and no
+# signal on at that moment: give a name to what is to stay.
 ";
 
 /// The channels of a file's text, in its order.
@@ -57,25 +60,37 @@ pub fn parse(text: &str) -> Result<Vec<Channel>, String> {
             Some(Value::Boolean(hide)) => *hide,
             Some(_) => return Err(wrap("hide must be true or false".into())),
         };
+        let mode = match entry.get("mode") {
+            None => None,
+            Some(value) => Some(
+                (value.as_str().and_then(Mode::named))
+                    .ok_or_else(|| wrap("mode must be NFM, AM, WFM, USB, LSB or CW".into()))?,
+            ),
+        };
         Ok(Channel {
             name,
             center_hz: number("freq_mhz")? * 1e6,
             width_hz: number("width_khz")? * 1e3,
             hidden,
+            mode,
         })
     });
     channels.collect()
 }
 
 /// `text` with those of `new` added to its end whose centre is in no
-/// channel of the text, and how many that was. The text itself is left
-/// as it is, byte for byte.
+/// channel of the text, and how many that was; one that is told what it
+/// carries, also when it is in one that is not, which the app made. The
+/// text itself is left as it is, byte for byte.
 pub fn append(text: &str, new: &[Channel]) -> Result<(String, usize), String> {
     let there = parse(text)?;
     let mut out = text.to_string();
     let mut added = 0;
     for channel in new {
-        if there.iter().any(|old| old.contains(channel.center_hz)) {
+        let covered = |old: &Channel| {
+            old.contains(channel.center_hz) && (channel.mode.is_none() || !old.unsettled())
+        };
+        if there.iter().any(covered) {
             continue;
         }
         if !out.is_empty() && !out.ends_with('\n') {
@@ -89,6 +104,9 @@ pub fn append(text: &str, new: &[Channel]) -> Result<(String, usize), String> {
         // 433.47499999999997.
         let _ = writeln!(out, "freq_mhz = {:?}", channel.center_hz.round() / 1e6);
         let _ = writeln!(out, "width_khz = {:?}", channel.width_hz.round() / 1e3);
+        if let Some(mode) = channel.mode {
+            let _ = writeln!(out, "mode = \"{}\"", mode.name());
+        }
         if channel.hidden {
             let _ = writeln!(out, "hide = true");
         }
@@ -99,23 +117,96 @@ pub fn append(text: &str, new: &[Channel]) -> Result<(String, usize), String> {
     Ok((out, added))
 }
 
-/// `text` without its channels that have neither a name nor `hide` —
-/// those the app made and the user did not take for their own — but for
-/// those at the centres of `keep`; and how many went. Everything else stays byte for byte; the comment lines
+/// `text` without its channels of the band `low_hz..=high_hz` that have
+/// neither a name nor `hide` — those the app made and the user did not
+/// take for their own — but for those at the centres of `keep`; and how
+/// many went. Everything else stays byte for byte; the comment lines
 /// that end a removed channel stay too, as they are most likely about
 /// the next one.
-pub fn forget_made(text: &str, keep: &[Channel]) -> Result<(String, usize), String> {
+pub fn forget_made(
+    text: &str,
+    (low_hz, high_hz): (f64, f64),
+    keep: &[Channel],
+) -> Result<(String, usize), String> {
     parse(text)?;
     let (out, removed) = without(text, |table| {
         Ok(is_header_of(table[0], "channel")
             && parse(&table.concat())?.first().is_some_and(|channel| {
                 // A centre comes back from the file a hair off.
                 let stays = |kept: &Channel| (kept.center_hz - channel.center_hz).abs() < 1.0;
-                channel.name.is_none() && !channel.hidden && !keep.iter().any(stays)
+                (low_hz..=high_hz).contains(&channel.center_hz)
+                    && channel.name.is_none()
+                    && !channel.hidden
+                    && !keep.iter().any(stays)
             }))
     })?;
     parse(&out)?;
     Ok((out, removed))
+}
+
+/// `text` with `mode` written into its channels at `center_hz` that have
+/// neither a name nor `hide`, and how many that was. Everything else stays
+/// byte for byte.
+pub fn set_mode(text: &str, center_hz: f64, mode: Mode) -> Result<(String, usize), String> {
+    parse(text)?;
+    let mut out = String::new();
+    let mut changed = 0;
+    for table in tables(text) {
+        let channels = match is_header_of(table[0], "channel") {
+            true => parse(&table.concat())?,
+            false => Vec::new(),
+        };
+        let told = channels.first().is_some_and(|channel| {
+            (channel.center_hz - center_hz).abs() < 1.0
+                && channel.name.is_none()
+                && !channel.hidden
+                && channel.mode != Some(mode)
+        });
+        if told {
+            changed += 1;
+            out += &with_key(&table, "mode", &format!("\"{}\"", mode.name()));
+        } else {
+            out.extend(table.iter().copied());
+        }
+    }
+    parse(&out)?;
+    Ok((out, changed))
+}
+
+/// A table with `key = value`: the value it has is replaced, or a line is
+/// added after its last key.
+pub(crate) fn with_key(table: &[&str], key: &str, value: &str) -> String {
+    let is_it = |line: &&str| {
+        let of = line.split_once('=').map(|(of, _)| of.trim());
+        !blank_or_comment(line) && of == Some(key)
+    };
+    if let Some(at) = table.iter().position(|line| is_it(line)) {
+        let (of, old) = table[at].split_once('=').expect("a key's line");
+        let rest = old.trim_start();
+        let spaces = &old[..old.len() - rest.len()];
+        // It reads, so it is a string on one line or a bare word.
+        let quote = rest.chars().next().filter(|first| "\"'".contains(*first));
+        let end = match quote {
+            Some(quote) => rest[1..].find(quote).map(|end| end + 2),
+            None => rest.find(|c: char| c.is_whitespace() || c == '#'),
+        };
+        let after = &rest[end.unwrap_or(rest.len())..];
+        let line = format!("{of}={spaces}{value}{after}");
+        return [&table[..at], &[line.as_str()], &table[at + 1..]]
+            .concat()
+            .concat();
+    }
+    // Before the blank and comment lines that end it.
+    let tail = (table.iter().rev())
+        .take_while(|line| blank_or_comment(line))
+        .count();
+    let (keys, tail) = table.split_at(table.len() - tail);
+    let mut out = keys.concat();
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    let _ = writeln!(out, "{key} = {value}");
+    out + &tail.concat()
 }
 
 /// The tables of a TOML text: each its header line and the lines up to
@@ -187,19 +278,34 @@ pub(crate) fn replace(path: &Path, text: &str) -> Result<(), String> {
     std::fs::rename(&partial, path).map_err(io)
 }
 
-/// Removes from the file at `path` the channels the app made (see
-/// [`forget_made`]); no file is nothing to do.
-pub fn forget(path: &Path, keep: &[Channel]) -> Result<usize, String> {
+/// Removes from the file at `path` the channels of `band` the app made
+/// (see [`forget_made`]); no file is nothing to do.
+pub fn forget(path: &Path, band: (f64, f64), keep: &[Channel]) -> Result<usize, String> {
+    change(path, |text| forget_made(text, band, keep))
+}
+
+/// Writes into the file at `path` how the channel the app made at
+/// `center_hz` is listened to (see [`set_mode`]).
+pub fn tell(path: &Path, center_hz: f64, mode: Mode) -> Result<usize, String> {
+    change(path, |text| set_mode(text, center_hz, mode))
+}
+
+/// Carries `edit` out on the file at `path` as it is on the disk now; no
+/// file is nothing to do. The new text replaces the old in one step.
+pub(crate) fn change(
+    path: &Path,
+    edit: impl FnOnce(&str) -> Result<(String, usize), String>,
+) -> Result<usize, String> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(err) => return Err(err.to_string()),
     };
-    let (text, removed) = forget_made(&text, keep)?;
-    if removed > 0 {
+    let (text, changed) = edit(&text)?;
+    if changed > 0 {
         replace(path, &text)?;
     }
-    Ok(removed)
+    Ok(changed)
 }
 
 /// The channels of the file at `path`; none when there is no file yet.
@@ -238,8 +344,11 @@ mod tests {
             center_hz,
             width_hz,
             hidden: false,
+            mode: None,
         }
     }
+
+    const ALL: (f64, f64) = (0.0, f64::INFINITY);
 
     const MINE: &str = "\
 # my channels
@@ -264,12 +373,14 @@ hide = true
                     center_hz: 433.475e6,
                     width_hz: 12_500.0,
                     hidden: false,
+                    mode: None,
                 },
                 Channel {
                     name: None,
                     center_hz: 433.92e6,
                     width_hz: 10_000.0,
                     hidden: true,
+                    mode: None,
                 },
             ]
         );
@@ -324,6 +435,7 @@ hide = true
                 center_hz: 144.8e6,
                 width_hz: 180_500.0,
                 hidden: true,
+                mode: None,
             },
         ];
         let (text, added) = append(MINE, &new).unwrap();
@@ -363,6 +475,67 @@ hide = true
     #[test]
     fn a_file_that_does_not_read_is_not_added_to() {
         assert!(append("[[channel]]\nfreq_mhz = 1\n", &[made(433.5e6, 1e4)]).is_err());
+    }
+
+    #[test]
+    fn a_mode_is_read_written_with_a_new_channel_and_put_into_one_the_app_made() {
+        let text = "\
+[[channel]]   # made
+freq_mhz = 445.962
+width_khz = 10.0
+
+# the gate
+[[channel]]
+name = \"gate\"
+freq_mhz = 445.962
+width_khz = 10
+mode = 'am'   # an old one
+
+[[channel]]
+freq_mhz = 124.8
+width_khz = 10.0
+mode = \"AM\"  # told
+";
+        let modes = |text: &str| -> Vec<Option<Mode>> {
+            let channels = parse(text).unwrap();
+            channels.iter().map(|channel| channel.mode).collect()
+        };
+        assert_eq!(modes(text), [None, Some(Mode::Am), Some(Mode::Am)]);
+        let err = parse("[[channel]]\nfreq_mhz = 1\nwidth_khz = 1\nmode = \"DMR\"\n");
+        assert_eq!(
+            err.unwrap_err(),
+            "channel 1: mode must be NFM, AM, WFM, USB, LSB or CW"
+        );
+        // Into the app's own; the user's is not touched.
+        let (told, changed) = set_mode(text, 445.962e6, Mode::Nfm).unwrap();
+        assert_eq!(changed, 1);
+        assert_eq!(
+            told,
+            text.replacen(
+                "width_khz = 10.0\n",
+                "width_khz = 10.0\nmode = \"NFM\"\n",
+                1
+            )
+        );
+        // Another in its place, the rest of the line as it was.
+        let (told, changed) = set_mode(text, 124.8e6, Mode::Usb).unwrap();
+        assert_eq!(changed, 1);
+        assert_eq!(told, text.replace("\"AM\"  # told", "\"USB\"  # told"));
+        assert_eq!(set_mode(text, 124.8e6, Mode::Am).unwrap(), (text.into(), 0));
+        // A new one comes with its mode, into the band of one that is not
+        // told, but not of one that is.
+        let new = |center_hz| Channel {
+            mode: Some(Mode::Nfm),
+            ..made(center_hz, 12_500.0)
+        };
+        let old = "[[channel]]\nfreq_mhz = 433.5\nwidth_khz = 65.0\n";
+        let (told, added) = append(old, &[new(433.51e6)]).unwrap();
+        assert_eq!(added, 1);
+        assert!(
+            told.ends_with("freq_mhz = 433.51\nwidth_khz = 12.5\nmode = \"NFM\"\n"),
+            "{told}"
+        );
+        assert_eq!(append(&told, &[new(433.512e6)]).unwrap().1, 0);
     }
 
     struct TempDir(std::path::PathBuf);
@@ -412,6 +585,22 @@ hide = true
     }
 
     #[test]
+    fn only_a_bands_made_channels_are_removed() {
+        let text = "\
+[[channel]]
+freq_mhz = 124.8
+width_khz = 10.0
+
+[[channel]]
+freq_mhz = 433.5
+width_khz = 10.0
+";
+        let (left, removed) = forget_made(text, (432.72e6, 435.12e6), &[]).unwrap();
+        assert_eq!(removed, 1);
+        assert_eq!(left, "[[channel]]\nfreq_mhz = 124.8\nwidth_khz = 10.0\n");
+    }
+
+    #[test]
     fn the_made_channels_are_removed_and_the_users_text_stays() {
         let text = "\
 # my channels
@@ -442,7 +631,7 @@ key = 1
 freq_mhz = 434.0
 width_khz = 10.0
 ";
-        let (left, removed) = forget_made(text, &[]).unwrap();
+        let (left, removed) = forget_made(text, ALL, &[]).unwrap();
         assert_eq!(removed, 3);
         assert_eq!(
             left,
@@ -465,32 +654,35 @@ key = 1
 "
         );
         // Nothing made: not a byte changes.
-        assert_eq!(forget_made(&left, &[]).unwrap(), (left.clone(), 0));
-        assert_eq!(forget_made(MINE, &[]).unwrap(), (MINE.to_string(), 0));
-        assert_eq!(forget_made("", &[]).unwrap(), (String::new(), 0));
+        assert_eq!(forget_made(&left, ALL, &[]).unwrap(), (left.clone(), 0));
+        assert_eq!(forget_made(MINE, ALL, &[]).unwrap(), (MINE.to_string(), 0));
+        assert_eq!(forget_made("", ALL, &[]).unwrap(), (String::new(), 0));
         // Only made ones: the explanation stays.
         let (made, _) = append(HEADER, &[made(433.5e6, 1e4), made(434.5e6, 1e4)]).unwrap();
-        assert_eq!(forget_made(&made, &[]).unwrap(), (HEADER.to_string(), 2));
+        assert_eq!(
+            forget_made(&made, ALL, &[]).unwrap(),
+            (HEADER.to_string(), 2)
+        );
         // One of them has a signal on: it stays.
-        let (left, removed) = forget_made(&made, &[self::made(434.5e6, 1e4)]).unwrap();
+        let (left, removed) = forget_made(&made, ALL, &[self::made(434.5e6, 1e4)]).unwrap();
         assert_eq!(removed, 1);
         assert_eq!(parse(&left).unwrap(), [self::made(434.5e6, 1e4)]);
-        assert!(forget_made("[[channel]\n", &[]).is_err());
+        assert!(forget_made("[[channel]\n", ALL, &[]).is_err());
     }
 
     #[test]
     fn the_file_forgets_what_was_made_and_can_be_added_to_again() {
         let dir = TempDir::new("forget");
         let path = dir.0.join("channels.toml");
-        assert_eq!(forget(&path, &[]).unwrap(), 0);
+        assert_eq!(forget(&path, ALL, &[]).unwrap(), 0);
         assert!(!path.exists());
         add(&path, &[made(433.5e6, 1e4), made(434.0e6, 1e4)]).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         let named = text.replacen("\n[[channel]]", "\n[[channel]]\nname = \"gate\"", 1);
         std::fs::write(&path, named).unwrap();
-        assert_eq!(forget(&path, &[]).unwrap(), 1);
+        assert_eq!(forget(&path, ALL, &[]).unwrap(), 1);
         assert_eq!(load(&path).unwrap().len(), 1);
-        assert_eq!(forget(&path, &[]).unwrap(), 0);
+        assert_eq!(forget(&path, ALL, &[]).unwrap(), 0);
         assert_eq!(add(&path, &[made(434.0e6, 1e4)]).unwrap(), 1);
         assert_eq!(load(&path).unwrap().len(), 2);
         assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);

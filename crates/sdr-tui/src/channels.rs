@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::time::Duration;
 
+use sdr_decode::listen::Mode;
 use sdr_detect::{Channel, Channels, Event};
 
 use crate::kind::{Answer, Carried, Kind, Question};
@@ -49,6 +50,9 @@ struct Occupancy {
     period: Option<Period>,
     /// What it carries, as far as it is told.
     carried: Carried,
+    /// Its centre in the file, when it is there: here it moves to where it
+    /// is heard.
+    filed_hz: Option<f64>,
 }
 
 impl Occupancy {
@@ -107,11 +111,16 @@ impl Occupancy {
 /// What the file of channels is to be told.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {
-    /// A channel was made here: add it.
+    /// A channel made here is told to be one to listen to: add it.
     Made(Channel),
-    /// The channels made by the app are let go: remove them, but for
-    /// these, which have a signal on.
-    ForgetMade { keep: Vec<Channel> },
+    /// So is one of the file, made by the app, at this centre there.
+    Told { center_hz: f64, mode: Mode },
+    /// The channels of this band made by the app are let go: remove them,
+    /// but for these, which have a signal on.
+    ForgetMade {
+        band: (f64, f64),
+        keep: Vec<Channel>,
+    },
 }
 
 /// A receiver's band: where its own spike is.
@@ -121,6 +130,21 @@ struct Band {
     sample_rate: u32,
     /// The stream time of the first frame seen of it.
     since: Duration,
+}
+
+impl Band {
+    fn edges(&self) -> (f64, f64) {
+        let half = f64::from(self.sample_rate) / 2.0;
+        (self.center_hz - half, self.center_hz + half)
+    }
+}
+
+/// The channels of the band without a row: how many carry data, and how
+/// many are not told.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Unshown {
+    pub data: usize,
+    pub untold: usize,
 }
 
 /// A row of the strip.
@@ -153,6 +177,14 @@ pub struct ChannelsView {
     period_next: usize,
     /// Only the channels with something new have rows.
     only_new: bool,
+    /// What the channels carry is being told, so those with nothing to
+    /// hear have no rows; without samples all have.
+    telling: bool,
+    /// All have rows, asked for.
+    all: bool,
+    /// The bands of the alerts' rules: a channel with a rule of its own has
+    /// a row whatever it carries.
+    ruled: Vec<(f64, f64)>,
     /// Questions are on their way to the worker, and when they went.
     asking: bool,
     asked: Option<Duration>,
@@ -163,21 +195,99 @@ impl ChannelsView {
     pub fn new(channels: Vec<Channel>) -> Self {
         // Not every one of the file is taken: a history for each that is.
         let channels = Channels::new(channels);
+        let history = channels.list().iter().map(|channel| {
+            let kind = channel.mode.map(Kind::Heard);
+            Occupancy {
+                carried: kind.map_or(Carried::default(), |kind| {
+                    Carried::known(kind, channel.center_hz)
+                }),
+                filed_hz: Some(channel.center_hz),
+                ..Occupancy::default()
+            }
+        });
         ChannelsView {
-            history: vec![Occupancy::default(); channels.list().len()],
+            history: history.collect(),
             channels,
             ..ChannelsView::default()
         }
     }
 
+    /// The samples to tell by are held, or not (`--iq-buffer 0`).
+    pub fn set_telling(&mut self, telling: bool) {
+        self.telling = telling;
+    }
+
+    pub fn telling(&self) -> bool {
+        self.telling
+    }
+
+    /// Takes the bands of the alerts' rules as they are now.
+    pub fn watch(&mut self, ruled: Vec<(f64, f64)>) {
+        self.ruled = ruled;
+    }
+
+    /// The channel of `event`, made if it has none; when no more can be
+    /// made, in the place of one that is worth nothing.
     fn admit(&mut self, event: &Event) -> Option<usize> {
-        let (index, made) = self.channels.admit(event)?;
-        if made {
-            self.history.push(Occupancy::default());
-            let made = self.channels.list()[index].clone();
-            self.changes.push(Change::Made(made));
+        if let Some((index, made)) = self.channels.admit(event) {
+            if made {
+                self.history.push(Occupancy::default());
+            }
+            return Some(index);
         }
-        Some(index)
+        let index = self.channels.is_full().then(|| self.spare()).flatten()?;
+        self.channels.replace(index, event).then(|| {
+            self.history[index] = Occupancy::default();
+            index
+        })
+    }
+
+    /// The channel to give up for a new one: not told, or data, silent
+    /// now, and for the longest time. Its number is the new one's then.
+    fn spare(&self) -> Option<usize> {
+        let list = self.channels.list().iter().enumerate();
+        let loose = list.filter(|(index, channel)| {
+            channel.unsettled() && self.selected != Some(*index) && !self.active(*index)
+        });
+        let worth = |index: usize| (self.kind(index).is_some(), self.history[index].last_end);
+        loose
+            .map(|(index, _)| index)
+            .min_by_key(|&index| worth(index))
+    }
+
+    /// Channel `index` is told to be heard in `mode`: it moves there, and
+    /// the file is told. A piece of a channel already told — a signal wider
+    /// than a channel made for its first moment — stays as it is, silent
+    /// from now on: the signals are the other's.
+    fn settle(&mut self, index: usize, mode: Mode) {
+        let channel = &self.channels.list()[index];
+        let Some(hz) = self.history[index].carried.hz() else {
+            return;
+        };
+        if channel.mode == Some(mode) || channel.hidden {
+            return;
+        }
+        let other = self.channels.find(hz).filter(|&other| other != index);
+        if channel.unsettled()
+            && other.is_some_and(|other| !self.channels.list()[other].unsettled())
+        {
+            self.history[index].carried = Carried::default();
+            return;
+        }
+        self.channels.settle(index, mode, hz);
+        let channel = &self.channels.list()[index];
+        // The user's own table is theirs.
+        if channel.name.is_some() {
+            return;
+        }
+        let change = match self.history[index].filed_hz {
+            Some(center_hz) => Change::Told { center_hz, mode },
+            None => Change::Made(channel.clone()),
+        };
+        self.history[index]
+            .filed_hz
+            .get_or_insert(channel.center_hz);
+        self.changes.push(change);
     }
 
     /// Whether `event` is the receiver's own spike (`Event::is_spike_of`)
@@ -201,13 +311,30 @@ impl ChannelsView {
                 sample_rate,
                 since: time,
             });
+            // A channel of the band before is none of this one's.
+            self.selected = self.selected.filter(|&index| self.in_band(index));
         }
         self.set_now(time);
-        // A period costs a few FFTs: the channels take turns.
-        if !self.history.is_empty() {
-            self.period_next = (self.period_next + 1) % self.history.len();
-            self.refresh_period(self.period_next);
+        // A period costs a few FFTs: the band's channels take turns.
+        let count = self.history.len();
+        let turns = (1..=count).map(|turn| (self.period_next + turn) % count);
+        if let Some(next) = { turns }.find(|&index| self.in_band(index)) {
+            self.period_next = next;
+            self.refresh_period(next);
         }
+    }
+
+    /// The edges of the band received; before a frame has come, of all.
+    fn edges(&self) -> (f64, f64) {
+        (self.band.as_ref()).map_or((0.0, f64::INFINITY), Band::edges)
+    }
+
+    /// Whether channel `index` is of the band received and not the user's
+    /// to hide.
+    fn in_band(&self, index: usize) -> bool {
+        let (low_hz, high_hz) = self.edges();
+        let channel = &self.channels.list()[index];
+        !channel.hidden && (low_hz..=high_hz).contains(&channel.center_hz)
     }
 
     /// The starts, in milliseconds, of the events going on in a channel.
@@ -258,16 +385,17 @@ impl ChannelsView {
             .analyse(&self.going(index), now_ms, scale)
     }
 
-    /// Whether `X` would let the channel go: made by the app (no name,
-    /// not hidden) and silent now.
+    /// Whether `X` would let the channel go: of this band, made by the app
+    /// (no name, not hidden) and silent now.
     fn idle_made(&self, index: usize) -> bool {
         let channel = &self.channels.list()[index];
-        channel.name.is_none() && !channel.hidden && !self.active(index)
+        channel.name.is_none() && self.in_band(index) && !self.active(index)
     }
 
-    /// Lets go of the channels the app made that are silent now, with
-    /// what was counted on them; the user's — named or hidden — stay, and
-    /// so do those with a signal on. Says how many went.
+    /// Lets go of the band's channels the app made that are silent now,
+    /// with what was counted on them; the user's — named or hidden — stay,
+    /// and so do those with a signal on, and other bands'. Says how many
+    /// went.
     pub fn forget_made(&mut self) -> usize {
         let list = self.channels.list().to_vec();
         let stays: Vec<bool> = (0..list.len())
@@ -284,8 +412,22 @@ impl ChannelsView {
                 })
             })
             .collect();
-        let mut keep = stays.iter();
-        self.history.retain(|_| *keep.next().unwrap_or(&true));
+        // Those of the band that stay without a name: the file is told, or
+        // it would take them for let go too.
+        let unnamed = |index: &usize| list[*index].name.is_none() && self.in_band(*index);
+        let keep: Vec<Channel> = (0..list.len())
+            .filter(|&index| stays[index])
+            .filter(unnamed)
+            .map(|index| {
+                let channel = list[index].clone();
+                Channel {
+                    center_hz: self.history[index].filed_hz.unwrap_or(channel.center_hz),
+                    ..channel
+                }
+            })
+            .collect();
+        let mut staying = stays.iter();
+        self.history.retain(|_| *staying.next().unwrap_or(&true));
         let kept = list.iter().zip(&stays).filter(|(_, stays)| **stays);
         let channels: Vec<Channel> = kept.map(|(channel, _)| channel.clone()).collect();
         let gone = list.len() - channels.len();
@@ -294,16 +436,8 @@ impl ChannelsView {
             .filter_map(|(index, start)| Some((moved[index]?, start)))
             .collect();
         self.selected = None;
-        // Those that stay without a name: the file is told, or it would
-        // take them for let go too.
-        let unnamed = |channel: &&Channel| channel.name.is_none() && !channel.hidden;
-        let keep: Vec<Channel> = channels.iter().filter(unnamed).cloned().collect();
-        let stays_made = |change: &Change| match change {
-            Change::Made(made) => keep.contains(made),
-            Change::ForgetMade { .. } => true,
-        };
-        self.changes.retain(stays_made);
-        self.changes.push(Change::ForgetMade { keep });
+        let band = self.edges();
+        self.changes.push(Change::ForgetMade { band, keep });
         self.channels = Channels::new(channels);
         gone
     }
@@ -384,6 +518,9 @@ impl ChannelsView {
         for answer in answers {
             if let Some(index) = self.channels.find(answer.question.hz) {
                 self.history[index].carried.on_answer(answer);
+                if let Some(Kind::Heard(mode)) = self.kind(index) {
+                    self.settle(index, mode);
+                }
             }
         }
     }
@@ -419,10 +556,13 @@ impl ChannelsView {
         self.channels.list()
     }
 
-    /// How many channels `X` would let go.
-    pub fn made(&self) -> usize {
-        let all = 0..self.channels.list().len();
-        all.filter(|&index| self.idle_made(index)).count()
+    /// How many channels `X` would let go, and how many of them have no
+    /// row.
+    pub fn made(&self) -> (usize, usize) {
+        let shown = self.shown();
+        let all = (0..shown.len()).filter(|&index| self.idle_made(index));
+        let (with, without): (Vec<usize>, Vec<usize>) = all.partition(|&index| shown[index]);
+        (with.len() + without.len(), without.len())
     }
 
     /// Whether a signal judged new was on channel `index` in the hours
@@ -431,11 +571,37 @@ impl ChannelsView {
         self.history[index].new_seconds > 0
     }
 
-    /// The channels with a row that have something new.
+    /// The band's channels that have something new, with a row or without:
+    /// what is new and not known is what one looks for.
     pub fn with_new(&self) -> usize {
-        let list = self.channels.list().iter().enumerate();
-        let shown = list.filter(|(_, channel)| !channel.hidden);
-        shown.filter(|(index, _)| self.has_new(*index)).count()
+        let band = self.band_rows().into_iter();
+        band.filter(|row| self.has_new(row.index)).count()
+    }
+
+    /// Whether every channel of the band has a row.
+    pub fn shows_all(&self) -> bool {
+        self.all
+    }
+
+    /// Every channel of the band has a row, or only those to listen to
+    /// again.
+    pub fn toggle_all(&mut self) {
+        self.all = !self.all;
+    }
+
+    /// The channels of the band that have no row.
+    pub fn unshown(&self) -> Unshown {
+        let shown = self.shown();
+        let mut unshown = Unshown::default();
+        for index in (0..shown.len()).filter(|&index| self.in_band(index) && !shown[index]) {
+            match self.kind(index) {
+                Some(Kind::Data) => unshown.data += 1,
+                // Something to hear always has one, but under `n`.
+                Some(Kind::Heard(_)) => {}
+                None => unshown.untold += 1,
+            }
+        }
+        unshown
     }
 
     pub fn only_new(&self) -> bool {
@@ -451,12 +617,67 @@ impl ChannelsView {
         }
     }
 
-    /// The rows from the lowest frequency up; hidden channels have none,
-    /// nor those without anything new while only those are asked for.
+    /// Which channels have a row: of the band received those that can be
+    /// listened to, the user's own — named, or with an alert's rule for
+    /// it — and the selected one; or all of the band; or, while only those
+    /// are asked for, what has something new, whatever it carries.
+    fn shown(&self) -> Vec<bool> {
+        let list = self.channels.list();
+        let ruled = self.with_a_rule();
+        let shown = |index: usize| match self.only_new {
+            true => self.has_new(index),
+            false => {
+                !self.telling
+                    || self.all
+                    || ruled[index]
+                    || list[index].name.is_some()
+                    || matches!(self.kind(index), Some(Kind::Heard(_)))
+                    || self.selected == Some(index)
+            }
+        };
+        (0..list.len())
+            .map(|index| self.in_band(index) && shown(index))
+            .collect()
+    }
+
+    /// Which channels have an alert's rule of their own: one that holds the
+    /// centre of no channel this one is not in. A rule over a whole band is
+    /// none's.
+    fn with_a_rule(&self) -> Vec<bool> {
+        let list = self.channels.list();
+        let mut ruled = vec![false; list.len()];
+        for &(low_hz, high_hz) in &self.ruled {
+            let covers = |channel: &Channel| {
+                !channel.hidden && (low_hz..=high_hz).contains(&channel.center_hz)
+            };
+            let covered: Vec<usize> = (0..list.len())
+                .filter(|&index| covers(&list[index]))
+                .collect();
+            for &index in &covered {
+                let center_hz = list[index].center_hz;
+                ruled[index] |= covered.iter().all(|&other| list[other].contains(center_hz));
+            }
+        }
+        ruled
+    }
+
+    /// The rows from the lowest frequency up.
     pub fn rows(&self) -> Vec<Row<'_>> {
+        self.rows_of(&self.shown())
+    }
+
+    /// Every channel of the band, with a row or without: the periodicity
+    /// is of sensors and remotes too.
+    pub fn band_rows(&self) -> Vec<Row<'_>> {
+        let count = self.channels.list().len();
+        let of_band: Vec<bool> = (0..count).map(|index| self.in_band(index)).collect();
+        self.rows_of(&of_band)
+    }
+
+    fn rows_of(&self, chosen: &[bool]) -> Vec<Row<'_>> {
         let list = self.channels.list().iter().enumerate();
         let mut rows: Vec<Row> = list
-            .filter(|(index, channel)| !channel.hidden && (!self.only_new || self.has_new(*index)))
+            .filter(|(index, _)| chosen[*index])
             .map(|(index, channel)| Row { channel, index })
             .collect();
         rows.sort_by(|a, b| a.channel.center_hz.total_cmp(&b.channel.center_hz));
@@ -580,9 +801,9 @@ impl ChannelsView {
         self.selected
     }
 
-    /// Selects channel `index`, if it has a row.
+    /// Selects channel `index`, if it is of the band.
     pub fn select(&mut self, index: usize) {
-        if self.rows().iter().any(|row| row.index == index) {
+        if self.band_rows().iter().any(|row| row.index == index) {
             self.selected = Some(index);
         }
     }
@@ -595,20 +816,26 @@ impl ChannelsView {
 
     /// Moves the selection by rows; it appears on the first row.
     pub fn move_selection(&mut self, by: isize) {
-        let rows = self.rows();
-        let Some(last) = rows.len().checked_sub(1) else {
-            return;
-        };
-        let row = match self.selected_row() {
-            Some(row) => row.saturating_add_signed(by).min(last),
-            None => 0,
-        };
-        self.selected = Some(rows[row].index);
+        self.selected = moved(self.selected, &self.rows(), by);
+    }
+
+    /// The same through every channel of the band.
+    pub fn move_through_band(&mut self, by: isize) {
+        self.selected = moved(self.selected, &self.band_rows(), by);
     }
 
     pub fn release(&mut self) {
         self.selected = None;
     }
+}
+
+/// The channel `by` rows from the selected one; the first when none of the
+/// rows is.
+fn moved(selected: Option<usize>, rows: &[Row], by: isize) -> Option<usize> {
+    let last = rows.len().checked_sub(1)?;
+    let at = rows.iter().position(|row| Some(row.index) == selected);
+    let row = at.map_or(0, |row| row.saturating_add_signed(by).min(last));
+    Some(rows[row].index)
 }
 
 /// "45 s", "12 m", "3.5 h": a stretch of time at a glance.
@@ -626,7 +853,6 @@ pub fn format_ago(time: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sdr_decode::listen::Mode;
     use sdr_dsp::modulation::{Modulation, Told};
 
     fn event(start_ms: u64, duration_ms: u64, center_hz: f64) -> Event {
@@ -659,6 +885,7 @@ mod tests {
             center_hz: 433.3e6,
             width_hz: 25e3,
             hidden: false,
+            mode: None,
         }]);
         view.on_events(&[
             event(0, 40, 433.5e6),
@@ -671,10 +898,7 @@ mod tests {
         assert_eq!(centers, [433.1e6, 433.3e6, 433.5e6]);
         assert_eq!(rows[1].index, 0);
         assert_eq!(rows[1].channel.name.as_deref(), Some("mine"));
-        // Only what was made here is to be saved, and once.
-        let changes = view.take_changes();
-        assert_eq!(changes.len(), 2);
-        assert!(matches!(&changes[0], Change::Made(made) if made.center_hz == 433.5e6));
+        // The file gets none before it is told to be one to listen to.
         assert!(view.take_changes().is_empty());
     }
 
@@ -685,6 +909,7 @@ mod tests {
             center_hz,
             width_hz,
             hidden: false,
+            mode: None,
         };
         let mut view = ChannelsView::new(vec![
             of(445.794e6, 30.5e3),
@@ -710,6 +935,7 @@ mod tests {
             center_hz: 433.92e6,
             width_hz: 10e3,
             hidden: true,
+            mode: None,
         }]);
         view.on_events(&[event(0, 5000, 433.92e6)]);
         assert!(view.rows().is_empty());
@@ -806,7 +1032,6 @@ mod tests {
         assert!(view.rows().is_empty());
         view.set_open(&[event(0, 1000, 433.5e6)]);
         assert_eq!(view.rows().len(), 1);
-        assert_eq!(view.take_changes().len(), 1);
         assert_eq!(shares(&view, 0, 2), [Some(1.0), Some(1.0)]);
         assert_eq!(view.quiet_for(0), None);
     }
@@ -952,6 +1177,7 @@ mod tests {
             center_hz: 446.1e6,
             width_hz: 12.5e3,
             hidden: false,
+            mode: None,
         }]);
         view.on_frame(Duration::ZERO, 446.0e6, 2_400_000);
         // Enter on the channel: from 2 s the spike is on it. The frame
@@ -979,6 +1205,7 @@ mod tests {
             center_hz,
             width_hz: 12.5e3,
             hidden,
+            mode: None,
         };
         let mut view = ChannelsView::new(vec![
             // Without a name and not hidden: as good as made here.
@@ -994,12 +1221,11 @@ mod tests {
         ]);
         view.set_now(secs(1));
         view.move_selection(isize::MAX);
-        assert_eq!(view.take_changes().len(), 2);
-        // Two more, not yet told to the file; one of them is on now,
-        // and so is one the file has.
+        // Nothing is told of them: the file gets none.
+        assert!(view.take_changes().is_empty());
         view.on_events(&[event(0, 500, 433.9e6), event(0, 500, 434.0e6)]);
         view.set_open(&[event(600, 400, 433.7e6), event(700, 300, 434.0e6)]);
-        assert_eq!(view.made(), 3);
+        assert_eq!(view.made(), (3, 0));
         assert_eq!(view.forget_made(), 3);
         let on_now = |view: &ChannelsView| -> Vec<Channel> {
             let rows = view.rows().into_iter();
@@ -1009,14 +1235,12 @@ mod tests {
         let stay = on_now(&view);
         assert_eq!(stay.len(), 2);
         assert_eq!(stay[1].center_hz, 434.0e6);
-        // The one on now that the file has not seen is still to be
-        // added; the silent one never gets there.
         assert_eq!(
             view.take_changes(),
-            [
-                Change::Made(stay[1].clone()),
-                Change::ForgetMade { keep: stay.clone() }
-            ]
+            [Change::ForgetMade {
+                band: (0.0, f64::INFINITY),
+                keep: stay.clone()
+            }]
         );
         let rows = view.rows();
         let centers: Vec<f64> = rows.iter().map(|row| row.channel.center_hz).collect();
@@ -1027,14 +1251,14 @@ mod tests {
         assert!(view.active(rows[1].index) && view.active(rows[2].index));
         assert!(!view.active(rows[0].index));
         assert_eq!(view.selected(), None);
-        assert_eq!(view.made(), 0);
+        assert_eq!(view.made(), (0, 0));
         // The hidden one still takes its events; a signal makes its
         // channel again.
         view.on_events(&[event(1000, 500, 433.92e6), event(1000, 500, 433.8e6)]);
         assert_eq!(view.rows().len(), 4);
         // When the signals stop, those channels can go too.
         view.set_open(&[]);
-        assert_eq!(view.made(), 3);
+        assert_eq!(view.made(), (3, 0));
     }
 
     #[test]
@@ -1075,6 +1299,7 @@ mod tests {
             center_hz: 433.1e6,
             width_hz: 10e3,
             hidden: true,
+            mode: None,
         }]);
         for turn in 0..30 {
             view.on_events(&[
@@ -1124,6 +1349,199 @@ mod tests {
         assert_eq!(view.kind(0), None);
     }
 
+    /// The strip telling what its channels carry, in the band around
+    /// 433.92 MHz.
+    fn telling(file: Vec<Channel>) -> ChannelsView {
+        let mut view = ChannelsView::new(file);
+        view.set_telling(true);
+        view.on_frame(Duration::ZERO, 433.92e6, 2_400_000);
+        view
+    }
+
+    fn of(name: Option<&str>, center_hz: f64, mode: Option<Mode>) -> Channel {
+        Channel {
+            name: name.map(String::from),
+            center_hz,
+            width_hz: 10e3,
+            hidden: false,
+            mode,
+        }
+    }
+
+    /// The channel at `hz` is judged twice to be `modulation`, `off_hz`
+    /// from there.
+    fn told(view: &mut ChannelsView, hz: f64, modulation: Modulation, off_hz: f64) {
+        let answer = Answer {
+            question: Question {
+                hz,
+                width_hz: 10e3,
+                from: secs(0),
+                to: secs(1),
+            },
+            told: Some(Told {
+                modulation,
+                offset_hz: off_hz,
+            }),
+        };
+        view.on_answers(&[answer, answer]);
+    }
+
+    fn centers(rows: &[Row]) -> Vec<f64> {
+        rows.iter().map(|row| row.channel.center_hz).collect()
+    }
+
+    #[test]
+    fn of_the_band_only_what_can_be_heard_has_a_row() {
+        let mut view = telling(vec![
+            of(None, 433.2e6, None),
+            of(Some("gate"), 433.3e6, None),
+            // Told in an earlier run, here and in another band.
+            of(None, 433.4e6, Some(Mode::Nfm)),
+            of(None, 124.8e6, Some(Mode::Am)),
+            of(Some("tower"), 118.1e6, None),
+        ]);
+        view.on_events(&[
+            event(0, 1_500, 433.5e6),
+            event(0, 1_500, 433.6e6),
+            event(0, 40, 433.7e6),
+        ]);
+        assert_eq!(centers(&view.rows()), [433.3e6, 433.4e6]);
+        assert_eq!(view.kind(2), Some(Kind::Heard(Mode::Nfm)));
+        told(&mut view, 433.5e6, Modulation::Usb, 0.0);
+        told(&mut view, 433.6e6, Modulation::Fsk, 0.0);
+        assert_eq!(centers(&view.rows()), [433.3e6, 433.4e6, 433.5e6]);
+        let unshown = Unshown { data: 1, untold: 2 };
+        assert_eq!(view.unshown(), unshown);
+        view.toggle_all();
+        assert_eq!(view.rows().len(), 6);
+        assert_eq!(view.unshown(), Unshown::default());
+        view.toggle_all();
+        assert_eq!(view.rows().len(), 3);
+        // A rule of the channel's own gives it a row, one over the band
+        // none.
+        view.watch(vec![(433.05e6, 434.79e6), (433.695e6, 433.705e6)]);
+        assert_eq!(centers(&view.rows()), [433.3e6, 433.4e6, 433.5e6, 433.7e6]);
+        // Another band: its channels, and nothing selected of this one's.
+        view.move_selection(0);
+        assert!(view.selected().is_some());
+        view.on_frame(secs(5), 124.0e6, 2_400_000);
+        assert_eq!(centers(&view.rows()), [124.8e6]);
+        assert!(view.selected().is_none());
+    }
+
+    #[test]
+    fn what_is_new_has_a_row_whatever_it_carries() {
+        let mut view = telling(Vec::new());
+        view.on_events(&[
+            Event {
+                novelty: Some(sdr_detect::Verdict::New),
+                ..event(0, 40, 433.5e6)
+            },
+            event(0, 40, 433.7e6),
+        ]);
+        assert!(view.rows().is_empty());
+        assert_eq!(view.with_new(), 1);
+        view.toggle_only_new();
+        assert_eq!(centers(&view.rows()), [433.5e6]);
+    }
+
+    #[test]
+    fn the_file_gets_a_channel_when_it_is_told_where_it_is_heard() {
+        // One an earlier build made too wide, off its frequency.
+        let old = Channel {
+            width_hz: 65e3,
+            ..of(None, 433.95e6, None)
+        };
+        let mut view = telling(vec![old, of(Some("gate"), 433.3e6, None)]);
+        view.on_events(&[
+            event(0, 1_500, 433.502e6),
+            event(0, 1_500, 433.94e6),
+            event(0, 1_500, 433.3e6),
+        ]);
+        assert!(view.take_changes().is_empty());
+        told(&mut view, 433.502e6, Modulation::Fm, 1_100.0);
+        told(&mut view, 433.94e6, Modulation::Fm, 0.0);
+        told(&mut view, 433.3e6, Modulation::Fm, 0.0);
+        let made = Channel {
+            width_hz: 12_500.0,
+            ..of(None, 433.503e6, Some(Mode::Nfm))
+        };
+        let changes = view.take_changes();
+        assert_eq!(
+            changes,
+            [
+                Change::Made(made.clone()),
+                Change::Told {
+                    center_hz: 433.95e6,
+                    mode: Mode::Nfm
+                },
+            ]
+        );
+        // The old one is as wide as it is here, and leaves its neighbours
+        // their signals.
+        assert_eq!(view.list()[0].center_hz, 433.94e6);
+        view.on_events(&[event(2_000, 40, 433.965e6)]);
+        assert_eq!(view.list().len(), 4);
+        // Told the same again, there is nothing to write; X names it by
+        // where it is in the file.
+        told(&mut view, 433.94e6, Modulation::Fm, 0.0);
+        assert!(view.take_changes().is_empty());
+        view.set_open(&[event(3_000, 100, 433.94e6)]);
+        assert_eq!(view.forget_made(), 2);
+        match &view.take_changes()[..] {
+            [Change::ForgetMade { band, keep }] => {
+                assert_eq!(*band, (432.72e6, 435.12e6));
+                assert_eq!(keep.len(), 1);
+                assert_eq!(keep[0].center_hz, 433.95e6);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_piece_of_a_channel_told_is_not_told_again() {
+        let mut view = telling(Vec::new());
+        view.on_events(&[event(0, 1_500, 433.500e6), event(0, 1_500, 433.507e6)]);
+        assert_eq!(view.list().len(), 2);
+        told(&mut view, 433.500e6, Modulation::Fm, 2_000.0);
+        view.take_changes();
+        // Judged before the first was told: the same voice.
+        told(&mut view, 433.511e6, Modulation::Fm, -8_000.0);
+        assert_eq!(centers(&view.rows()), [433.502e6]);
+        assert!(view.take_changes().is_empty());
+    }
+
+    #[test]
+    fn letting_go_is_of_this_band_alone() {
+        let mut view = telling(vec![of(None, 433.2e6, None), of(None, 124.8e6, None)]);
+        assert_eq!(view.made(), (1, 1));
+        assert_eq!(view.forget_made(), 1);
+        assert_eq!(view.list().len(), 1);
+        assert_eq!(view.list()[0].center_hz, 124.8e6);
+    }
+
+    #[test]
+    fn when_all_places_are_taken_a_voice_gets_that_of_a_silent_burst() {
+        let mut view = telling(Vec::new());
+        let burst = |n: u64| event(n * 10, 5, 432.8e6 + 20e3 * (n % 110) as f64);
+        for n in 0..110 {
+            view.on_events(&[burst(n)]);
+        }
+        // The rest in bands around: the count is of the run.
+        for n in 110..sdr_detect::channel::MAX_MADE as u64 {
+            view.on_events(&[event(n * 10, 5, 440e6 + 20e3 * n as f64)]);
+        }
+        told(&mut view, 432.8e6, Modulation::Fm, 0.0);
+        let count = view.list().len();
+        assert_eq!(count, sdr_detect::channel::MAX_MADE);
+        // The first is told, so the second, silent for the longest, goes.
+        view.on_events(&[event(9_000, 1_500, 434.99e6 + 40e3)]);
+        assert_eq!(view.list().len(), count);
+        assert_eq!(view.list()[1].center_hz, 435.03e6);
+        assert_eq!(view.quiet_for(1), Some(Duration::ZERO));
+        assert_eq!(view.list()[0].mode, Some(Mode::Nfm));
+    }
+
     #[test]
     fn four_are_judged_at_a_time_the_strongest_first_and_then_the_others() {
         let mut view = ChannelsView::new(Vec::new());
@@ -1167,6 +1585,7 @@ mod tests {
             center_hz: 433.5e6,
             width_hz: 10e3,
             hidden: true,
+            mode: None,
         }]);
         view.on_events(&[event(0, 3_000, 433.5e6)]);
         assert!(view.questions().is_empty());
