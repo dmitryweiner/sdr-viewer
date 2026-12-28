@@ -16,7 +16,7 @@ use sdr_gps::Place;
 
 use crate::axis::TimeAxis;
 use crate::gps::format_metres;
-use crate::map::{Kind, MapView, Marker};
+use crate::map::{Kind, MapView, Marker, Spot};
 
 /// How far back each device's messages are kept.
 pub const HISTORY_S: u64 = 24 * 3600;
@@ -93,6 +93,8 @@ pub struct DecodersView {
     here: Option<Place>,
     /// The devices on a map (`v`) in place of the list.
     pub map: MapView,
+    /// Where the other decoders' maps were left.
+    spots: Vec<(Decoder, Spot)>,
 }
 
 /// A device's position this recent is bright on the map: a ship under
@@ -120,6 +122,7 @@ impl DecodersView {
             erased_at: Vec::new(),
             here: None,
             map: MapView::default(),
+            spots: Vec::new(),
         }
     }
 
@@ -127,11 +130,14 @@ impl DecodersView {
         self.decoder
     }
 
-    /// Shows this decoder's devices from now on; another's is selected no
-    /// more. Whether it is another.
+    /// Shows this decoder's devices from now on, their map where it was
+    /// left; another's is selected no more. Whether it is another.
     pub fn set_decoder(&mut self, decoder: Decoder) -> bool {
         let changed = self.decoder != decoder;
         if changed {
+            let left = (self.spots.iter()).position(|(of, _)| *of == decoder);
+            let its = left.map_or_else(Spot::default, |at| self.spots.swap_remove(at).1);
+            self.spots.push((self.decoder, self.map.swap_spot(its)));
             self.decoder = decoder;
             self.selected = None;
         }
@@ -820,6 +826,34 @@ pub(crate) mod tests {
         assert_eq!(view.heard(), 2);
         view.set_decoder(Decoder::Rtl433);
         assert_eq!((view.known(), view.heard()), (1, 2));
+    }
+
+    #[test]
+    fn every_decoder_has_a_map_of_its_own() {
+        let mut view = DecodersView::default();
+        let place = |latitude| [("latitude", latitude), ("longitude", "-74.0")];
+        for (model, id, latitude) in [("ADS-B", "A", "40.7"), ("AIS", "S", "51.0")] {
+            let message = message(model, id, 1.0, &place(latitude));
+            view.on_update(DecoderUpdate::Message(message));
+        }
+        let middle = |view: &DecodersView| {
+            let (markers, _) = view.markers();
+            let shown = view.map.view(&markers, None, 100, 50);
+            shown.map(|shown| shown.center.latitude)
+        };
+        view.set_decoder(Decoder::Adsb);
+        view.map.toggle();
+        assert_eq!(middle(&view), Some(40.7));
+        view.map.pan(0.0, 1.0);
+        let put = middle(&view);
+        assert_ne!(put, Some(40.7));
+        view.set_decoder(Decoder::Ais);
+        assert!(view.map.shown);
+        assert_eq!(middle(&view), Some(51.0));
+        view.set_decoder(Decoder::Adsb);
+        assert_eq!(middle(&view), put);
+        view.set_decoder(Decoder::Ais);
+        assert_eq!(middle(&view), Some(51.0));
     }
 
     #[test]

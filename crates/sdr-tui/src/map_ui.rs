@@ -65,18 +65,21 @@ pub(crate) fn draw(
                 .set_style(Style::new().fg(colour(upper)).bg(colour(lower)));
         }
     }
-    let mut taken = vec![false; width * height];
-    // The scale's corner is no city's.
-    let scale = scale_line(&view, unplaced);
-    let scale_width = (scale.width()).min(width);
-    let bottom = (height - 1) * width;
-    taken[bottom..bottom + scale_width].fill(true);
     let cell = |place: Place| {
         let (x, y) = view.pixel(place);
         let (x, y) = (x.floor(), (y / 2.0).floor());
         ((0.0..width as f64).contains(&x) && (0.0..height as f64).contains(&y))
             .then_some((x as usize, y as usize))
     };
+    let mut taken = vec![false; width * height];
+    // The scale's corner is no city's.
+    let unseen = (markers.iter())
+        .filter(|marker| cell(marker.place).is_none())
+        .count();
+    let scale = scale_line(&view, map.auto(), unseen, unplaced);
+    let scale_width = (scale.width()).min(width);
+    let bottom = (height - 1) * width;
+    taken[bottom..bottom + scale_width].fill(true);
     // The sources' places and names first, so no city takes them.
     let mut order: Vec<&Marker> = markers.iter().collect();
     order.sort_by_key(|marker| (!marker.selected, !marker.fresh));
@@ -205,8 +208,9 @@ fn put(frame: &mut Frame, area: Rect, (x, y): (usize, usize), text: &str, style:
     }
 }
 
-/// "━━━━━━━━ 5 km", for the bottom left, and how many tell no position.
-fn scale_line(view: &View, unplaced: usize) -> Line<'static> {
+/// "━━━━━━━━ 5 km", for the bottom left, the automatic scale while it is
+/// on, and how many sources are out of sight and tell no position.
+fn scale_line(view: &View, auto: bool, unseen: usize, unplaced: usize) -> Line<'static> {
     let length = scale_m(view.metres_per_pixel * SCALE_CELLS);
     let cells = (length / view.metres_per_pixel).round().max(1.0) as usize;
     let mut spans = vec![
@@ -214,6 +218,12 @@ fn scale_line(view: &View, unplaced: usize) -> Line<'static> {
         Span::raw("━".repeat(cells)).white(),
         Span::raw(format!(" {} ", format_metres(length))).white(),
     ];
+    if auto {
+        spans.push(Span::raw(" auto ").fg(HERE));
+    }
+    if unseen > 0 {
+        spans.push(Span::raw(format!(" {unseen} out of sight ")).gray());
+    }
     if unplaced > 0 {
         let tell = if unplaced == 1 { "tells" } else { "tell" };
         spans.push(Span::raw(format!(" {unplaced} more {tell} no position ")).gray());

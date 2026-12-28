@@ -29,7 +29,7 @@ const KEYS: [(&str, &str); 5] = [
 
 /// The spectrum's keys but the last; the density has them too.
 const BAND_KEYS: [(&str, &str); 10] = [
-    ("←, →", "move the cursor (Shift: faster)"),
+    ("←, →", "move the cursor, on over the edge (Shift: faster)"),
     ("Enter", "tune to the cursor"),
     ("d", "rtl_433 hears around the cursor"),
     ("f", "type a frequency"),
@@ -58,12 +58,13 @@ const PERIOD_KEYS: [(&str, &str); 3] = [
     ("Enter", "tune to the selected channel"),
 ];
 
-const MESH_KEYS: [(&str, &str); 8] = [
+const MESH_KEYS: [(&str, &str); 9] = [
     ("↑, ↓", "select a node (PgUp, PgDn, Home, End)"),
     ("v", "the nodes on a map, or the list"),
+    ("map: ←→↑↓", "move it (Shift: a view); PgUp, PgDn select"),
     (
-        "map: ←→↑↓",
-        "move it (Shift: a view); PgUp, PgDn select; c: all again",
+        "map: c, F",
+        "every source in sight once, always (or no more)",
     ),
     (
         "+, -",
@@ -75,13 +76,14 @@ const MESH_KEYS: [(&str, &str); 8] = [
     ("X, X", "erase every node: those heard again come back"),
 ];
 
-const DECODER_KEYS: [(&str, &str); 6] = [
+const DECODER_KEYS: [(&str, &str); 7] = [
     ("↑, ↓", "select a device (PgUp, PgDn, Home, End)"),
     ("[, ]", "tune to the decoders' next band, from RDS to ADS-B"),
     ("v", "the devices on a map, or the list"),
+    ("map: ←→↑↓", "move it (Shift: a view); PgUp, PgDn select"),
     (
-        "map: ←→↑↓",
-        "move it (Shift: a view); PgUp, PgDn select; c: all again",
+        "map: c, F",
+        "every source in sight once, always (or no more)",
     ),
     (
         "+, -",
@@ -1768,6 +1770,30 @@ mod tests {
         insta::assert_snapshot!(render(&app, 80, 24).backend());
         press_key(&mut app, 'v');
         assert!(render_text(&app, 80, 24).contains("738de4"));
+    }
+
+    #[test]
+    fn the_map_tells_its_mode_and_the_sources_out_of_sight() {
+        use crate::decoders::tests::message;
+        use sdr_decode::bridge::DecoderUpdate;
+        let mut app = decoders_app();
+        app.decoders.set_decoder(sdr_decode::bridge::Decoder::Adsb);
+        press_key(&mut app, 'v');
+        let heard = |app: &mut App, id: &str, latitude: &str| {
+            let fields = [("latitude", latitude), ("longitude", "2.45")];
+            let message = message("ADS-B", id, 3_590.0, &fields);
+            app.decoders.on_update(DecoderUpdate::Message(message));
+            render_text(app, 80, 24)
+        };
+        let text = heard(&mut app, "738de0", "48.95");
+        assert!(!text.contains("out of sight"), "{text}");
+        assert!(!text.contains(" auto "), "{text}");
+        let text = heard(&mut app, "738de1", "44.0");
+        assert!(text.contains(" 1 out of sight "), "{text}");
+        press_key(&mut app, 'F');
+        let text = render_text(&app, 80, 24);
+        assert!(text.contains(" auto "), "{text}");
+        assert!(!text.contains("out of sight"), "{text}");
     }
 
     #[test]

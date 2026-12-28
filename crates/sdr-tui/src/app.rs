@@ -219,6 +219,8 @@ pub struct App {
     armed: Option<(Screen, char)>,
     /// What `l` listens to, while it does.
     listening: Option<Listening>,
+    /// The band asked for as the cursor went over the edge of this one.
+    entering: Option<Entering>,
     /// How far this session's times were put right by the GPS's time,
     /// milliseconds, after its first fix: 0 when they were not.
     clock: Option<i64>,
@@ -244,6 +246,15 @@ impl Listening {
             mode: self.chosen.unwrap_or(Mode::of(self.hz)),
         }
     }
+}
+
+/// The band beside the one shown, on its way: the view and the cursor
+/// move there with its first frame, so a source that cannot be retuned
+/// leaves them where they are.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Entering {
+    center_hz: f64,
+    up: bool,
 }
 
 /// Cursor steps as shares of the width: fine, and coarse with Shift.
@@ -281,6 +292,7 @@ impl App {
             picture: None,
             armed: None,
             listening: None,
+            entering: None,
             clock: None,
             frequencies: Frequencies::default(),
             source,
@@ -362,7 +374,24 @@ impl App {
         self.channels
             .on_frame(frame.time, frame.center_hz, frame.sample_rate);
         self.alerts.set_now(frame.time);
+        let cursor_hz = self.cursor_hz();
         self.spectrum.on_frame(frame, levels);
+        // A paused picture enters it once it goes on.
+        let shown = self.spectrum.latest().map(|latest| latest.center_hz);
+        if let Some(entering) = self.entering
+            && shown == Some(entering.center_hz)
+        {
+            self.entering = None;
+            self.spectrum.enter(entering.up, cursor_hz);
+        }
+    }
+
+    /// What the source refused or a file could not do, for the status
+    /// line. The band beside, if one was asked for, may be asked for
+    /// again.
+    pub fn on_notice(&mut self, notice: String) {
+        self.notice = Some(notice);
+        self.entering = None;
     }
 
     /// Rules met by events: told on the status line. Says whether the
@@ -583,8 +612,14 @@ impl App {
             KeyCode::Home => self.decoders.move_selection(isize::MIN),
             KeyCode::End => self.decoders.move_selection(isize::MAX),
             KeyCode::Char('v') => self.decoders.map.toggle(),
-            KeyCode::Char('+' | '=') if self.decoders.map.shown => self.decoders.map.zoom_in(),
-            KeyCode::Char('-') if self.decoders.map.shown => self.decoders.map.zoom_out(),
+            KeyCode::Char('+' | '=') if self.decoders.map.shown => {
+                let (markers, here) = (self.decoders.markers().0, self.decoders.here());
+                self.decoders.map.zoom_in(&markers, here);
+            }
+            KeyCode::Char('-') if self.decoders.map.shown => {
+                let (markers, here) = (self.decoders.markers().0, self.decoders.here());
+                self.decoders.map.zoom_out(&markers, here);
+            }
             KeyCode::Char('+' | '=') => self.decoders.zoom_in(),
             KeyCode::Char('-') => self.decoders.zoom_out(),
             KeyCode::Char('[') => self.tune_to_stop(false),
@@ -920,8 +955,14 @@ impl App {
             KeyCode::Home => self.mesh.move_selection(isize::MIN),
             KeyCode::End => self.mesh.move_selection(isize::MAX),
             KeyCode::Char('v') => self.mesh.map.toggle(),
-            KeyCode::Char('+' | '=') if self.mesh.map.shown => self.mesh.map.zoom_in(),
-            KeyCode::Char('-') if self.mesh.map.shown => self.mesh.map.zoom_out(),
+            KeyCode::Char('+' | '=') if self.mesh.map.shown => {
+                let (markers, here) = (self.mesh.markers().0, self.mesh.here());
+                self.mesh.map.zoom_in(&markers, here);
+            }
+            KeyCode::Char('-') if self.mesh.map.shown => {
+                let (markers, here) = (self.mesh.markers().0, self.mesh.here());
+                self.mesh.map.zoom_out(&markers, here);
+            }
             KeyCode::Char('+' | '=') => self.mesh.zoom_in(),
             KeyCode::Char('-') => self.mesh.zoom_out(),
             KeyCode::Char('s') => self.mesh.next_order(),
@@ -1055,14 +1096,8 @@ impl App {
             CURSOR_STEP
         };
         match key.code {
-            KeyCode::Left => {
-                self.spectrum.move_cursor(-step);
-                self.follow_cursor();
-            }
-            KeyCode::Right => {
-                self.spectrum.move_cursor(step);
-                self.follow_cursor();
-            }
+            KeyCode::Left => self.step_cursor(-step),
+            KeyCode::Right => self.step_cursor(step),
             KeyCode::Char('l') => self.toggle_listening(),
             KeyCode::Char('M') => self.step_mode(),
             KeyCode::Char(' ') => self.spectrum.paused = !self.spectrum.paused,
@@ -1077,9 +1112,7 @@ impl App {
             KeyCode::Char(']') => self.tune_by_view(0.5),
             KeyCode::Enter => self.tune_to_cursor(),
             KeyCode::Char('d') => {
-                if let (Some(latest), Some(cursor)) = (self.spectrum.latest(), self.spectrum.cursor)
-                {
-                    let hz = self.spectrum.hz(latest, cursor);
+                if let Some(hz) = self.cursor_hz() {
                     self.decode_at(hz);
                 }
             }
@@ -1130,6 +1163,7 @@ impl App {
 
     fn tune(&mut self, center_hz: f64) {
         self.commands.push(Command::Tune(center_hz));
+        self.entering = None;
         self.spectrum.recenter();
         // The sound goes where the cursor does: to the middle.
         self.listen_at(center_hz);
@@ -1165,12 +1199,43 @@ impl App {
             .push(Command::Listen(Some(listening.listen())));
     }
 
-    /// The sound follows the cursor moved.
-    fn follow_cursor(&mut self) {
-        if let (Some(latest), Some(cursor)) = (self.spectrum.latest(), self.spectrum.cursor) {
-            let hz = self.spectrum.hz(latest, cursor);
+    /// The arrows: the cursor, and the sound with it. From the edge of the
+    /// view it goes on in the next part of the band, and from the band's
+    /// own edge in the band beside, on the same frequency.
+    fn step_cursor(&mut self, by: f64) {
+        let up = by > 0.0;
+        let edge = if up { 1.0 } else { 0.0 };
+        if self.spectrum.cursor == Some(edge) {
+            if !self.spectrum.slide(up) {
+                self.tune_beside(up);
+            }
+            return;
+        }
+        self.spectrum.move_cursor(by);
+        if let Some(hz) = self.cursor_hz() {
             self.listen_at(hz);
         }
+    }
+
+    /// Asks for the band whose edge is this one's: once, however long the
+    /// key is held. A paused picture is of its band alone.
+    fn tune_beside(&mut self, up: bool) {
+        let Some(latest) = self.spectrum.latest() else {
+            return;
+        };
+        if self.spectrum.paused || self.entering.is_some() {
+            return;
+        }
+        let rate = f64::from(latest.sample_rate);
+        let center_hz = latest.center_hz + if up { rate } else { -rate };
+        self.commands.push(Command::Tune(center_hz));
+        self.entering = Some(Entering { center_hz, up });
+    }
+
+    /// The cursor's frequency in the band shown.
+    fn cursor_hz(&self) -> Option<f64> {
+        let (latest, cursor) = (self.spectrum.latest()?, self.spectrum.cursor?);
+        Some(self.spectrum.hz(latest, cursor))
     }
 
     /// Listens at `hz` from now, if anything is listened to.
@@ -1194,8 +1259,7 @@ impl App {
     }
 
     fn tune_to_cursor(&mut self) {
-        if let (Some(latest), Some(cursor)) = (self.spectrum.latest(), self.spectrum.cursor) {
-            let center = self.spectrum.hz(latest, cursor);
+        if let Some(center) = self.cursor_hz() {
             self.tune(center);
         }
     }
@@ -1211,7 +1275,8 @@ const MAP_STEP: f64 = 0.1;
 const MAP_LEAP: f64 = 1.0;
 
 /// The map's own keys while it is shown: the arrows move it, PgUp and
-/// PgDn select the source before or after, `c` fits it again. Some with
+/// PgDn select the source before or after, `c` fits it once, `F` always
+/// or no more. Some with
 /// how far the selection moves (0: not at all — a move of 0 would select
 /// the first); None for a key that is not the map's.
 fn map_key(map: &mut MapView, key: KeyEvent) -> Option<isize> {
@@ -1226,6 +1291,7 @@ fn map_key(map: &mut MapView, key: KeyEvent) -> Option<isize> {
         KeyCode::Up => map.pan(0.0, -step),
         KeyCode::Down => map.pan(0.0, step),
         KeyCode::Char('c') => map.fit_again(),
+        KeyCode::Char('F') => map.toggle_auto(),
         KeyCode::PageUp => return Some(-1),
         KeyCode::PageDown => return Some(1),
         _ => return None,
@@ -2470,6 +2536,110 @@ mod tests {
         );
     }
 
+    fn frame_at(center_hz: f64) -> sdr_core::SpectrumFrame {
+        sdr_core::SpectrumFrame {
+            center_hz,
+            ..frame()
+        }
+    }
+
+    /// An app whose spectrum shows the band, its cursor at `cursor`.
+    fn app_with_cursor(cursor: f64) -> App {
+        let mut app = app();
+        app.on_frame(frame(), sdr_detect::Levels::default());
+        app.spectrum.cursor = Some(cursor);
+        app
+    }
+
+    #[test]
+    fn past_the_edge_the_cursor_goes_on_in_the_next_band() {
+        let mut app = app_with_cursor(0.998);
+        // The press that reaches the edge stops there.
+        press(&mut app, KeyCode::Right);
+        assert_eq!(app.spectrum.cursor, Some(1.0));
+        assert!(app.commands.is_empty());
+        press(&mut app, KeyCode::Right);
+        assert_eq!(app.commands, [Command::Tune(436.32e6)]);
+        // Until the new band is seen nothing moves, and no key held down
+        // asks again.
+        press(&mut app, KeyCode::Right);
+        app.on_frame(frame(), sdr_detect::Levels::default());
+        assert_eq!(app.commands.len(), 1);
+        assert_eq!(app.spectrum.cursor, Some(1.0));
+        app.on_frame(frame_at(436.32e6), sdr_detect::Levels::default());
+        assert_eq!(app.spectrum.cursor, Some(0.0));
+        press(&mut app, KeyCode::Right);
+        assert_eq!(app.spectrum.cursor, Some(0.005));
+        // And back.
+        app.commands.clear();
+        press(&mut app, KeyCode::Left);
+        press(&mut app, KeyCode::Left);
+        assert_eq!(app.commands, [Command::Tune(433.92e6)]);
+        app.on_frame(frame(), sdr_detect::Levels::default());
+        assert_eq!(app.spectrum.cursor, Some(1.0));
+    }
+
+    #[test]
+    fn zoomed_in_the_view_slides_before_the_receiver_is_retuned() {
+        let mut app = app_with_cursor(0.5);
+        press(&mut app, KeyCode::Char('+'));
+        app.spectrum.cursor = Some(1.0);
+        press(&mut app, KeyCode::Right);
+        assert!(app.commands.is_empty());
+        assert_eq!(app.spectrum.cursor, Some(0.5));
+        app.spectrum.cursor = Some(1.0);
+        press(&mut app, KeyCode::Right);
+        // By the whole band: its edge is the next one's.
+        assert_eq!(app.commands, [Command::Tune(436.32e6)]);
+        app.on_frame(frame_at(436.32e6), sdr_detect::Levels::default());
+        assert_eq!(app.spectrum.cursor, Some(0.0));
+        let latest = app.spectrum.latest().unwrap();
+        assert_eq!(app.spectrum.hz(latest, 0.0), 435.12e6);
+    }
+
+    #[test]
+    fn a_band_refused_leaves_the_cursor_at_the_edge_to_ask_again() {
+        let mut app = app_with_cursor(1.0);
+        press(&mut app, KeyCode::Right);
+        app.on_notice("not supported: a recording cannot be retuned".into());
+        assert!(app.notice.is_some());
+        app.on_frame(frame(), sdr_detect::Levels::default());
+        assert_eq!(app.spectrum.cursor, Some(1.0));
+        press(&mut app, KeyCode::Right);
+        assert_eq!(app.commands.len(), 2);
+    }
+
+    #[test]
+    fn a_tune_elsewhere_is_not_taken_for_the_next_band() {
+        let mut app = app_with_cursor(1.0);
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Char('['));
+        app.on_frame(frame_at(436.32e6), sdr_detect::Levels::default());
+        assert_eq!(app.spectrum.cursor, Some(0.5));
+    }
+
+    #[test]
+    fn a_paused_spectrum_ends_at_its_edge() {
+        let mut app = app_with_cursor(1.0);
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::Right);
+        assert!(app.commands.is_empty());
+        assert_eq!(app.spectrum.cursor, Some(1.0));
+    }
+
+    #[test]
+    fn the_sound_stays_on_its_frequency_over_the_edge() {
+        let mut app = app_with_cursor(1.0);
+        press(&mut app, KeyCode::Char('l'));
+        app.commands.clear();
+        press(&mut app, KeyCode::Right);
+        app.on_frame(frame_at(436.32e6), sdr_detect::Levels::default());
+        assert_eq!(app.commands, [Command::Tune(436.32e6)]);
+        assert_eq!(app.listening().map(|listen| listen.hz), Some(435.12e6));
+        press(&mut app, KeyCode::Right);
+        assert_eq!(listens(&app), [Some((435.132e6, Mode::Nfm))]);
+    }
+
     fn app_decoding() -> App {
         let mut app = app();
         app.decoders.link = decoders::Link::Starting;
@@ -2537,7 +2707,6 @@ mod tests {
         assert_eq!(put, drawn.moved(10.0, 0.0));
         press(&mut app, KeyCode::Down);
         assert_eq!(app.decoders.selected(), None);
-        assert!(app.decoders.map.is_put());
         press(&mut app, KeyCode::PageDown);
         press(&mut app, KeyCode::PageDown);
         let selected = app.decoders.selected().map(|row| row.name());
@@ -2546,7 +2715,22 @@ mod tests {
         let selected = app.decoders.selected().map(|row| row.name());
         assert_eq!(selected.as_deref(), Some("C"));
         press(&mut app, KeyCode::Char('c'));
-        assert!(!app.decoders.map.is_put());
+        let view = |app: &App| {
+            let markers = std::slice::from_ref(&marker);
+            app.decoders.map.view(markers, None, 100, 50).unwrap()
+        };
+        assert_eq!(view(&app), drawn);
+        // F: the automatic scale, which the arrows turn off.
+        assert!(!app.decoders.map.auto());
+        press(&mut app, KeyCode::Char('F'));
+        assert!(app.decoders.map.auto());
+        press(&mut app, KeyCode::Left);
+        assert!(!app.decoders.map.auto());
+        // + is around the selected source.
+        press(&mut app, KeyCode::Char('c'));
+        view(&app);
+        press(&mut app, KeyCode::Char('+'));
+        assert_eq!(view(&app).metres_per_pixel, drawn.metres_per_pixel / 2.0);
         // On the list, the arrows select again and PgDn jumps by a page.
         press(&mut app, KeyCode::Char('v'));
         press(&mut app, KeyCode::Down);

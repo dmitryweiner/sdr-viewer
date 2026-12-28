@@ -1,12 +1,14 @@
 //! The map of a screen's sources (`v` on the pulse and on the decoders):
-//! what is shown there, and which part of the world. It opens fitted to
-//! every source and our fix; `+` and `-` zoom around the selected
-//! source, or around us. The arrows move it: from then on it stays where
-//! it was put, `+` and `-` around its middle, until `c` fits it again.
-//! No state of the sources is its own: each screen hands it its
-//! `Marker`s.
+//! what is shown there, and which part of the world. It is fitted to
+//! every source and our fix once, the first time there is a source, and
+//! stands still from then on, closed and opened again too; `c` fits it
+//! once more. `F` turns the automatic scale on: fitted at every drawing,
+//! until `F` again, an arrow, `+` or `-`. The arrows move the map; `+`
+//! and `-` zoom around the selected source, or around us, and once the
+//! arrows have moved it around its middle. No state of the sources is
+//! its own: each screen hands it its `Marker`s.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 use sdr_gps::Place;
 use sdr_map::{LandCache, View};
@@ -39,83 +41,113 @@ pub struct Marker {
 /// How many times closer each `+` is.
 const STEP: f64 = 2.0;
 
-/// The most steps either way.
-const STEPS: i32 = 16;
+/// A map that will stand still shows at least this much across around
+/// what flies: an airliner alone would leave the closest fit, 2 km, in
+/// seconds.
+const FLYING_ACROSS_M: f64 = 200_000.0;
+
+/// Which part of the world a map shows, and what holds it there.
+#[derive(Debug, Clone, Default)]
+pub struct Spot {
+    /// The view last drawn, which the keys move from.
+    view: Option<View>,
+    /// It stands still; otherwise the next drawing fits it.
+    held: bool,
+    /// The arrows moved it: `+` and `-` are around its middle.
+    moved: bool,
+}
 
 #[derive(Debug, Default)]
 pub struct MapView {
     /// The map is shown in place of the list.
     pub shown: bool,
-    /// Steps closer (above 0) or further (below) than the fit.
-    zoom: i32,
-    /// Where the arrows put it: its middle and its metres a pixel, which
-    /// the sources no longer move.
-    put: Option<(Place, f64)>,
-    /// The view last drawn, which the arrows move from.
-    drawn: Mutex<Option<View>>,
+    /// The automatic scale: fitted at every drawing.
+    auto: bool,
+    spot: Mutex<Spot>,
     cache: LandCache,
 }
 
-/// A copy forgets what was drawn: the next drawing tells it again.
 impl Clone for MapView {
     fn clone(&self) -> Self {
         MapView {
             shown: self.shown,
-            zoom: self.zoom,
-            put: self.put,
-            drawn: Mutex::default(),
+            auto: self.auto,
+            spot: Mutex::new(self.spot().clone()),
             cache: LandCache::default(),
         }
     }
 }
 
 impl MapView {
-    /// `v`: the map or the list; the map opens fitted again.
+    fn spot(&self) -> MutexGuard<'_, Spot> {
+        self.spot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// `v`: the map or the list; the map is where it was left.
     pub fn toggle(&mut self) {
         self.shown = !self.shown;
-        self.fit_again();
     }
 
-    /// `c`: every source in sight again, as the map opened.
+    /// `c`: every source in sight again, once.
     pub fn fit_again(&mut self) {
-        self.zoom = 0;
-        self.put = None;
+        *self.spot() = Spot::default();
     }
 
-    pub fn zoom_in(&mut self) {
-        match &mut self.put {
-            Some((_, metres)) => *metres /= STEP,
-            None => self.zoom = (self.zoom + 1).min(STEPS),
-        }
+    /// `F`: the automatic scale, or the map still where it is now.
+    pub fn toggle_auto(&mut self) {
+        self.auto = !self.auto;
+        self.spot().moved = false;
     }
 
-    pub fn zoom_out(&mut self) {
-        match &mut self.put {
-            Some((_, metres)) => *metres *= STEP,
-            None => self.zoom = (self.zoom - 1).max(-STEPS),
-        }
+    pub fn auto(&self) -> bool {
+        self.auto
+    }
+
+    /// `+`, among these markers and with our fix `here`.
+    pub fn zoom_in(&mut self, markers: &[Marker], here: Option<Place>) {
+        self.zoom(STEP, markers, here);
+    }
+
+    pub fn zoom_out(&mut self, markers: &[Marker], here: Option<Place>) {
+        self.zoom(1.0 / STEP, markers, here);
+    }
+
+    /// Around the selected marker, else `here`, else the middle; around
+    /// the middle once the arrows have moved the map.
+    fn zoom(&mut self, times: f64, markers: &[Marker], here: Option<Place>) {
+        let selected = markers.iter().find(|marker| marker.selected);
+        let around = selected.map(|marker| marker.place).or(here);
+        self.put(|view, moved| {
+            let around = around.filter(|_| !*moved).unwrap_or(view.center);
+            view.zoomed(times, around)
+        });
     }
 
     /// The arrows: the map moved by shares of its width and height
     /// (right and down above 0) from where it was last drawn.
     pub fn pan(&mut self, across: f64, down: f64) {
-        let drawn = *self
-            .drawn
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(view) = drawn {
-            let moved = view.moved(across * view.width as f64, down * view.height as f64);
-            self.put = Some((moved.center, moved.metres_per_pixel));
-        }
+        self.put(|view, moved| {
+            *moved = true;
+            view.moved(across * view.width as f64, down * view.height as f64)
+        });
     }
 
-    /// Whether the arrows have put it somewhere.
-    pub fn is_put(&self) -> bool {
-        self.put.is_some()
+    /// Puts the map somewhere else by hand, where it stands still: the
+    /// automatic scale is off. Nothing drawn yet is nothing to move.
+    fn put(&mut self, change: impl FnOnce(View, &mut bool) -> View) {
+        let mut spot = self.spot();
+        let Some(view) = spot.view else { return };
+        spot.view = Some(change(view, &mut spot.moved));
+        spot.held = true;
+        drop(spot);
+        self.auto = false;
     }
 
-    pub fn zoom(&self) -> i32 {
-        self.zoom
+    /// Shows another spot from now on; the one it showed until now.
+    pub fn swap_spot(&mut self, other: Spot) -> Spot {
+        std::mem::replace(&mut *self.spot(), other)
     }
 
     pub(crate) fn cache(&self) -> &LandCache {
@@ -123,9 +155,10 @@ impl MapView {
     }
 
     /// The part of the world shown in `width` × `height` pixels: where
-    /// the arrows put it; else every marker and `here` fitted, then
-    /// zoomed around the selected marker, else `here`, else the fit's
-    /// middle. None with nothing to show and nowhere put.
+    /// it stands; else, and always with the automatic scale, every
+    /// marker and `here` fitted — which holds it from then on, if there
+    /// is a marker: our fix alone does not. None with nothing to show
+    /// and no place to stand.
     pub fn view(
         &self,
         markers: &[Marker],
@@ -133,45 +166,35 @@ impl MapView {
         width: usize,
         height: usize,
     ) -> Option<View> {
-        let view = match self.put {
-            Some((center, metres_per_pixel)) => Some(
+        let mut spot = self.spot();
+        let still = spot.view.filter(|_| spot.held && !self.auto);
+        spot.view = match still {
+            Some(view) => Some(
                 View {
-                    center,
-                    metres_per_pixel,
                     width,
                     height,
+                    ..view
                 }
-                .zoomed(1.0, center),
+                .zoomed(1.0, view.center),
             ),
-            None => self.fitted(markers, here, width, height),
+            None => {
+                let places: Vec<Place> = (markers.iter().map(|marker| marker.place))
+                    .chain(here)
+                    .collect();
+                spot.held = !markers.is_empty();
+                let flies = |marker: &Marker| matches!(marker.kind, Kind::Aircraft | Kind::Balloon);
+                let least = if !self.auto && markers.iter().any(flies) {
+                    FLYING_ACROSS_M / width.max(1) as f64
+                } else {
+                    0.0
+                };
+                View::fit(&places, width, height).map(|fit| View {
+                    metres_per_pixel: fit.metres_per_pixel.max(least),
+                    ..fit
+                })
+            }
         };
-        *self
-            .drawn
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = view;
-        view
-    }
-
-    fn fitted(
-        &self,
-        markers: &[Marker],
-        here: Option<Place>,
-        width: usize,
-        height: usize,
-    ) -> Option<View> {
-        let places: Vec<Place> = (markers.iter().map(|marker| marker.place))
-            .chain(here)
-            .collect();
-        let fit = View::fit(&places, width, height)?;
-        if self.zoom == 0 {
-            return Some(fit);
-        }
-        let selected = markers.iter().find(|marker| marker.selected);
-        let around = selected
-            .map(|marker| marker.place)
-            .or(here)
-            .unwrap_or(fit.center);
-        Some(fit.zoomed(STEP.powi(self.zoom), around))
+        spot.view
     }
 }
 
@@ -203,64 +226,146 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_map_opens_fitted_and_zooms_around_the_selection_or_us() {
-        let mut map = MapView::default();
-        assert_eq!(map.view(&[], None, 100, 50), None);
-        let markers = [marker(32.0, 34.0, false), marker(33.0, 35.0, false)];
-        let fit = map.view(&markers, None, 100, 50).unwrap();
-        assert_eq!(
-            fit.center,
-            Place {
-                latitude: 32.5,
-                longitude: 34.5
-            }
-        );
-        map.zoom_in();
-        let here = Place {
-            latitude: 32.2,
-            longitude: 34.3,
-        };
-        let closer = map.view(&markers, Some(here), 100, 50).unwrap();
-        assert_eq!(closer.center, here);
-        let selected = [marker(32.0, 34.0, true), marker(33.0, 35.0, false)];
-        let closer = map.view(&selected, Some(here), 100, 50).unwrap();
-        assert_eq!(closer.center, selected[0].place);
-        // `v` twice: the fit again.
-        map.toggle();
-        map.toggle();
-        assert_eq!(map.zoom(), 0);
+    fn at(latitude: f64, longitude: f64) -> Place {
+        Place {
+            latitude,
+            longitude,
+        }
+    }
+
+    fn fit(places: &[Place]) -> Option<View> {
+        View::fit(places, 100, 50)
+    }
+
+    const TWO: [(f64, f64); 2] = [(32.0, 34.0), (33.0, 35.0)];
+
+    /// Two sources, the first moved by `north` degrees.
+    fn two(north: f64) -> [Marker; 2] {
+        [
+            marker(TWO[0].0 + north, TWO[0].1, false),
+            marker(TWO[1].0, TWO[1].1, false),
+        ]
+    }
+
+    fn view(map: &MapView, markers: &[Marker]) -> View {
+        map.view(markers, None, 100, 50).unwrap()
     }
 
     #[test]
-    fn the_arrows_put_the_map_where_the_sources_no_longer_move_it() {
+    fn the_map_is_fitted_once_and_stands_still_as_the_sources_move() {
         let mut map = MapView::default();
-        let markers = [marker(32.0, 34.0, false), marker(33.0, 35.0, false)];
+        assert_eq!(map.view(&[], None, 100, 50), None);
+        let fitted = view(&map, &two(0.0));
+        assert_eq!(fitted.center, at(32.5, 34.5));
+        assert_eq!(view(&map, &two(-9.0)), fitted);
+        // Closed and opened again, it is where it was left; so it is
+        // with every source gone.
+        map.toggle();
+        map.toggle();
+        assert_eq!(view(&map, &two(-9.0)), fitted);
+        assert_eq!(view(&map, &[]), fitted);
+        // Another size of the window: the same middle and scale.
+        let wider = map.view(&two(0.0), None, 200, 60).unwrap();
+        assert_eq!(wider.center, fitted.center);
+        assert_eq!(wider.metres_per_pixel, fitted.metres_per_pixel);
+        // c: every source in sight, once.
+        map.fit_again();
+        let again = view(&map, &two(-9.0));
+        assert_eq!(Some(again), fit(&[at(23.0, 34.0), at(33.0, 35.0)]));
+        assert_eq!(view(&map, &two(0.0)), again);
+    }
+
+    #[test]
+    fn our_fix_alone_does_not_hold_the_map_from_the_first_source() {
+        let map = MapView::default();
+        let here = at(32.2, 34.3);
+        assert_eq!(map.view(&[], Some(here), 100, 50), fit(&[here]));
+        let with_us = fit(&[at(32.0, 34.0), at(33.0, 35.0), here]);
+        assert_eq!(map.view(&two(0.0), Some(here), 100, 50), with_us);
+        assert_eq!(map.view(&two(5.0), Some(here), 100, 50), with_us);
+    }
+
+    #[test]
+    fn the_automatic_scale_follows_the_sources_until_it_is_off() {
+        let mut map = MapView::default();
+        view(&map, &two(0.0));
+        map.toggle_auto();
+        assert!(map.auto());
+        assert_eq!(
+            Some(view(&map, &two(-9.0))),
+            fit(&[at(23.0, 34.0), at(33.0, 35.0)])
+        );
+        let last = view(&map, &two(-5.0));
+        assert_eq!(Some(last), fit(&[at(27.0, 34.0), at(33.0, 35.0)]));
+        // Off, it stays as it was.
+        map.toggle_auto();
+        assert_eq!(view(&map, &two(0.0)), last);
+        // The arrows and + - turn it off too.
+        map.toggle_auto();
+        view(&map, &two(0.0));
+        map.pan(0.1, 0.0);
+        assert!(!map.auto());
+        map.toggle_auto();
+        view(&map, &two(0.0));
+        map.zoom_in(&two(0.0), None);
+        assert!(!map.auto());
+    }
+
+    #[test]
+    fn zoom_is_around_the_selection_or_us_until_the_arrows_move_the_map() {
+        let mut map = MapView::default();
         // Nothing drawn yet: nothing to move.
         map.pan(0.25, 0.0);
-        assert!(!map.is_put());
-        let fit = map.view(&markers, None, 100, 50).unwrap();
+        map.zoom_in(&[], None);
+        let fitted = view(&map, &two(0.0));
+        let here = at(32.2, 34.3);
+        map.zoom_in(&two(0.0), Some(here));
+        let closer = view(&map, &two(0.0));
+        assert_eq!(closer.center, here);
+        assert_eq!(closer.metres_per_pixel, fitted.metres_per_pixel / 2.0);
+        let mut selected = two(0.0);
+        selected[0].selected = true;
+        map.zoom_out(&selected, Some(here));
+        let further = view(&map, &selected);
+        assert_eq!(further.center, selected[0].place);
+        assert_eq!(further.metres_per_pixel, fitted.metres_per_pixel);
         map.pan(0.25, 0.0);
-        let put = map.view(&markers, None, 100, 50).unwrap();
-        assert_eq!(put, fit.moved(25.0, 0.0));
-        // A source that moves does not move the map, + is around its
-        // middle, and c fits it again.
-        let moved = [marker(30.0, 34.0, false), marker(33.0, 35.0, false)];
-        assert_eq!(map.view(&moved, None, 100, 50).unwrap(), put);
-        map.zoom_in();
-        let closer = map.view(&moved, None, 100, 50).unwrap();
-        assert_eq!(closer.center, put.center);
-        assert_eq!(closer.metres_per_pixel, put.metres_per_pixel / 2.0);
+        let put = view(&map, &selected);
+        assert_eq!(put, further.moved(25.0, 0.0));
+        map.zoom_in(&selected, Some(here));
+        assert_eq!(view(&map, &selected).center, put.center);
+    }
+
+    #[test]
+    fn a_still_map_leaves_what_flies_room_to_fly() {
+        let mut map = MapView::default();
+        let mut one = [marker(32.0, 34.0, false)];
+        one[0].kind = Kind::Aircraft;
+        let still = view(&map, &one);
+        assert_eq!(still.center, one[0].place);
+        assert_eq!(still.across_m().round(), 200_000.0);
+        // Sources further apart than that are fitted as they are.
         map.fit_again();
-        assert_eq!(
-            map.view(&markers, None, 100, 50),
-            View::fit(&[markers[0].place, markers[1].place], 100, 50)
-        );
-        // v twice opens it fitted too.
-        map.pan(0.0, -1.0);
-        map.toggle();
-        map.toggle();
-        assert!(!map.is_put());
+        let mut far = two(-9.0);
+        far[0].kind = Kind::Aircraft;
+        let fitted = fit(&[far[0].place, far[1].place]);
+        assert_eq!(Some(view(&map, &far)), fitted);
+        // The automatic scale follows it: as close as it goes.
+        map.toggle_auto();
+        assert_eq!(Some(view(&map, &one)), fit(&[one[0].place]));
+    }
+
+    #[test]
+    fn a_spot_taken_away_and_put_back_is_the_same_place() {
+        let mut map = MapView::default();
+        let fitted = view(&map, &two(0.0));
+        let kept = map.swap_spot(Spot::default());
+        let other = view(&map, &two(-9.0));
+        assert_ne!(other, fitted);
+        let its = map.swap_spot(kept);
+        assert_eq!(view(&map, &two(-9.0)), fitted);
+        map.swap_spot(its);
+        assert_eq!(view(&map, &two(0.0)), other);
     }
 
     #[test]

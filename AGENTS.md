@@ -582,6 +582,7 @@ there (10 s take 26): measure on the air or on a recording.
 | [plans/2026-12-28-windows.md](plans/2026-12-28-windows.md) | The app on Windows: what stands in the way, the decisions, the steps |
 | [plans/2026-12-28-ci.md](plans/2026-12-28-ci.md) | What CI runs and when: one check on a pull request, the rest for a release or by hand; how often each job failed before |
 | [plans/2026-12-27-more-decoders.md](plans/2026-12-27-more-decoders.md) | Radiosondes, ACARS, VDL2, DSC, Mode S, HFDL, NAVTEX, Weatherfax: what is heard on the air is built, the rest goes to the backlog; what was listened to and how |
+| [plans/2026-12-28-edges-and-still-map.md](plans/2026-12-28-edges-and-still-map.md) | The spectrum's cursor over the band's edge, the map that stands still: the decisions |
 | [plans/BACKLOG.md](plans/BACKLOG.md) | What is not done (2026-12-17, after `v0.1.0`), gathered from the plan, this file and the hardware notes; an item built is removed from it |
 | [docs/hardware.md](docs/hardware.md) | What phase 0 found on the device, and what is installed there |
 | [docs/hardware-check.md](docs/hardware-check.md) | The phase 0 checklist, for another device |
@@ -856,8 +857,9 @@ a crate is added in the phase that needs it):
   `parse_range` ("430-440" in MHz), `ranges` and `step_range` for `[`
   `]`, `range_name`),
   `panorama_ui`, `map` (`MapView`, each of the pulse's and screen 8's
-  `map`: shown or not, the zoom from the fit, or where the arrows put
-  it (`pan` from the view last drawn, `fit_again` with `c`); `Marker`s — a place, a
+  `map`: shown or not, `auto` (`F`: fitted at every drawing) or still
+  at its `Spot` — the view last drawn, which `pan` and the zoom move;
+  `fit_again` with `c`, `swap_spot`: a decoder's own; `Marker`s — a place, a
   name, a `Kind` — that `MeshView::markers` and
   `DecodersView::markers` make of their rows, with how many told no
   place; `view`; `scale_m`), `map_ui` (`▀` two pixels a cell, the
@@ -1024,6 +1026,10 @@ a crate is added in the phase that needs it):
   median (fast), the threshold line and "above floor" use the detector's
   floor, which comes with every frame. A bar always wins its cell over the
   line.
+- Over the band's edge (`App::step_cursor`, `tune_beside`) the view and
+  the cursor move with the new band's first frame, never with the key: a
+  retune takes some 100 ms and may be refused (`App::on_notice`). Until
+  then it is asked for once.
 - The interface never touches the source: keys become `Command`s, the
   reader thread carries them out and answers with `Update::Source` or
   `Update::Notice`.
@@ -1098,7 +1104,8 @@ a crate is added in the phase that needs it):
   (`sdr-map/data/world.map`, made again only by `scripts/make-map.py`),
   read once at the first map; nothing is downloaded at run time. Its
   land is worked out only when the view changes (`LandCache`): a map
-  stands still once the arrows put it, else it follows the sources.
+  stands still from the first source on; only `F`'s automatic scale
+  follows the sources.
 - What users see — the interface's texts, `--help`, README — names no
   place: people elsewhere use the app (the user's word, 2026-12-06).
   Where things were heard and measured is told here and in the plan.
