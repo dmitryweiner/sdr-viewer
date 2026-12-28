@@ -13,6 +13,7 @@ use std::time::Duration;
 use sdr_core::Iq;
 use serde_json::{Map, Number, Value};
 
+use crate::bridge::Decoder;
 use crate::{Message, rtl433};
 use cpr::Cpr;
 use demod::{Demodulator, Found};
@@ -155,6 +156,7 @@ impl Adsb {
         // As rtl_433's are read, and read again from the database.
         let (_, mut message) = rtl433::parse(&json)?;
         message.start = Duration::from_secs_f64(seconds);
+        message.decoder = Decoder::Adsb;
         Some(message)
     }
 }

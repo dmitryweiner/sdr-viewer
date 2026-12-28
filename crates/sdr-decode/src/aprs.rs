@@ -10,6 +10,7 @@
 
 use serde_json::{Map, Number, Value};
 
+use crate::bridge::Decoder;
 use crate::{Message, rtl433};
 
 /// The program, found on the `PATH`.
@@ -181,7 +182,10 @@ impl Lines {
             }
         }
         said.insert("freq".into(), Value::from(freq_hz / 1e6));
-        rtl433::parse(&Value::Object(said).to_string()).map(|(_, message)| message)
+        rtl433::parse(&Value::Object(said).to_string()).map(|(_, message)| Message {
+            decoder: Decoder::Aprs,
+            ..message
+        })
     }
 }
 
@@ -264,6 +268,7 @@ mod tests {
         assert!(lines.read(HEADER, FREQ_HZ).is_none());
         let message = lines.read(LOGGED, FREQ_HZ).unwrap();
         assert_eq!(message.device.model, "APRS");
+        assert_eq!(message.decoder, Decoder::Aprs);
         assert_eq!(message.device.id.as_deref(), Some("4X1TST-9"));
         assert_eq!(message.freq_hz, Some(144.8e6));
         assert!(!message.placed);

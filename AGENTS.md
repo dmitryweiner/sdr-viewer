@@ -628,7 +628,8 @@ a crate is added in the phase that needs it):
   `band_until`); `mesh`: the mesh's tables (`mesh_listened`,
   `mesh_packets` with the decrypted `Data`, `mesh_sent`, `mesh_erased`)
   and `MeshHistory`, what they hold of a time; `decoded`: layout 5 — the
-  decoders' messages (`add_decoded`, `erase_decoded`, `decoded_since`: a `StoredMessage`,
+  decoders' messages, layout 6 the decoder of each by its name, which so
+  never changes (`add_decoded`, `erase_decoded`, `decoded_since`: a `StoredMessage`,
   its fields read again from the kept JSON by `sdr_decode::rtl433::parse`;
   pruned after 7 days; a session they are of is never deleted, not by
   erasing the log either); `sigmf`: a recording as a `.sigmf-data` + `.sigmf-meta`
@@ -680,7 +681,7 @@ a crate is added in the phase that needs it):
   `LEAST_ACROSS_M` across, `zoomed`, `bounds`), `land` (`land`: which
   pixels are land, the rings in sight filled row by row even-odd;
   `LandCache`, the last view's again).
-- `sdr-decode` — `Message` (a device — model, channel, id — its fields
+- `sdr-decode` — `Message` (its decoder, a device — model, channel, id — its fields
   as text, frequency, level, the decoder's JSON line, its start in the
   stream, and whether that start is its place in the samples, `placed`
   — AIS-catcher's, direwolf's and redsea's are of when they came), `fm` (`Fm`: the
@@ -1089,10 +1090,14 @@ a crate is added in the phase that needs it):
   With a database the bridge's thread hands each message to the events'
   writer (`Kept::Decoded`, in the session, by stream time) before the
   interface; `X` twice on the log does not erase them, `X` twice on
-  screen 8 does: `Command::EraseDecoded` to the reader, which hands the
-  store `Kept::EraseDecoded` in order with the bridge's messages (those
+  screen 8 does, the current decoder's alone: `Command::EraseDecoded` to
+  the reader, which hands the store `Kept::EraseDecoded` in order with the bridge's messages (those
   handed before go, those after stay), and the view lets go of a
-  message told later that began before the moment (`erased_at`). The log marks an
+  message told later that began before the moment (`erased_at`). Screen
+  8 — rows, feed, map, counts, `X` — is of one decoder, the band's
+  (`App::follow_band`, `bridge::decoder_of`), running or not; the view holds
+  every decoder's messages, 200 of each in the feed. A band that changes
+  between the two `X` takes the question back. The log marks an
   event with a message by when and where both began (`decoded_in`); the
   marks are worked out as the log is drawn, never kept.
 - **The sound never holds reception up.** While a channel is listened

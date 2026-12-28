@@ -22,13 +22,15 @@ const SCHEMA_VERSION: i64 = LAYOUTS.len() as i64;
 
 /// What each layout adds to the one before: the first the events, the
 /// second the mesh, the third when the mesh was erased, the fourth what
-/// the novelty detector learns from, the fifth what the decoders read.
-const LAYOUTS: [&str; 5] = [
+/// the novelty detector learns from, the fifth what the decoders read,
+/// the sixth which decoder read it.
+const LAYOUTS: [&str; 6] = [
     EVENTS,
     mesh::TABLES,
     mesh::ERASED,
     novelty::TABLES,
     decoded::TABLES,
+    decoded::DECODER,
 ];
 
 const EVENTS: &str = "
@@ -558,7 +560,7 @@ mod tests {
         let err = Store::open(&db.0).err().expect("must be refused");
         assert_eq!(
             err.to_string(),
-            "made by a newer sdr-viewer (layout 7, this build knows 5)"
+            "made by a newer sdr-viewer (layout 7, this build knows 6)"
         );
         let connection = Connection::open(&db.0).unwrap();
         let version: i64 = connection
@@ -608,6 +610,39 @@ mod tests {
         let mut store = Store::open(&db.0).unwrap();
         store.erase_mesh(2_000).unwrap();
         assert_eq!(store.mesh_since(0, 10).unwrap().erased, Some(2_000));
+    }
+
+    #[test]
+    fn the_messages_of_the_fifth_layout_gain_their_decoder() {
+        use sdr_decode::bridge::Decoder;
+        let db = TempDb::new("layout5");
+        {
+            let connection = Connection::open(&db.0).unwrap();
+            let layout5 = LAYOUTS[..5].concat();
+            connection
+                .execute_batch(&format!(
+                    "{layout5} PRAGMA user_version = 5;
+                     INSERT INTO sessions VALUES (1, {NOON_MS}, 'rtl-sdr', 162e6, 2400000);"
+                ))
+                .unwrap();
+            for (at, model) in ["Toyota", "ADS-B", "AIS", "APRS", "POCSAG", "RDS"]
+                .into_iter()
+                .enumerate()
+            {
+                connection
+                    .execute(
+                        "INSERT INTO decoded (session_id, start_unix_ms, stream_start_us, model,
+                             device_id, json)
+                         VALUES (1, ?1, 0, ?2, '7', '{}')",
+                        params![NOON_MS as i64 - at as i64, model],
+                    )
+                    .unwrap();
+            }
+        }
+        let store = Store::open(&db.0).unwrap();
+        let kept = store.decoded_since(UNIX_EPOCH, 10).unwrap();
+        let decoders: Vec<Decoder> = kept.iter().map(|kept| kept.message.decoder).collect();
+        assert_eq!(decoders, Decoder::ALL);
     }
 
     #[test]

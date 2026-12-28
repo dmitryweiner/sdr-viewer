@@ -18,6 +18,8 @@ pub mod window;
 
 use std::time::Duration;
 
+use bridge::Decoder;
+
 /// A transmission a decoder read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Message {
@@ -27,6 +29,8 @@ pub struct Message {
     /// when not, it is when the decoder told it, a fraction of a second
     /// late: AIS-catcher tells no place.
     pub placed: bool,
+    /// Which decoder read it: `rtl_433`'s models are the devices' names.
+    pub decoder: Decoder,
     pub device: Device,
     /// What it said besides who it is, in the order told, as text:
     /// ("temperature_C", "23.4").

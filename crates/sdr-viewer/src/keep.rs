@@ -87,10 +87,10 @@ pub fn keep_events(
                         events.clear();
                         store.erase(session).map_err(failed)?;
                     }
-                    Told::EraseDecoded => {
+                    Told::EraseDecoded(decoder) => {
                         store.add_decoded(session, &decoded).map_err(failed)?;
                         decoded.clear();
-                        store.erase_decoded().map_err(failed)?;
+                        store.erase_decoded(*decoder).map_err(failed)?;
                     }
                     Told::Band(listening) => {
                         let (from, low, high) =
@@ -430,7 +430,7 @@ mod tests {
         assert_eq!(kept.decoded.len(), 1);
         let told = vec![
             Told::Decoded(tyre(2_000)),
-            Told::EraseDecoded,
+            Told::EraseDecoded(sdr_decode::bridge::Decoder::Rtl433),
             Told::Decoded(tyre(3_000)),
         ];
         kept.events.send(told).unwrap();

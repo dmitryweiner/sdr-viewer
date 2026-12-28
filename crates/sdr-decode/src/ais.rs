@@ -9,6 +9,7 @@
 
 use serde_json::{Map, Number, Value};
 
+use crate::bridge::Decoder;
 use crate::{Message, rtl433};
 
 /// The program, found on the `PATH`.
@@ -150,7 +151,10 @@ pub fn parse(line: &str) -> Option<Message> {
     if let Some(power) = number("signalpower").and_then(tenths) {
         line.insert("rssi".into(), power);
     }
-    rtl433::parse(&Value::Object(line).to_string()).map(|(_, message)| message)
+    rtl433::parse(&Value::Object(line).to_string()).map(|(_, message)| Message {
+        decoder: Decoder::Ais,
+        ..message
+    })
 }
 
 #[cfg(test)]
@@ -173,6 +177,7 @@ mod tests {
     fn a_position_report_tells_where_and_how_a_ship_goes() {
         let ship = parse(POSITION).unwrap();
         assert_eq!(ship.device.model, "AIS");
+        assert_eq!(ship.decoder, Decoder::Ais);
         assert_eq!(ship.device.id.as_deref(), Some("666192624"));
         assert_eq!(
             fields(&ship),

@@ -1,10 +1,11 @@
 //! What the decoders read (layout 5): each message with its session, its
-//! time, who sent it and the decoder's line as it wrote it, which is what
+//! time, the decoder (layout 6), who sent it and the decoder's line as it wrote it, which is what
 //! the message said is read from again (`sdr_decode::rtl433::parse`).
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::params;
+use sdr_decode::bridge::Decoder;
 use sdr_decode::{Device, Message, rtl433};
 
 use crate::{SessionId, Store, StoreError, micros, unix_ms, unsigned};
@@ -29,6 +30,15 @@ CREATE TABLE decoded (
 CREATE INDEX decoded_by_start ON decoded(start_unix_ms);
 ";
 
+/// What layout 6 adds: the decoder, by its name (`Decoder::name`). Of the
+/// messages kept before, `rtl_433`'s have the device's model, the other
+/// decoders' their own name for one.
+pub(crate) const DECODER: &str = "
+ALTER TABLE decoded ADD COLUMN decoder TEXT NOT NULL DEFAULT 'rtl_433';
+UPDATE decoded SET decoder = model
+ WHERE model IN ('ADS-B', 'AIS', 'APRS', 'POCSAG', 'RDS');
+";
+
 /// A message as it lies in the database.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredMessage {
@@ -50,8 +60,9 @@ impl Store {
         {
             let mut insert = transaction.prepare_cached(
                 "INSERT INTO decoded (session_id, start_unix_ms, stream_start_us, model,
-                                      channel, device_id, freq_hz, rssi_db, snr_db, json)
-                 SELECT ?1, started_unix_ms + ?2 / 1000, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+                                      channel, device_id, freq_hz, rssi_db, snr_db, json,
+                                      decoder)
+                 SELECT ?1, started_unix_ms + ?2 / 1000, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
                  FROM sessions WHERE id = ?1",
             )?;
             for message in messages {
@@ -65,6 +76,7 @@ impl Store {
                     message.rssi_db.map(f64::from),
                     message.snr_db.map(f64::from),
                     message.json,
+                    message.decoder.name(),
                 ])?;
             }
         }
@@ -81,13 +93,14 @@ impl Store {
     ) -> Result<Vec<StoredMessage>, StoreError> {
         let mut select = self.connection.prepare_cached(
             "SELECT session_id, start_unix_ms, stream_start_us, model, channel, device_id,
-                    freq_hz, rssi_db, snr_db, json
+                    freq_hz, rssi_db, snr_db, json, decoder
              FROM decoded WHERE start_unix_ms >= ?1
              ORDER BY start_unix_ms DESC, id DESC LIMIT ?2",
         )?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let rows = select.query_map(params![unix_ms(since), limit], |row| {
             let json: String = row.get(9)?;
+            let decoder: String = row.get(10)?;
             // What it said is read from the line as the decoder wrote it.
             let (placed, fields) = rtl433::parse(&json)
                 .map_or((false, Vec::new()), |(_, said)| (said.placed, said.fields));
@@ -97,6 +110,8 @@ impl Store {
                 message: Message {
                     start: Duration::from_micros(unsigned(row.get(2)?)),
                     placed,
+                    // A later build's decoder this one does not know.
+                    decoder: Decoder::named(&decoder).unwrap_or(Decoder::Rtl433),
                     device: Device {
                         model: row.get(3)?,
                         channel: row.get(4)?,
@@ -113,10 +128,13 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Deletes every message: `X` twice on the decoders' screen. The
-    /// events and the sessions stay. Returns how many went.
-    pub fn erase_decoded(&mut self) -> Result<u64, StoreError> {
-        let removed = self.connection.execute("DELETE FROM decoded", [])?;
+    /// Deletes every message `decoder` read: `X` twice on the decoders'
+    /// screen. The other decoders', the events and the sessions stay.
+    /// Returns how many went.
+    pub fn erase_decoded(&mut self, decoder: Decoder) -> Result<u64, StoreError> {
+        let removed = self
+            .connection
+            .execute("DELETE FROM decoded WHERE decoder = ?1", [decoder.name()])?;
         Ok(removed as u64)
     }
 
@@ -140,6 +158,15 @@ mod tests {
         let json = r#"{"time" : "@0.030000s", "model" : "Toyota", "type" : "TPMS", "id" : "d78481b0", "status" : 128, "pressure_PSI" : 32.500, "temperature_C" : 19.000, "mic" : "CRC", "mod" : "FSK", "freq1" : 433.935, "freq2" : 433.885, "rssi" : -32.700, "snr" : 20.100, "noise" : -52.800}"#;
         let (_, mut message) = rtl433::parse(json).unwrap();
         message.start = Duration::from_millis(start_ms);
+        message
+    }
+
+    /// A ship, `start_ms` into the stream.
+    pub(crate) fn ship(start_ms: u64) -> Message {
+        let json = r#"{"model":"AIS","id":"211000001","shipname":"SEA STAR","freq":162.025}"#;
+        let (_, mut message) = rtl433::parse(json).unwrap();
+        message.start = Duration::from_millis(start_ms);
+        message.decoder = Decoder::Ais;
         message
     }
 
@@ -173,7 +200,7 @@ mod tests {
     }
 
     #[test]
-    fn erasing_deletes_every_message_and_none_of_the_events() {
+    fn erasing_deletes_a_decoder_s_messages_and_none_of_the_others_nor_the_events() {
         let mut store = Store::in_memory().unwrap();
         let earlier = store.begin_session(noon(), &source()).unwrap();
         store.add_decoded(earlier, &[tyre(1_000)]).unwrap();
@@ -181,10 +208,14 @@ mod tests {
             .begin_session(noon() + Duration::from_secs(60), &source())
             .unwrap();
         store
-            .add_decoded(session, &[tyre(1_000), tyre(2_000)])
+            .add_decoded(session, &[tyre(1_000), ship(1_500), tyre(2_000)])
             .unwrap();
         store.add_events(session, &[event(500, 12.0)]).unwrap();
-        assert_eq!(store.erase_decoded().unwrap(), 3);
+        assert_eq!(store.erase_decoded(Decoder::Rtl433).unwrap(), 3);
+        let left = store.decoded_since(UNIX_EPOCH, 10).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].message, ship(1_500));
+        assert_eq!(store.erase_decoded(Decoder::Ais).unwrap(), 1);
         assert_eq!(store.decoded_count().unwrap(), 0);
         assert_eq!(store.count().unwrap(), 1);
     }

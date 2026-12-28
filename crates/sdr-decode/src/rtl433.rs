@@ -3,6 +3,7 @@
 
 use serde_json::{Map, Value};
 
+use crate::bridge::Decoder;
 use crate::{Device, Message};
 
 /// The program, found on the `PATH`.
@@ -87,6 +88,7 @@ pub fn parse(line: &str) -> Option<(Option<f64>, Message)> {
     let message = Message {
         start: std::time::Duration::ZERO,
         placed: position_s.is_some(),
+        decoder: Decoder::Rtl433,
         device: Device {
             model,
             channel: fields.get("channel").map(text),
