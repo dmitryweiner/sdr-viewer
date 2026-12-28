@@ -659,7 +659,7 @@ a crate is added in the phase that needs it):
   `autocorrelation` of an envelope (by FFT) and its `peaks` (the main
   period first, no multiples).
 - `sdr-detect` — `floor` (`NoiseFloor`: per-segment medians followed over
-  time, slow up and fast down) and `detector` (`Detector`: bins above the
+  time, slow up and fast down, and fast up what the whole band rises by) and `detector` (`Detector`: bins above the
   floor joined across frequency and time into `Event`s; keying splash of a
   strong signal masked; `Levels`: its floor per bin and its threshold,
   for the screen), `density` (`Density`: how often each bin was at each
@@ -1484,6 +1484,17 @@ measure on the device, the Mac's numbers do not scale.
   by its loudness changing over 50 ms pieces, which no hum's does. And a
   strong signal's event is wide — 33 kHz for a pager of ±4.5 at 50 dB over
   the floor: judge its width by where its power is.
+- **The receiver's automatic gain moves the whole band's noise**, 15 dB in
+  a moment when a transmitter beside it stops (a bare run on the Mac is on
+  auto gain). The floor took ten seconds to follow, the band was one event
+  meanwhile, and that made a channel of 2.4 MHz which took every signal,
+  the user's own voice too (2026-12-28). Now a rise that nearly every
+  segment of the floor shares is followed in 0.1 s, and nothing wider than
+  600 kHz makes a channel. A strange row: look at its `width_khz` in the
+  channels file first.
+- **An overloaded receiver makes harmonics in the band**: a signal at
+  offset f is seen at −3f, 5f, −7f…, the third 16 dB below, and it speaks
+  as the signal does. While samples clip only the strongest is judged.
 - **zsh**: `"$H:path"` applies a modifier to `$H`; write `"${H}:path"`.
   And `set -- $var` does not split `$var` (`${=var}` does); a loop over
   "FILE FREQ" pairs is a bash script.

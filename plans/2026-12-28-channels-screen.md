@@ -176,8 +176,17 @@ What the user's Mac has (its `events.db`, 2026-12-27 and 28, and its
   Its channel is found by where its power is (`classify::middle_of_power`).
 - A synthetic band with speech as NFM (12, 20, 45 dB), AM (20, 40), USB,
   LSB, CW and a carrier: every one told right, their frequencies to 100 Hz.
-- **Not seen yet: a real voice told on the strip.** Nobody spoke; the user's
-  handheld would do.
+- **The user's handheld was not told** (their trial of PR #84, on auto
+  gain): the voice was found well, 445.962 MHz, 6 to 13 s, 60 dB over the
+  floor, but went into a channel of 2.4 MHz made while the gain rose, with
+  everything else in the band, and the mixture was told AM. Reproduced on a
+  synthetic radio with such a gain and mended: the floor follows a rise of
+  the whole band at once; no channel wider than 600 kHz, and one already in
+  the file takes nothing and has no row; a step of the level is no AM.
+- **An overloaded receiver's harmonics** (the user's guess, right: 446.514 is
+  −3 times the voice's offset, 16 dB below it): while samples clip, only the
+  band's strongest signal is judged. Their rows stay, not told, and step 2
+  hides them.
 
 ## How to check it
 

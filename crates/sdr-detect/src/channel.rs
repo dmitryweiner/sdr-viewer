@@ -15,8 +15,17 @@ pub struct Channel {
 }
 
 impl Channel {
+    /// Whether `hz` is in it. Nothing is in a channel the app made of what
+    /// filled the band: it would take every signal of the band for itself.
     pub fn contains(&self, hz: f64) -> bool {
-        (hz - self.center_hz).abs() <= self.width_hz / 2.0
+        !self.fills_the_band() && (hz - self.center_hz).abs() <= self.width_hz / 2.0
+    }
+}
+
+impl Channel {
+    /// Made by an earlier build, wider than any is made now.
+    fn fills_the_band(&self) -> bool {
+        self.name.is_none() && !self.hidden && self.width_hz > MAX_WIDTH_HZ
     }
 }
 
@@ -29,6 +38,11 @@ pub const MIN_ABOVE_DB: f32 = 10.0;
 /// wide, and the next burst of the same transmitter is never exactly
 /// there.
 pub const MIN_WIDTH_HZ: f64 = 10_000.0;
+
+/// An event wider than this makes no channel: it is the whole band's noise
+/// jumping up, or a transmitter too near. The widest signals worth a row,
+/// LoRa's, are 500 kHz.
+pub const MAX_WIDTH_HZ: f64 = 600_000.0;
 
 /// Channels made for events, at most: a band of noise bursts must not
 /// grow the list for ever.
@@ -43,7 +57,9 @@ pub struct Channels {
 }
 
 impl Channels {
-    pub fn new(list: Vec<Channel>) -> Self {
+    /// Those of the user's file, without what filled the band once.
+    pub fn new(mut list: Vec<Channel>) -> Self {
+        list.retain(|channel| !channel.fills_the_band());
         Channels { list, made: 0 }
     }
 
@@ -67,7 +83,10 @@ impl Channels {
         if let Some(index) = self.find(center) {
             return Some((index, false));
         }
-        if event.above_floor_db < MIN_ABOVE_DB || self.made >= MAX_MADE {
+        if event.above_floor_db < MIN_ABOVE_DB
+            || event.width_hz() > MAX_WIDTH_HZ
+            || self.made >= MAX_MADE
+        {
             return None;
         }
         self.made += 1;
@@ -169,6 +188,30 @@ mod tests {
             Some((2, true))
         );
         assert_eq!(channels.list()[2].width_hz, 180_500.0);
+    }
+
+    #[test]
+    fn what_fills_the_band_makes_no_channel_and_takes_nothing() {
+        let mut channels = Channels::default();
+        assert_eq!(channels.admit(&event(446.149e6, 2_400e3, 15.0)), None);
+        // One that an earlier build wrote into the file is let be.
+        let wide = Channel {
+            name: None,
+            ..named("", 446.149e6, 2_400e3)
+        };
+        assert!(!wide.contains(445.962e6));
+        let mut channels = Channels::new(vec![wide.clone()]);
+        assert!(channels.list().is_empty());
+        assert_eq!(
+            channels.admit(&event(445.962e6, 13e3, 60.0)),
+            Some((0, true))
+        );
+        // The user's own gathers what is in it.
+        let mut channels = Channels::new(vec![named("PMR", 446.1e6, 2_400e3)]);
+        assert_eq!(
+            channels.admit(&event(445.962e6, 13e3, 60.0)),
+            Some((0, false))
+        );
     }
 
     #[test]
