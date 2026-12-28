@@ -122,10 +122,6 @@ Built: 1 novelty, 2 alerts, 3 recording on an event, 4 the panorama,
 - Not heard on the air, so not built (the user's rule, 2026-12-27; what
   was listened to, how to repeat it and how each would fit the bridge:
   [2026-12-27-more-decoders.md](2026-12-27-more-decoders.md)):
-  - ACARS (acarsdec): nothing in 40 minutes on 11 channels, on the Mac's
-    receiver. Again with an antenna outdoors.
-  - VDL Mode 2 (dumpvdl2): nothing in 20 minutes on 14 channels. The
-    same.
   - DSC (a decoder of our own, FSK 1200 baud): no transmission on channel
     70 in 30 minutes. Calls are rare: again for some hours, or with an
     antenna outdoors.
