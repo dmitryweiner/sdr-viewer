@@ -12,6 +12,10 @@ pub struct FloorConfig {
     pub rise: Duration,
     /// How long it takes to follow the noise down.
     pub fall: Duration,
+    /// How long it takes to follow noise that rises all over the band at
+    /// once: the receiver's automatic gain going up, not a signal. Long
+    /// against a click that splashes over the band for a frame.
+    pub gain: Duration,
 }
 
 impl Default for FloorConfig {
@@ -20,6 +24,7 @@ impl Default for FloorConfig {
             segments: 32,
             rise: Duration::from_secs(10),
             fall: Duration::from_millis(500),
+            gain: Duration::from_millis(100),
         }
     }
 }
@@ -30,15 +35,22 @@ impl Default for FloorConfig {
 pub struct NoiseFloor {
     config: FloorConfig,
     segment_db: Vec<f32>,
+    /// The segments' medians in the latest frame.
+    median_db: Vec<f32>,
     bin_db: Vec<f32>,
     scratch: Vec<f32>,
 }
+
+/// Of the segments, the part that may rise less than what counts as the
+/// whole band's rise: one under a signal that is on already does not.
+const LEFT_BEHIND: usize = 4;
 
 impl NoiseFloor {
     pub fn new(config: FloorConfig) -> Self {
         NoiseFloor {
             config,
             segment_db: Vec::new(),
+            median_db: Vec::new(),
             bin_db: Vec::new(),
             scratch: Vec::new(),
         }
@@ -65,18 +77,33 @@ impl NoiseFloor {
         }
         let rise = follow(elapsed, self.config.rise);
         let fall = follow(elapsed, self.config.fall);
-        for (index, level) in self.segment_db.iter_mut().enumerate() {
+        let gain = follow(elapsed, self.config.gain);
+        self.median_db.clear();
+        for index in 0..segments {
             let from = index * bins / segments;
             let to = (index + 1) * bins / segments;
             self.scratch.clear();
             self.scratch.extend_from_slice(&power_db[from..to]);
             let middle = self.scratch.len() / 2;
             let (_, median, _) = self.scratch.select_nth_unstable_by(middle, f32::total_cmp);
-            let step = *median - *level;
-            *level = if fresh {
-                *median
-            } else {
-                *level + step * if step > 0.0 { rise } else { fall }
+            self.median_db.push(*median);
+        }
+        // What nearly every segment has risen by.
+        self.scratch.clear();
+        let steps = self.median_db.iter().zip(&self.segment_db);
+        (self.scratch).extend(steps.map(|(median, level)| median - level));
+        let (_, common, _) =
+            (self.scratch).select_nth_unstable_by(segments / LEFT_BEHIND, f32::total_cmp);
+        let common = common.max(0.0) * gain;
+        for (level, median) in self.segment_db.iter_mut().zip(&self.median_db) {
+            if fresh {
+                *level = *median;
+                continue;
+            }
+            let step = median - *level;
+            *level += match step > 0.0 {
+                true => (step * rise).max(common.min(step)),
+                false => step * fall,
             };
         }
         self.bin_db.resize(bins, 0.0);
@@ -173,18 +200,22 @@ mod tests {
 
     #[test]
     fn rises_slowly_and_falls_fast() {
+        // Half of the band 10 dB up: a wide signal.
+        let mut half = noise(-90.0);
+        half[..BINS / 2].copy_from_slice(&noise(-80.0)[..BINS / 2]);
         let mut floor = floor();
         floor.update(&noise(-90.0), Duration::ZERO);
-        // One second of noise 10 dB up: a tenth of the rise time.
+        // One second of it: a tenth of the rise time.
         for _ in 0..100 {
-            floor.update(&noise(-80.0), FRAME);
+            floor.update(&half, FRAME);
         }
         assert_near(floor.bins()[300], -90.0 + 10.0 * (1.0 - (-0.1f32).exp()));
+        assert_near(floor.bins()[900], -90.0);
         // The rise time: 63% of the way from where it was.
         let mut floor = self::floor();
         floor.update(&noise(-90.0), Duration::ZERO);
         for _ in 0..1000 {
-            floor.update(&noise(-80.0), FRAME);
+            floor.update(&half, FRAME);
         }
         assert_near(floor.bins()[300], -90.0 + 10.0 * (1.0 - (-1.0f32).exp()));
         // Back down: after 2 s, four fall times, it is nearly there.
@@ -192,6 +223,32 @@ mod tests {
             floor.update(&noise(-90.0), FRAME);
         }
         assert!(floor.bins()[300] < -89.8, "{}", floor.bins()[300]);
+    }
+
+    #[test]
+    fn noise_that_rises_all_over_the_band_is_the_receivers_gain() {
+        // The transmitter beside the receiver stops, the gain goes back
+        // up: 15 dB at once, with a signal that was there before.
+        let with = |level: f32| {
+            let mut power = noise(level);
+            power[100..104].fill(level + 30.0);
+            power
+        };
+        let mut floor = floor();
+        floor.update(&with(-60.0), Duration::ZERO);
+        for _ in 0..30 {
+            floor.update(&with(-45.0), FRAME);
+        }
+        for bin in [10, 300, 1000] {
+            let short = -45.0 - floor.bins()[bin];
+            assert!(short.abs() < 1.0, "{short} dB short at {bin}");
+        }
+        // A click that splashes over the band for one frame hardly moves
+        // it, and what comes a moment later is seen.
+        let mut floor = self::floor();
+        floor.update(&noise(-60.0), Duration::ZERO);
+        floor.update(&noise(-20.0), FRAME);
+        assert!(floor.bins()[300] < -56.0, "{}", floor.bins()[300]);
     }
 
     #[test]

@@ -211,6 +211,8 @@ struct Measures {
     /// frequency: a voice comes and goes, a hum and noise never change.
     level_varies: f32,
     frequency_varies: f32,
+    /// How loud the sound on its level is, of that level.
+    level_moves: f32,
     /// The noise over the power.
     noise: f32,
     /// The kurtosis of its frequencies: 1 for two of them, 1.6 for four, 3
@@ -283,6 +285,7 @@ impl Measures {
         let moves = (signal.windows(2))
             .map(|pair| (pair[1] * pair[0].conj()).arg() * rate as f32 / std::f32::consts::TAU);
         let (on_level, on_frequency) = (sound(levels, rate), sound(moves.collect(), rate));
+        let (level_varies, loudness) = unevenness(&on_level, rate);
         Some(Measures {
             envelope: spread(&powers),
             envelope_on: match on.is_empty() {
@@ -299,8 +302,9 @@ impl Measures {
                 / on_frequency.len() as f32)
                 .sqrt(),
             noisy_hz: noisy(noise / power),
-            level_varies: unevenness(&on_level, rate),
-            frequency_varies: unevenness(&on_frequency, rate),
+            level_varies,
+            frequency_varies: unevenness(&on_frequency, rate).0,
+            level_moves: loudness / total.sqrt(),
             noise: noise / power,
             peaked: fourth / (second * second).max(f32::MIN_POSITIVE),
         })
@@ -329,7 +333,9 @@ impl Measures {
         }
         if self.line > 0.35 && varies && self.uneven < 0.35 {
             return Some(match self.envelope > 0.6 {
-                true => Modulation::Ook,
+                true if self.level_moves > KEYED_MOVES => Modulation::Ook,
+                // Its level changed once: a key pressed, the receiver's gain.
+                true => Modulation::Carrier,
                 false if self.level_varies > LEVEL_VARIES => Modulation::Am,
                 false => Modulation::Carrier,
             });
@@ -362,15 +368,23 @@ const VOICE_HZ: (f64, f64) = (300.0, 3_000.0);
 const VOICED_HZ: f32 = 40.0;
 
 /// How uneven the sound of a voice is at least. A second of speech on a
-/// signal's level is 0.23 and more at 8 dB over the noise, 0.4 at 12, 0.6
-/// at 20; on its frequency 0.5 and more at 8. What a computer sends out
-/// at 120 to 450 MHz was 0.12 at most, and 0.28; bare carriers in noise
-/// 0.12, and 0.16 (at 8 dB 0.32).
+/// signal's level is 0.16 and more at 8 dB over the noise (one in twenty
+/// less), 0.32 at 12, 0.57 at 20; on its frequency 0.44 and more at 8.
+/// What a computer sends out at 120 to 450 MHz was 0.12 at most, and 0.28;
+/// bare carriers in noise 0.11, and 0.18.
 const LEVEL_VARIES: f32 = 0.16;
 const FREQUENCY_VARIES: f32 = 0.35;
 
 /// What the loudness of a sound is taken over: a syllable is longer.
 const LOUDNESS_S: f64 = 0.05;
+
+/// The loudest pieces are let go: a step of the level — a key pressed, the
+/// receiver's gain — is a click, louder than any voice, in one or two.
+const CLICKS: usize = 2;
+
+/// Of its level, how much fast keying moves it at least: a clean one 0.7,
+/// noise alone 0.2 at 8 dB.
+const KEYED_MOVES: f32 = 0.3;
 
 /// What of `values`, taken at `rate`, is within voice's band.
 fn sound(values: Vec<f32>, rate: f64) -> Vec<f32> {
@@ -392,22 +406,27 @@ fn sound(values: Vec<f32>, rate: f64) -> Vec<f32> {
     spectrum.iter().map(|value| value.re / scale).collect()
 }
 
-/// The spread of a sound's loudness over its mean: 0 for a hum.
-fn unevenness(sound: &[f32], rate: f64) -> f32 {
+/// The spread of a sound's loudness over its mean, 0 for a hum, and its
+/// rms; its clicks left out.
+fn unevenness(sound: &[f32], rate: f64) -> (f32, f32) {
     let block = (rate * LOUDNESS_S) as usize;
-    let loudness: Vec<f32> = (sound.chunks_exact(block))
+    let mut loudness: Vec<f32> = (sound.chunks_exact(block))
         .map(|block| block.iter().map(|value| value * value).sum())
         .collect();
     // The filter runs round the ends: they are not the signal's own.
-    let Some(loudness) = loudness.get(1..loudness.len().saturating_sub(1)) else {
-        return 0.0;
-    };
+    if loudness.len() < CLICKS + 4 {
+        return (0.0, 0.0);
+    }
+    loudness.pop();
+    loudness.swap_remove(0);
+    loudness.sort_by(f32::total_cmp);
+    loudness.truncate(loudness.len() - CLICKS);
     let count = loudness.len() as f32;
     let mean = loudness.iter().sum::<f32>() / count;
     let variance = loudness.iter().map(|l| (l - mean).powi(2)).sum::<f32>() / count;
     match mean > 0.0 {
-        true => variance.sqrt() / mean,
-        false => 0.0,
+        true => (variance.sqrt() / mean, (mean / block as f32).sqrt()),
+        false => (0.0, 0.0),
     }
 }
 
@@ -640,7 +659,19 @@ mod tests {
             .collect();
         let frequency = turned((0..count).map(|n| 300.0 * hum(n)));
         let bare = turned((0..count).map(|_| 0.0));
-        for (signal, snr_db) in [(level, 25.0), (frequency, 25.0), (bare, 7.0)] {
+        // The receiver's gain going down in the middle of the second, and a
+        // radio's key pressed there.
+        let step = |to: f32| -> Vec<Iq> {
+            let level = |n: usize| if n < count / 2 { to } else { 1.0 };
+            (0..count).map(|n| Iq::new(level(n), 0.0)).collect()
+        };
+        for (signal, snr_db) in [
+            (level, 25.0),
+            (frequency, 25.0),
+            (bare, 7.0),
+            (step(3.0), 25.0),
+            (step(0.0), 25.0),
+        ] {
             for _ in 0..4 {
                 let samples = received(&signal, 200.0, snr_db, &mut noise);
                 let told = tell(&samples, RATE).map(|told| told.modulation);

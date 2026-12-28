@@ -161,9 +161,11 @@ pub struct ChannelsView {
 impl ChannelsView {
     /// Starts from the channels of the user's file.
     pub fn new(channels: Vec<Channel>) -> Self {
+        // Not every one of the file is taken: a history for each that is.
+        let channels = Channels::new(channels);
         ChannelsView {
-            history: vec![Occupancy::default(); channels.len()],
-            channels: Channels::new(channels),
+            history: vec![Occupancy::default(); channels.list().len()],
+            channels,
             ..ChannelsView::default()
         }
     }
@@ -674,6 +676,31 @@ mod tests {
         assert_eq!(changes.len(), 2);
         assert!(matches!(&changes[0], Change::Made(made) if made.center_hz == 433.5e6));
         assert!(view.take_changes().is_empty());
+    }
+
+    #[test]
+    fn a_channel_of_the_file_that_filled_the_band_leaves_nothing_behind() {
+        let of = |center_hz: f64, width_hz: f64| Channel {
+            name: None,
+            center_hz,
+            width_hz,
+            hidden: false,
+        };
+        let mut view = ChannelsView::new(vec![
+            of(445.794e6, 30.5e3),
+            of(446.149e6, 2_400e3),
+            of(444.914e6, 10e3),
+        ]);
+        view.on_events(&[event(0, 1_500, 445.962e6)]);
+        // Every channel's period has its turn.
+        for frame in 0..10 {
+            view.on_frame(secs(2 + frame), 446.1e6, 2_400_000);
+        }
+        view.refresh_periods();
+        assert_eq!(view.rows().len(), 3);
+        // What was heard is counted where it was.
+        assert!(view.quiet_for(2).is_some() && view.quiet_for(1).is_none());
+        assert_eq!(view.list()[2].center_hz, 445.962e6);
     }
 
     #[test]

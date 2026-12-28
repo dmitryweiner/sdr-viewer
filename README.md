@@ -352,6 +352,10 @@ carriers, signals wider than a voice's channel and broadcast stations stay
 
 The last 4 hours of this run are remembered.
 
+A transmitter in the same room overloads the receiver, and its harmonics
+fill the band with rows of their own. While that lasts only the strongest
+signal is told what it carries; a fixed lower gain (`--gain 10`) helps.
+
 The receiver's own spike — a few bins wide, exactly on the centre
 frequency — is not counted: it is not on the air, and after `Enter` it
 would sit on the very channel tuned to. A real carrier that narrow,

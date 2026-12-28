@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::time::Duration;
 
 use sdr_core::file::SampleFormat;
-use sdr_core::{Iq, IqRing, SourceInfo};
+use sdr_core::{Iq, IqRing, SourceInfo, SpectrumFrame};
 use sdr_dsp::ddc::Downconverter;
 use sdr_dsp::modulation::{Modulation, Told, tell};
 use sdr_dsp::{Analyzer, AnalyzerConfig};
@@ -25,7 +25,12 @@ const CHANNEL_HZ: f64 = 12_500.0;
 /// one, of which 12.5 kHz may look like anything.
 const HELD: f32 = 0.8;
 
-/// Spectra a wide signal is looked at by, spread over its second.
+/// With this part of the samples at full scale the receiver is overloaded:
+/// the strongest signal's harmonics are all over the band, and the third
+/// speaks as it does (16 dB below a handheld radio in the same room).
+const OVERLOADED: f32 = 0.001;
+
+/// Spectra a signal is looked at by, spread over its second.
 const SPECTRA: usize = 64;
 
 /// A line this near the band's middle is the receiver's own spike: a
@@ -94,9 +99,17 @@ fn judge(seconds: &Seconds, question: &Question) -> Option<Told> {
         place.min(seconds.samples.len())
     };
     let samples = &seconds.samples[place(asked.start)..place(asked.end)];
-    let hz = match question.width_hz > CHANNEL_HZ {
-        true => middle_of_power(samples, question, source)?,
-        false => question.hz,
+    let full = |sample: &&[u8; 2]| sample.iter().any(|&part| part == 0 || part == 255);
+    let clipped = samples.iter().filter(full).count() as f32;
+    let overloaded = clipped > OVERLOADED * samples.len() as f32;
+    let hz = if overloaded || question.width_hz > CHANNEL_HZ {
+        let spectrum = spectrum(samples, source)?;
+        if overloaded && !is_strongest(&spectrum, question) {
+            return None;
+        }
+        middle_of_power(&spectrum, question)?
+    } else {
+        question.hz
     };
     let offset_hz = hz - source.center_hz;
     let mut narrow = Downconverter::to_rate(source.sample_rate, offset_hz, RATE);
@@ -121,9 +134,8 @@ fn judge(seconds: &Seconds, question: &Question) -> Option<Told> {
     })
 }
 
-/// Where in the signal asked about the channel with nearly all its power
-/// is, and in it the middle of that power; none when no channel has it.
-fn middle_of_power(samples: &[[u8; 2]], question: &Question, source: &SourceInfo) -> Option<f64> {
+/// The band's mean spectrum over these samples, of some of them.
+fn spectrum(samples: &[[u8; 2]], source: &SourceInfo) -> Option<SpectrumFrame> {
     let blocks = (samples.len() / FFT_SIZE).min(SPECTRA);
     let apart = samples.len().checked_div(blocks)?;
     let mut analyzer = Analyzer::new(AnalyzerConfig {
@@ -136,14 +148,27 @@ fn middle_of_power(samples: &[[u8; 2]], question: &Question, source: &SourceInfo
         SampleFormat::Cu8.decode(bytes[..FFT_SIZE].as_flattened(), &mut block);
         analyzer.push(&block, source, |frame| spectrum = Some(frame));
     }
-    let spectrum = spectrum?;
-    let half = question.width_hz / 2.0;
+    spectrum
+}
+
+/// Whether the band's strongest bin is the signal's asked about.
+fn is_strongest(spectrum: &SpectrumFrame, question: &Question) -> bool {
+    let strongest = (0..spectrum.power_db.len())
+        .max_by(|&a, &b| spectrum.power_db[a].total_cmp(&spectrum.power_db[b]));
+    let half = question.width_hz.max(CHANNEL_HZ) / 2.0;
+    strongest.is_some_and(|bin| (spectrum.bin_hz(bin) - question.hz).abs() <= half)
+}
+
+/// Where in the signal asked about the channel with nearly all its power
+/// is, and in it the middle of that power; none when no channel has it.
+fn middle_of_power(spectrum: &SpectrumFrame, question: &Question) -> Option<f64> {
+    let half = question.width_hz.max(CHANNEL_HZ) / 2.0;
     let power: Vec<(f64, f32)> = (0..FFT_SIZE)
         .map(|bin| (spectrum.bin_hz(bin), spectrum.power_db[bin]))
         .filter(|(hz, _)| (hz - question.hz).abs() <= half)
         .map(|(hz, db)| (hz, 10f32.powf(db / 10.0)))
         .collect();
-    let bin_hz = f64::from(source.sample_rate) / FFT_SIZE as f64;
+    let bin_hz = f64::from(spectrum.sample_rate) / FFT_SIZE as f64;
     let bins = ((CHANNEL_HZ / bin_hz).round() as usize).clamp(1, power.len().max(1));
     let sum = |bins: &[(f64, f32)]| bins.iter().map(|(_, power)| power).sum::<f32>();
     let channel = (power.windows(bins)).max_by(|a, b| sum(a).total_cmp(&sum(b)))?;
@@ -243,6 +268,26 @@ mod tests {
             ..question(144.295e6, 200, 1_200)
         };
         assert_eq!(told(wide), None);
+    }
+
+    #[test]
+    fn of_an_overloaded_receiver_only_the_strongest_signal_is_told() {
+        // A voice's FM far over full scale, seen at three times its offset
+        // too, on the other side.
+        let samples: Vec<Iq> = (0..RATE as usize + 4_800)
+            .map(|n| {
+                let t = n as f64 / f64::from(RATE);
+                let syllable = (TAU * 2.0 * t).sin().max(0.0);
+                let moved = 2_500.0 / 700.0 * syllable * (TAU * 700.0 * t).sin();
+                Iq::from_polar(3.0, ((TAU * 20_000.0 * t + moved) % TAU) as f32)
+            })
+            .collect();
+        let mut ring = IqRing::new(samples.len());
+        ring.push(&samples);
+        let questions = [question(144.32e6, 0, 1_000), question(144.24e6, 0, 1_000)];
+        let told = answers(&cut(&ring, source(), &questions).unwrap());
+        assert_eq!(told[0].told.unwrap().modulation, Modulation::Fm);
+        assert_eq!(told[1].told, None);
     }
 
     #[test]
