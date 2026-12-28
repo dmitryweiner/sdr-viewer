@@ -29,8 +29,8 @@ pub const OPEN_LONG_ENOUGH: Duration = Duration::from_secs(1);
 
 /// Channels judged at a time, and how often at most: each costs the
 /// worker the narrowing of a whole second of the band.
-const JUDGED_AT_ONCE: usize = 4;
-const JUDGED_EVERY: Duration = Duration::from_secs(1);
+const JUDGED_AT_ONCE: usize = 2;
+const JUDGED_EVERY: Duration = Duration::from_millis(500);
 
 /// The band's spectrum is looked at for broadcast stations so often, and a
 /// station not found for so long is off.
@@ -280,7 +280,10 @@ impl ChannelsView {
         let loose = list.filter(|(index, channel)| {
             channel.unsettled() && self.selected != Some(*index) && !self.active(*index)
         });
-        let worth = |index: usize| (self.kind(index).is_some(), self.history[index].last_end);
+        let worth = |index: usize| {
+            let told = self.kind(index).is_some() || self.guessed(index).is_some();
+            (told, self.history[index].last_end)
+        };
         loose
             .map(|(index, _)| index)
             .min_by_key(|&index| worth(index))
@@ -634,8 +637,8 @@ impl ChannelsView {
             .collect();
         // The most urgent first.
         asked.sort_by(|(a, _), (b, _)| {
-            let ((tries_a, level_a), (tries_b, level_b)) = (a.urgency(), b.urgency());
-            tries_b.cmp(&tries_a).then(level_b.total_cmp(&level_a))
+            let ((first_a, level_a), (first_b, level_b)) = (a.urgency(), b.urgency());
+            first_b.cmp(&first_a).then(level_b.total_cmp(&level_a))
         });
         asked.truncate(JUDGED_AT_ONCE);
         for (carried, question) in &mut asked {
@@ -664,6 +667,12 @@ impl ChannelsView {
     /// What channel `index` carries, once it is told.
     pub fn kind(&self, index: usize) -> Option<Kind> {
         self.history[index].carried.told()
+    }
+
+    /// The mode one second of channel `index` was told to be heard in, until
+    /// another agrees.
+    pub fn guessed(&self, index: usize) -> Option<Mode> {
+        self.history[index].carried.guessed()
     }
 
     /// Whether channel `index` was judged, told or not.
@@ -768,6 +777,7 @@ impl ChannelsView {
                     || ruled[index]
                     || list[index].name.is_some()
                     || matches!(self.kind(index), Some(Kind::Heard(_)))
+                    || self.guessed(index).is_some()
                     || self.selected == Some(index)
             }
         };
@@ -1479,6 +1489,14 @@ mod tests {
         assert_eq!((questions[0].hz, questions[0].to), (433.5e6, secs(2)));
         assert_eq!(view.kind(1), None);
         view.on_answers(&[answer(questions[0], Modulation::Fm)]);
+        // A guess has a row, and is not written to the file.
+        assert_eq!((view.kind(1), view.guessed(1)), (None, Some(Mode::Nfm)));
+        view.set_telling(true);
+        assert_eq!(view.rows().len(), 1);
+        assert!(view.take_changes().is_empty());
+        view.set_now(secs(3));
+        view.set_open(&[event(500, 2_500, 433.5e6)]);
+        let questions = view.questions();
         view.on_answers(&[answer(questions[0], Modulation::Fm)]);
         assert_eq!(view.kind(1), Some(Kind::Heard(Mode::Nfm)));
         assert_eq!(view.heard_hz(1), Some(433.5e6));
@@ -1507,19 +1525,19 @@ mod tests {
     /// The channel at `hz` is judged twice to be `modulation`, `off_hz`
     /// from there.
     fn told(view: &mut ChannelsView, hz: f64, modulation: Modulation, off_hz: f64) {
-        let answer = Answer {
+        let answer = |second: u64| Answer {
             question: Question {
                 hz,
                 width_hz: 10e3,
-                from: secs(0),
-                to: secs(1),
+                from: secs(second),
+                to: secs(second + 1),
             },
             told: Some(Told {
                 modulation,
                 offset_hz: off_hz,
             }),
         };
-        view.on_answers(&[answer, answer]);
+        view.on_answers(&[answer(0), answer(1)]);
     }
 
     fn centers(rows: &[Row]) -> Vec<f64> {
@@ -1746,39 +1764,38 @@ mod tests {
     }
 
     #[test]
-    fn four_are_judged_at_a_time_the_strongest_first_and_then_the_others() {
+    fn two_are_judged_at_a_time_the_strongest_first_and_not_for_ever() {
         let mut view = ChannelsView::new(Vec::new());
-        let on = |until_s: u64| -> Vec<Event> {
-            (0..6)
+        // Four carriers that never end.
+        let on = |until: Duration| -> Vec<Event> {
+            (0..4)
                 .map(|n| Event {
                     above_floor_db: 20.0 + n as f32,
-                    ..event(0, until_s * 1_000, 433.0e6 + 100e3 * n as f64)
+                    ..event(0, until.as_millis() as u64, 433.0e6 + 100e3 * n as f64)
                 })
                 .collect()
         };
-        let asked = |questions: &[Question]| -> Vec<u64> {
+        let mut asked: Vec<Vec<u64>> = Vec::new();
+        for half in 4..20 {
+            let now = Duration::from_millis(half * 500);
+            view.set_now(now);
+            view.set_open(&on(now));
+            let questions = view.questions();
+            // None more until those are answered, nor within half a second.
+            assert!(view.questions().is_empty());
+            let answers: Vec<Answer> = (questions.iter())
+                .map(|&question| answer(question, Modulation::Carrier))
+                .collect();
+            if !answers.is_empty() {
+                view.on_answers(&answers);
+            }
+            assert!(view.questions().is_empty());
             let place = |question: &Question| ((question.hz - 433.0e6) / 100e3).round() as u64;
-            questions.iter().map(place).collect()
-        };
-        view.set_now(secs(2));
-        view.set_open(&on(2));
-        let first = view.questions();
-        assert_eq!(asked(&first), [5, 4, 3, 2]);
-        // None until those are answered, nor within a second.
-        view.set_now(secs(3));
-        view.set_open(&on(3));
-        assert!(view.questions().is_empty());
-        let answers: Vec<Answer> = (first.iter())
-            .map(|&question| answer(question, Modulation::Carrier))
-            .collect();
-        view.on_answers(&answers);
-        // The two never judged, before those judged in vain.
-        assert_eq!(asked(&view.questions()), [1, 0]);
-        view.on_answers(&[]);
-        view.set_open(&on(4));
-        assert!(view.questions().is_empty());
-        view.set_now(secs(4));
-        assert_eq!(asked(&view.questions()), [1, 0, 5, 4]);
+            asked.push(questions.iter().map(place).collect());
+        }
+        // The two strongest six times, then the others have their turn.
+        assert_eq!(asked[..6], vec![vec![3, 2]; 6]);
+        assert_eq!(asked[6..12], vec![vec![1, 0]; 6]);
     }
 
     #[test]

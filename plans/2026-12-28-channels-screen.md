@@ -189,6 +189,24 @@ What the user's Mac has (its `events.db`, 2026-12-27 and 28, and its
   band's strongest signal is judged. Their rows stay, not told, and step 2
   hides them.
 
+## The user's radio, not in the list of step 2 (2026-12-28)
+
+Their trial of PR #87: 445.962 MHz was received, 0.9 to 2.2 s at a time, and
+had no row. A minute of it recorded with them, every second judged:
+
+- A second with a word in it is told FM, always; two of the nine
+  transmissions had none and are carriers, rightly.
+- The seconds at a transmission's edges were told AM, noise beside the
+  signal taken for the voice's coming and going: only the time the signal is
+  on is judged now. And a power supply's spur was told USB twice, into the
+  user's file: a sideband must come and go as a voice does (0.56 and more
+  against 0.03).
+- What was told came too late: two judgements, a second apart at the least,
+  after 2, 4, 8 s when one was in vain, and the radio behind its harmonics.
+  Now twice a second, the strongest first, six times before it waits; and
+  **the first second told has a row at once, `NFM?`** — the agent's choice,
+  for the user to change. The file still waits for the second.
+
 ## Chosen by the agent in step 2, for the user to change
 
 - **The file gets only what can be listened to**: a channel told to carry

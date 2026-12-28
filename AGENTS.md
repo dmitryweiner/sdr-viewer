@@ -127,6 +127,11 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   --screen 7 --secs 10` prints it after the seconds (a range by
   `--sweep`, or the band around `--center`), and its max hold's peaks
   with how busy each was (a station 100%, a pager now and then).
+- `SDR_RECORDING=FILE,CENTRE,HZ cargo test --release -p sdr-viewer
+  seconds_of_a_recording -- --ignored --nocapture` (MHz; `cu8` at 2.4 MS/s)
+  — what is told of every second of a recording at one frequency, a tenth
+  apart, a letter each: the first thing to look at when a signal is not
+  told, or told wrong.
 - With any source `rtl_433` (when installed) decodes a 250 kHz window of
   the band for screen 8, around `--rtl433 FREQ` (433.92M by default)
   while the band holds it; `--no-rtl433` runs none. At `--center 162M`
@@ -1223,14 +1228,16 @@ a crate is added in the phase that needs it):
   the main loop (`take_updates`): until 2026-12-28 it waited for the next
   key, and only a check through the running app showed it.
 - **What a channel carries is asked by the interface, told by the worker.**
-  `ChannelsView::questions` (once a second at most, four channels at most,
-  none while an answer is on its way) becomes `Command::Classify`; the
+  `ChannelsView::questions` (twice a second at most, two channels at most,
+  the strongest first, none while an answer is on its way) becomes `Command::Classify`; the
   reader cuts the seconds asked about out of its ring in one piece
   (`Job::Classify`) or says at once that nothing can be told — an answer
   always comes, or no more is asked. A question and its answer go by
   frequency, not by the channel's number, which `X` changes. What can be
-  heard takes two judgements that agree, data one: a second of data may
-  pass for a voice.
+  heard takes two seconds that agree and do not overlap, data one: a second
+  of data may pass for a voice. The first is a guess (`Carried::guessed`,
+  `NFM?` on the row): shown at once, as a radio is keyed for a second or
+  two, but never written to the file.
 - **The mode of the sound is the interface's too.** On auto the sound's
   thread only tells how a channel is better heard (`Update::Better`); the
   interface takes it when that channel is still listened to so, and answers
@@ -1347,7 +1354,7 @@ Telling what channels carry (2026-12-28, the Mac, 160×45, 12 s, `smoke.py
 --keys 2`, a synthetic band of nine signals on all the time, twice): 13 and
 18% of a core before, 19 and 22% with it. On the CM4 not measured: a
 channel's second is the narrowing of 2.4 M samples, some 60 to 85 ms there,
-four a second at most.
+four a second at most (two, twice a second).
 
 On the Atom N450 (2026-12-27, the receiver at 2.4 MS/s, 160×45, 15 s, no
 decoder installed): spectrum 83% of a core of its two threads (0.12 s of
@@ -1513,6 +1520,13 @@ measure on the device, the Mac's numbers do not scale.
   segment of the floor shares is followed in 0.1 s, and nothing wider than
   600 kHz makes a channel. A strange row: look at its `width_khz` in the
   channels file first.
+- **Hiding what is not told hides a mistake of the telling too.** The
+  user's radio was gone from screen 2 when only channels told had rows
+  (2026-12-28): spoken into softly (40 to 180 Hz of deviation), for one or
+  two seconds, it was asked about once or twice, behind dozens of its own
+  harmonics. Record the real thing (a minute with `rtl_sdr` while the user
+  speaks) and judge every second of it before changing a threshold: two of
+  its nine transmissions had no word in them.
 - **An overloaded receiver makes harmonics in the band**: a signal at
   offset f is seen at −3f, 5f, −7f…, the third 16 dB below, and it speaks
   as the signal does. While samples clip only the strongest is judged.

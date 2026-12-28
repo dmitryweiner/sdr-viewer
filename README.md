@@ -334,8 +334,10 @@ in are yellow (see [What is new](#what-is-new)).
 After the name is what the channel carries: `NFM`, `AM`, `USB`, `LSB` or
 `CW` when it can be listened to in that mode, `data` when it cannot, and
 `?` until that is told. It is told of the samples of a signal that lasts a
-second or more, a voice by two seconds that agree; short bursts, bare
-carriers and signals wider than a voice's channel stay `?`. With
+second or more. One second of a voice is a guess, `NFM?`, and has a row at
+once; another that agrees makes it sure, and only then is the channel kept
+in the file. Short bursts, bare carriers — a radio keyed without a word is
+one — and signals wider than a voice's channel stay `?`. With
 `--iq-buffer 0` nothing can be told, and every channel is shown. Broadcast
 stations (`WFM`) are found by the spectrum, a row each, and go by the name
 they tell by RDS once it is received (it takes `redsea`, see

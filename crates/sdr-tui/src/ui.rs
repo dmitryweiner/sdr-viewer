@@ -614,8 +614,10 @@ mod tests {
                 offset_hz: 0.0,
             }),
         };
-        // By two judgements.
-        app.on_answers(&[answer, answer]);
+        // By two seconds of it.
+        let mut later = answer;
+        later.question.from = later.question.to;
+        app.on_answers(&[answer, later]);
         app.channels.set_telling(true);
         app.channels.toggle_all();
         app
@@ -796,6 +798,22 @@ mod tests {
         let mut app = app_on_the_channels();
         app.channels.toggle_all();
         insta::assert_snapshot!(render(&app, 80, 24).backend());
+        // What one second told of has a row at once, and a question mark.
+        let on = crate::log::tests::event(58_000, 2_000, 700.0, 30.0);
+        app.channels.set_now(std::time::Duration::from_secs(61));
+        app.on_open_events(vec![on]);
+        let Some(crate::app::Command::Classify(questions)) = app.commands.pop() else {
+            panic!("nothing asked about");
+        };
+        app.on_answers(&[crate::kind::Answer {
+            question: questions[0],
+            told: Some(sdr_dsp::modulation::Told {
+                modulation: sdr_dsp::modulation::Modulation::Am,
+                offset_hz: 0.0,
+            }),
+        }]);
+        let text = render_text(&app, 80, 24);
+        assert!(text.contains("    433.700 MHz  AM?  "), "{text}");
         // A band with nothing to hear in it says where the others are.
         app.channels = crate::channels::ChannelsView::default();
         app.channels.set_telling(true);

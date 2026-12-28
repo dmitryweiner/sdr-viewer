@@ -190,10 +190,11 @@ fn draw_row(
         ..area
     };
     frame.render_widget(Span::styled(format!("{label:<width$}"), style), name);
-    let kind = match view.kind(row.index) {
-        Some(Kind::Heard(mode)) => Span::raw(mode.name()).fg(BUSY),
-        Some(Kind::Data) => Span::raw(Kind::Data.word()),
-        None => Span::raw("?").dark_gray(),
+    let kind = match (view.kind(row.index), view.guessed(row.index)) {
+        (Some(Kind::Heard(mode)), _) => Span::raw(mode.name()).fg(BUSY),
+        (Some(Kind::Data), _) => Span::raw(Kind::Data.word()),
+        (None, Some(mode)) => Span::raw(format!("{}?", mode.name())),
+        (None, None) => Span::raw("?").dark_gray(),
     };
     let place = Rect {
         x: area.x + MARK + NAME,
