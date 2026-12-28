@@ -7,7 +7,7 @@ use num_complex::Complex64;
 
 use crate::rng::SplitMix64;
 use crate::source::{Iq, Source, SourceError, SourceInfo};
-use crate::{pocsag, rds, rs41};
+use crate::{acars, pocsag, rds, rs41};
 
 /// A carrier at an absolute frequency, optionally switched on and off.
 #[derive(Debug, Clone, PartialEq)]
@@ -141,6 +141,45 @@ impl Fm {
         }
     }
 }
+
+/// A carrier whose level a sound changes, as an aircraft's radio sends:
+/// from `first_s` into every `period_s` for the sound's length, its
+/// amplitude `level_dbfs`'s and up to `depth` of it more or less; silent
+/// between.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Am {
+    pub freq_hz: f64,
+    pub level_dbfs: f32,
+    pub first_s: f64,
+    pub period_s: f64,
+    pub sound: Vec<f32>,
+    pub sound_rate: u32,
+    pub depth: f32,
+}
+
+impl Am {
+    /// The demo's aircraft on an ACARS channel: `DEMO_ACARS`.
+    pub fn acars_demo(freq_hz: f64, level_dbfs: f32, first_s: f64, period_s: f64) -> Self {
+        Am {
+            freq_hz,
+            level_dbfs,
+            first_s,
+            period_s,
+            sound: acars::sound(&DEMO_ACARS),
+            sound_rate: acars::SOUND_RATE,
+            depth: 0.8,
+        }
+    }
+}
+
+/// What the demo's aircraft tells by ACARS.
+pub const DEMO_ACARS: acars::Block = acars::Block {
+    tail: "N738DE",
+    flight: "ZZ0001",
+    label: "5Z",
+    number: "M01A",
+    text: "SDR-VIEWER DEMO: ALL IS WELL",
+};
 
 /// The demo's radiosonde as its loop of `DEMO_FLIGHT_S` begins: 12 km
 /// over New York, climbing 5 m/s in a wind of 20 m/s from the west.
@@ -304,6 +343,7 @@ pub struct GeneratorConfig {
     pub tones: Vec<Tone>,
     pub codes: Vec<Code>,
     pub fm: Vec<Fm>,
+    pub am: Vec<Am>,
     pub seed: u64,
 }
 
@@ -313,7 +353,8 @@ impl GeneratorConfig {
     /// remote pressed every 7 s within the window `rtl_433` hears; tuned
     /// to 1090 MHz, an aircraft; tuned to 144.8 MHz, an APRS station
     /// beaconing every 10 s; tuned to 166.35 MHz, a pager paged every
-    /// 10 s from 1.5 s; tuned to 405.3 MHz, a radiosonde; tuned to 100 MHz, two broadcast stations sending
+    /// 10 s from 1.5 s; tuned to 405.3 MHz, a radiosonde; tuned to
+    /// 131.725 MHz, an aircraft's ACARS every 10 s from 2 s; tuned to 100 MHz, two broadcast stations sending
     /// RDS.
     pub fn demo() -> Self {
         GeneratorConfig {
@@ -352,6 +393,7 @@ impl GeneratorConfig {
                     .map(|((freq_hz, _), mpx)| Fm::rds(*freq_hz, -30.0, mpx.clone())),
             )
             .collect(),
+            am: vec![Am::acars_demo(131.725e6, -40.0, 2.0, 10.0)],
             seed: 1,
         }
     }
@@ -367,6 +409,7 @@ pub struct Generator {
     index: u64,
     tones: Vec<ToneState>,
     fm: Vec<FmState>,
+    am: Vec<AmState>,
     /// Gaussian values already scaled to the noise level; empty for no noise.
     noise: Vec<f32>,
 }
@@ -395,6 +438,19 @@ struct FmState {
     heard: bool,
     /// In samples of the band: the period, where in it the sound starts,
     /// and where in it the next sample is.
+    period: u64,
+    first: u64,
+    position: u64,
+}
+
+/// A carrier turned by a fixed angle, its amplitude the sound's.
+struct AmState {
+    phasor: Complex64,
+    rotation: Complex64,
+    /// The amplitude for each of the sound's samples.
+    amplitudes: Vec<f32>,
+    heard: bool,
+    /// As `FmState`'s.
     period: u64,
     first: u64,
     position: u64,
@@ -524,6 +580,23 @@ impl Generator {
                 }
             })
             .collect();
+        let am = (config.am.iter())
+            .map(|am| {
+                let level = 10f32.powf(am.level_dbfs / 20.0);
+                let period = samples(am.period_s).max(1);
+                AmState {
+                    phasor: Complex64::new(1.0, 0.0),
+                    rotation: Complex64::new(1.0, 0.0),
+                    amplitudes: (am.sound.iter())
+                        .map(|sound| level * (1.0 + am.depth * sound))
+                        .collect(),
+                    heard: true,
+                    period,
+                    first: samples(am.first_s) % period,
+                    position: 0,
+                }
+            })
+            .collect();
         let mut rng = SplitMix64::new(config.seed);
         let noise = config
             .noise_dbfs
@@ -533,6 +606,7 @@ impl Generator {
             index: 0,
             tones,
             fm,
+            am,
             noise,
             config,
         };
@@ -548,6 +622,11 @@ impl Generator {
             let offset = freq_hz - self.config.center_hz;
             let step = std::f64::consts::TAU * offset / rate;
             state.rotation = Complex64::from_polar(1.0, step);
+            state.heard = offset.abs() < rate / 2.0;
+        }
+        for (state, am) in self.am.iter_mut().zip(&self.config.am) {
+            let offset = am.freq_hz - self.config.center_hz;
+            state.rotation = Complex64::from_polar(1.0, std::f64::consts::TAU * offset / rate);
             state.heard = offset.abs() < rate / 2.0;
         }
         for (state, fm) in self.fm.iter_mut().zip(&self.config.fm) {
@@ -602,6 +681,23 @@ impl Generator {
             let phasor = Iq::new(fm.phasor.re as f32, fm.phasor.im as f32);
             sample += phasor * fm.amplitude;
             fm.phasor *= turn;
+        }
+        for (am, config) in self.am.iter_mut().zip(&self.config.am) {
+            let at = am.position;
+            am.position = (am.position + 1) % am.period;
+            let Some(into) = at.checked_sub(am.first).filter(|_| am.heard) else {
+                continue;
+            };
+            let sound = into * u64::from(config.sound_rate) / rate;
+            let at = usize::try_from(sound).ok();
+            let Some(&amplitude) = at.and_then(|at| am.amplitudes.get(at)) else {
+                continue;
+            };
+            if renormalize {
+                am.phasor /= am.phasor.norm();
+            }
+            sample += Iq::new(am.phasor.re as f32, am.phasor.im as f32) * amplitude;
+            am.phasor *= am.rotation;
         }
         if !self.noise.is_empty() {
             // One random word picks both values; the table is far shorter
@@ -679,6 +775,7 @@ mod tests {
             tones,
             codes: vec![],
             fm: vec![],
+            am: vec![],
             seed: 42,
         }
     }
@@ -724,6 +821,32 @@ mod tests {
         // Again 20 ms into the next period; beyond the band, nothing.
         assert_eq!(power(&take(&mut generator, 20_000)), 0.0);
         assert!((power(&take(&mut generator, 10_000)) - 0.01).abs() < 1e-4);
+        generator.tune(CENTER + 2e6).unwrap();
+        assert_eq!(power(&take(&mut generator, 50_000)), 0.0);
+    }
+
+    #[test]
+    fn a_sound_changes_the_level_of_an_am_carrier_while_it_plays() {
+        let am = Am {
+            freq_hz: CENTER + 10_000.0,
+            level_dbfs: -20.0,
+            first_s: 0.02,
+            period_s: 0.05,
+            sound: [vec![0.5; 50], vec![-0.5; 50]].concat(),
+            sound_rate: 10_000,
+            depth: 0.8,
+        };
+        let mut generator = Generator::new(GeneratorConfig {
+            am: vec![am],
+            ..config(None, vec![])
+        });
+        assert_eq!(power(&take(&mut generator, 20_000)), 0.0);
+        // 0.1 of full scale, and 0.4 of it more, then less.
+        let up = take(&mut generator, 5_000);
+        assert!((power(&up) - 0.14 * 0.14).abs() < 1e-4);
+        assert!((frequency_offset(&up) - 10_000.0).abs() < 1.0);
+        assert!((power(&take(&mut generator, 5_000)) - 0.06 * 0.06).abs() < 1e-4);
+        assert_eq!(power(&take(&mut generator, 20_000)), 0.0);
         generator.tune(CENTER + 2e6).unwrap();
         assert_eq!(power(&take(&mut generator, 50_000)), 0.0);
     }

@@ -465,6 +465,7 @@ mod tests {
             ],
             codes: vec![],
             fm: vec![],
+            am: vec![],
             seed: 5,
         });
         app.source = generator.info();

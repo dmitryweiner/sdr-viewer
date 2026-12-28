@@ -2598,7 +2598,8 @@ mod tests {
         app.frequencies.aprs_hz = 144.39e6;
         app.source.center_hz = 100e6;
         press(&mut app, KeyCode::Char(']'));
-        assert_eq!(tunes(&app), [144.69e6]);
+        press(&mut app, KeyCode::Char(']'));
+        assert_eq!(tunes(&app), [130.94e6, 144.69e6]);
     }
 
     /// What the commands asked to listen to, to the hertz.

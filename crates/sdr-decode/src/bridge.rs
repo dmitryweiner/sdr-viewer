@@ -16,7 +16,7 @@ use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -25,6 +25,7 @@ use sdr_core::{Iq, SourceInfo, System};
 use sdr_dsp::Downconverter;
 
 use crate::Message;
+use crate::acars::{self, Loudest};
 use crate::adsb::{self, Adsb};
 use crate::ais;
 use crate::aprs;
@@ -47,10 +48,11 @@ pub enum Decoder {
     Pocsag,
     Rds,
     Sonde,
+    Acars,
 }
 
 impl Decoder {
-    pub const ALL: [Decoder; 7] = [
+    pub const ALL: [Decoder; 8] = [
         Decoder::Rtl433,
         Decoder::Adsb,
         Decoder::Ais,
@@ -58,6 +60,7 @@ impl Decoder {
         Decoder::Pocsag,
         Decoder::Rds,
         Decoder::Sonde,
+        Decoder::Acars,
     ];
 
     /// The decoder of a `name`, as its messages are kept.
@@ -77,6 +80,7 @@ impl Decoder {
             Decoder::Pocsag => "POCSAG",
             Decoder::Rds => "RDS",
             Decoder::Sonde => "Radiosonde",
+            Decoder::Acars => "ACARS",
         }
     }
 
@@ -90,6 +94,7 @@ impl Decoder {
             Decoder::Rds => Some(3),
             Decoder::Pocsag => Some(4),
             Decoder::Sonde => Some(5),
+            Decoder::Acars => Some(6),
             Decoder::Adsb => None,
         }
     }
@@ -102,6 +107,7 @@ impl Decoder {
             Decoder::Rds => rds::PROGRAM,
             Decoder::Pocsag => pocsag::PROGRAM,
             Decoder::Sonde => sonde::PROGRAM,
+            Decoder::Acars => acars::PROGRAM,
             _ => self.name(),
         }
     }
@@ -142,6 +148,10 @@ impl Decoder {
             (Decoder::Sonde, System::Windows) => {
                 "rs41mod is not installed: it has no build for Windows"
             }
+            (Decoder::Acars, System::Windows) => {
+                "acarsdec is not installed: it has no build for Windows"
+            }
+            (Decoder::Acars, _) => "acarsdec is not installed: the app's decoders.sh builds it",
             (Decoder::Sonde, _) => "rs41mod is not installed: the app's decoders.sh builds it",
             (Decoder::Rds, _) => "redsea is not installed: the app's decoders.sh builds it",
             (Decoder::Ais, _) => "AIS-catcher is not installed: the app's decoders.sh builds it",
@@ -195,8 +205,8 @@ pub struct Feed {
     /// And those of pieces there was no room for.
     kept: Vec<Vec<Iq>>,
     dropped: u64,
-    /// Whether `rtl_433`, AIS-catcher, direwolf, redsea, multimon-ng and
-    /// rs41mod hear: a band of a decoder that does not is not handed over.
+    /// Whether `rtl_433`, AIS-catcher, direwolf, redsea, multimon-ng,
+    /// rs41mod and acarsdec hear: a band of a decoder that does not is not handed over.
     heard: Arc<[AtomicBool; DECODERS]>,
     /// The decoder of the last piece's band: coming to a band nobody
     /// hears is told with an empty piece, so the screen learns why.
@@ -213,7 +223,7 @@ pub struct Inlet {
 }
 
 /// The decoders run as processes, which may be missing.
-const DECODERS: usize = 6;
+const DECODERS: usize = 7;
 
 /// Where the decoders of one channel hear, and where `rtl_433`'s window
 /// is while the band holds it: their region's, or what the user named
@@ -354,7 +364,7 @@ impl Feed {
 
 /// Which decoder a band is for: ADS-B while it is centred on 1090 MHz,
 /// AIS on 162 MHz, APRS, POCSAG and radiosondes on their channels at
-/// `frequencies`,
+/// `frequencies`, ACARS in the band of its channels,
 /// RDS in the FM broadcast band, otherwise `rtl_433`'s window.
 pub fn decoder_of(center_hz: f64, rate: u32, frequencies: &Frequencies) -> Decoder {
     if adsb::hears(center_hz, rate) {
@@ -367,6 +377,8 @@ pub fn decoder_of(center_hz: f64, rate: u32, frequencies: &Frequencies) -> Decod
         Decoder::Pocsag
     } else if sonde::hears(center_hz, rate, frequencies.sonde_hz) {
         Decoder::Sonde
+    } else if acars::hears(center_hz, rate) {
+        Decoder::Acars
     } else if rds::hears(center_hz, rate) {
         Decoder::Rds
     } else {
@@ -396,16 +408,20 @@ impl Setup {
                 Decoder::Aprs => frequencies.aprs_hz,
                 Decoder::Pocsag => frequencies.pager_hz,
                 Decoder::Sonde => frequencies.sonde_hz,
+                // The whole band.
+                Decoder::Acars => piece.center_hz,
                 _ => piece.window_hz,
             },
         }
     }
 
     /// Its window narrowed for its decoder: 250 kHz for `rtl_433`,
-    /// exactly AIS-catcher's rate for it, a station at redsea's.
-    fn downconverter(&self) -> Downconverter {
+    /// exactly AIS-catcher's rate for it, a station at redsea's; none for
+    /// acarsdec, which takes the band as it is.
+    fn downconverter(&self) -> Option<Downconverter> {
         let offset = self.window_hz - self.center_hz;
-        match self.decoder {
+        Some(match self.decoder {
+            Decoder::Acars => return None,
             Decoder::Ais => Downconverter::exactly(self.rate, offset, ais::decimation(self.rate)),
             Decoder::Aprs => Downconverter::exactly(self.rate, offset, aprs::decimation(self.rate)),
             Decoder::Rds => Downconverter::exactly(self.rate, offset, rds::decimation(self.rate)),
@@ -416,7 +432,7 @@ impl Setup {
                 Downconverter::exactly(self.rate, offset, sonde::decimation(self.rate))
             }
             _ => Downconverter::to_rate(self.rate, offset, window::WIDTH_HZ),
-        }
+        })
     }
 }
 
@@ -471,6 +487,7 @@ pub fn spawn_decoders(rtl433: bool) -> Spawn {
             Decoder::Rds => (rds::PROGRAM, true),
             Decoder::Pocsag => (pocsag::PROGRAM, true),
             Decoder::Sonde => (sonde::PROGRAM, true),
+            Decoder::Acars => (acars::PROGRAM, true),
             Decoder::Rtl433 | Decoder::Adsb => return None,
         };
         let pipe = || if piped { Stdio::piped() } else { Stdio::null() };
@@ -579,7 +596,7 @@ where
                     tell(DecoderUpdate::Listening {
                         decoder: setup.decoder,
                         center_hz: setup.window_hz,
-                        rate: started.ddc.output_rate(),
+                        rate: started.rate(),
                     });
                     session = Some(started);
                     failed = None;
@@ -639,7 +656,8 @@ const CONNECT_WITHIN: Duration = Duration::from_secs(5);
 /// A decoder running for one setup.
 struct Session {
     setup: Setup,
-    ddc: Downconverter,
+    /// None when the decoder takes the whole band.
+    ddc: Option<Downconverter>,
     /// For direwolf, redsea and multimon-ng, which take sound: the
     /// channel demodulated.
     sound: Option<Sound>,
@@ -691,7 +709,7 @@ impl Session {
         T: Fn(DecoderUpdate) + Send + 'static,
     {
         let ddc = setup.downconverter();
-        let rate = ddc.output_rate();
+        let rate = (ddc.as_ref()).map_or(f64::from(setup.rate), Downconverter::output_rate);
         let name = setup.decoder.program();
         let failed =
             |what: &str, err: io::Error| NotStarted::Failed(format!("{name}: {what}: {err}"));
@@ -734,6 +752,7 @@ impl Session {
             None if setup.decoder == Decoder::Rds => rds::args(rate),
             None if setup.decoder == Decoder::Pocsag => pocsag::args(),
             None if setup.decoder == Decoder::Sonde => sonde::args(),
+            None if setup.decoder == Decoder::Acars => acars::args(setup.center_hz, setup.rate),
             None => rtl433::args(setup.window_hz, rate),
         };
         let launch = Launch {
@@ -779,7 +798,9 @@ impl Session {
         let Some(errors) = child.stderr.take() else {
             return Err(stop(child, "was started without its pipes".into()));
         };
-        let timeline = Arc::new(Mutex::new(Timeline::new(ddc.decimation())));
+        let timeline = Arc::new(Mutex::new(Timeline::new(
+            ddc.as_ref().map_or(1, Downconverter::decimation),
+        )));
         let written_to = Arc::new(AtomicU64::new(0));
         let ended = Arc::new(AtomicBool::new(false));
         let place = Place {
@@ -825,6 +846,12 @@ impl Session {
         })
     }
 
+    /// The rate its decoder is given.
+    fn rate(&self) -> f64 {
+        let whole = f64::from(self.setup.rate);
+        (self.ddc.as_ref()).map_or(whole, Downconverter::output_rate)
+    }
+
     /// What its station's visit has read: nothing for another decoder.
     fn heard(&self) -> Heard {
         let visit = self.visit.as_ref().map(|visit| lock(visit).heard());
@@ -839,7 +866,10 @@ impl Session {
             timeline.mark(self.written, piece.first);
         }
         out.clear();
-        self.ddc.push(&piece.samples, out);
+        match &mut self.ddc {
+            Some(ddc) => ddc.push(&piece.samples, out),
+            None => out.extend_from_slice(&piece.samples),
+        }
         bytes.clear();
         match &mut self.sound {
             Some(Sound::Fm(fm)) => fm.push(out, bytes),
@@ -1026,6 +1056,33 @@ fn read<T>(
     };
     let mut last_said = None;
     let status = match output {
+        // Its lines may be copies of one message: told once no more come.
+        Output::Lines(output) if decoder == Decoder::Acars => {
+            let (line, lines) = std::sync::mpsc::channel();
+            let reader = std::thread::spawn(move || {
+                let mut all = BufReader::new(output).lines().map_while(Result::ok);
+                all.try_for_each(|text| line.send(text))
+            });
+            let mut loudest = Loudest::default();
+            loop {
+                let told = match lines.recv_timeout(acars::SETTLES) {
+                    Ok(line) => acars::parse(&line).and_then(|mut message| {
+                        message.start = place.now();
+                        loudest.push(message)
+                    }),
+                    Err(RecvTimeoutError::Timeout) => loudest.take(),
+                    Err(RecvTimeoutError::Disconnected) => break,
+                };
+                if let Some(message) = told {
+                    tell(DecoderUpdate::Message(message));
+                }
+            }
+            if let Some(message) = loudest.take() {
+                tell(DecoderUpdate::Message(message));
+            }
+            let _ = reader.join();
+            Some(child.wait())
+        }
         Output::Lines(output) => {
             for line in BufReader::new(output).lines().map_while(Result::ok) {
                 said(&line);
@@ -1342,6 +1399,8 @@ mod tests {
         assert_eq!(decoder_of(405.6e6, RATE, &named), Decoder::Rtl433);
         let usual = Frequencies::default();
         assert_eq!(decoder_of(405.6e6, RATE, &usual), Decoder::Sonde);
+        assert_eq!(decoder_of(acars::CENTER_HZ, RATE, &usual), Decoder::Acars);
+        assert_eq!(decoder_of(125e6, RATE, &usual), Decoder::Rtl433);
         assert_eq!(decoder_of(166.35e6, RATE, &named), Decoder::Rtl433);
         assert_eq!(decoder_of(153e6, RATE, &named), Decoder::Pocsag);
         assert_eq!(decoder_of(144.39e6, RATE, &named), Decoder::Aprs);
@@ -2012,6 +2071,45 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
         assert_eq!(page.device.id, Some(DEMO_PAGER.0.to_string()));
         let text = page.fields.iter().find(|(name, _)| name == "message");
         assert_eq!(text.map(|(_, said)| said.as_str()), Some(DEMO_PAGER.1));
+    }
+
+    /// The demo's aircraft through the bridge to the acarsdec installed.
+    #[test]
+    #[ignore = "needs acarsdec installed"]
+    fn live_acarsdec_reads_the_demo_s_aircraft() {
+        use sdr_core::Source;
+        use sdr_core::generator::{DEMO_ACARS, Generator, GeneratorConfig};
+
+        let mut generator = Generator::new(GeneratorConfig::demo());
+        generator.tune(acars::CENTER_HZ).unwrap();
+        let info = generator.info();
+        let (mut feed, inlet) = channel(1_000, Frequencies::default());
+        let mut buf = vec![Iq::new(0.0, 0.0); 16 * 1024];
+        let mut first = 0;
+        // From 2 s for some 0.3 s.
+        while first < 3 * u64::from(info.sample_rate) {
+            let n = generator.read(&mut buf).unwrap();
+            assert!(feed.hand(&buf[..n], first, &info, 433.92e6));
+            first += n as u64;
+        }
+        drop(feed);
+        let (told, updates) = mpsc::channel();
+        run(inlet, spawn_decoders(false), move |update| {
+            let _ = told.send(update);
+        });
+        let updates: Vec<DecoderUpdate> = updates.try_iter().collect();
+        let messages = messages(&updates);
+        assert_eq!(messages.len(), 1, "{updates:?}");
+        let told = messages[0];
+        assert_eq!(told.decoder, Decoder::Acars);
+        assert_eq!(told.device.id.as_deref(), Some(DEMO_ACARS.tail));
+        assert_eq!(told.freq_hz, Some(131.725e6));
+        let field = |name: &str| {
+            let found = told.fields.iter().find(|(field, _)| field == name);
+            found.map(|(_, said)| said.as_str())
+        };
+        assert_eq!(field("flight"), Some(DEMO_ACARS.flight));
+        assert_eq!(field("message"), Some(DEMO_ACARS.text));
     }
 
     /// The demo's radiosonde through the bridge to the rs41mod

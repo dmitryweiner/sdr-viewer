@@ -4,7 +4,7 @@
 //! for `rtl_433`, where its window is.
 
 use sdr_decode::bridge::{Decoder, Frequencies};
-use sdr_decode::{adsb, ais};
+use sdr_decode::{acars, adsb, ais};
 
 /// How far above its channel a stop of a channel's decoder is tuned: the
 /// receiver's spike, at the band's centre, stays out of the channel and
@@ -37,6 +37,7 @@ pub fn stops(frequencies: &Frequencies) -> Vec<Stop> {
         stop(Decoder::Rds, RDS_HZ),
         stop(Decoder::Aprs, frequencies.aprs_hz + BESIDE_HZ),
         stop(Decoder::Ais, ais::CENTER_HZ),
+        stop(Decoder::Acars, acars::CENTER_HZ),
         stop(Decoder::Pocsag, frequencies.pager_hz + BESIDE_HZ),
         stop(Decoder::Sonde, frequencies.sonde_hz + BESIDE_HZ),
         Stop {
@@ -83,10 +84,15 @@ mod tests {
         let stops = stops(&Frequencies::default());
         assert_eq!(
             centres(&stops),
-            [100e6, 145.1e6, 162e6, 166.65e6, 405.6e6, 434.22e6, 1090e6]
+            [
+                100e6, 130.94e6, 145.1e6, 162e6, 166.65e6, 405.6e6, 434.22e6, 1090e6
+            ]
         );
         let window: Vec<_> = stops.iter().map(|stop| stop.window_hz).collect();
-        assert_eq!(window, [None, None, None, None, None, Some(433.92e6), None]);
+        assert_eq!(
+            window,
+            [None, None, None, None, None, None, Some(433.92e6), None]
+        );
     }
 
     #[test]
@@ -117,8 +123,8 @@ mod tests {
             ..Frequencies::default()
         };
         let stops = stops(&frequencies);
-        assert_eq!(stops[4].decoder, Decoder::Rtl433);
-        assert_eq!(stops[4].center_hz, 315.3e6);
+        let sensors = stops.iter().find(|stop| stop.decoder == Decoder::Rtl433);
+        assert_eq!(sensors.map(|stop| stop.center_hz), Some(315.3e6));
         assert!(centres(&stops).is_sorted());
     }
 

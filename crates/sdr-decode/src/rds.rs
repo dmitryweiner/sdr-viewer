@@ -452,6 +452,7 @@ mod tests {
                 }],
                 codes: vec![],
                 fm: vec![],
+                am: vec![],
                 ..GeneratorConfig::demo()
             });
             let mut samples = vec![Iq::new(0.0, 0.0); FFT_SIZE * BLOCKS];
