@@ -142,32 +142,32 @@ impl Fm {
     }
 }
 
-/// A carrier whose level a sound changes, as an aircraft's radio sends:
-/// from `first_s` into every `period_s` for the sound's length, its
-/// amplitude `level_dbfs`'s and up to `depth` of it more or less; silent
-/// between.
+/// A carrier whose level and phase are given: from `first_s` into every
+/// `period_s` for the samples' length, `level_dbfs` for a sample of 1,
+/// straight lines between them; silent between.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Am {
+pub struct Baseband {
     pub freq_hz: f64,
     pub level_dbfs: f32,
     pub first_s: f64,
     pub period_s: f64,
-    pub sound: Vec<f32>,
-    pub sound_rate: u32,
-    pub depth: f32,
+    pub samples: Vec<Iq>,
+    pub sample_rate: u32,
 }
 
-impl Am {
-    /// The demo's aircraft on an ACARS channel: `DEMO_ACARS`.
+impl Baseband {
+    /// The demo's aircraft on an ACARS channel, `DEMO_ACARS`: AM, 80% of
+    /// the carrier.
     pub fn acars_demo(freq_hz: f64, level_dbfs: f32, first_s: f64, period_s: f64) -> Self {
-        Am {
+        Baseband {
             freq_hz,
             level_dbfs,
             first_s,
             period_s,
-            sound: acars::sound(&DEMO_ACARS),
-            sound_rate: acars::SOUND_RATE,
-            depth: 0.8,
+            samples: (acars::sound(&DEMO_ACARS).into_iter())
+                .map(|sound| Iq::new(1.0 + 0.8 * sound, 0.0))
+                .collect(),
+            sample_rate: acars::SOUND_RATE,
         }
     }
 }
@@ -343,7 +343,7 @@ pub struct GeneratorConfig {
     pub tones: Vec<Tone>,
     pub codes: Vec<Code>,
     pub fm: Vec<Fm>,
-    pub am: Vec<Am>,
+    pub baseband: Vec<Baseband>,
     pub seed: u64,
 }
 
@@ -393,7 +393,7 @@ impl GeneratorConfig {
                     .map(|((freq_hz, _), mpx)| Fm::rds(*freq_hz, -30.0, mpx.clone())),
             )
             .collect(),
-            am: vec![Am::acars_demo(131.725e6, -40.0, 2.0, 10.0)],
+            baseband: vec![Baseband::acars_demo(131.725e6, -40.0, 2.0, 10.0)],
             seed: 1,
         }
     }
@@ -409,7 +409,7 @@ pub struct Generator {
     index: u64,
     tones: Vec<ToneState>,
     fm: Vec<FmState>,
-    am: Vec<AmState>,
+    baseband: Vec<BasebandState>,
     /// Gaussian values already scaled to the noise level; empty for no noise.
     noise: Vec<f32>,
 }
@@ -443,12 +443,11 @@ struct FmState {
     position: u64,
 }
 
-/// A carrier turned by a fixed angle, its amplitude the sound's.
-struct AmState {
+/// A carrier turned by a fixed angle, times the sample it is at.
+struct BasebandState {
+    amplitude: f32,
     phasor: Complex64,
     rotation: Complex64,
-    /// The amplitude for each of the sound's samples.
-    amplitudes: Vec<f32>,
     heard: bool,
     /// As `FmState`'s.
     period: u64,
@@ -580,19 +579,16 @@ impl Generator {
                 }
             })
             .collect();
-        let am = (config.am.iter())
-            .map(|am| {
-                let level = 10f32.powf(am.level_dbfs / 20.0);
-                let period = samples(am.period_s).max(1);
-                AmState {
+        let baseband = (config.baseband.iter())
+            .map(|sent| {
+                let period = samples(sent.period_s).max(1);
+                BasebandState {
+                    amplitude: 10f32.powf(sent.level_dbfs / 20.0),
                     phasor: Complex64::new(1.0, 0.0),
                     rotation: Complex64::new(1.0, 0.0),
-                    amplitudes: (am.sound.iter())
-                        .map(|sound| level * (1.0 + am.depth * sound))
-                        .collect(),
                     heard: true,
                     period,
-                    first: samples(am.first_s) % period,
+                    first: samples(sent.first_s) % period,
                     position: 0,
                 }
             })
@@ -606,7 +602,7 @@ impl Generator {
             index: 0,
             tones,
             fm,
-            am,
+            baseband,
             noise,
             config,
         };
@@ -624,8 +620,8 @@ impl Generator {
             state.rotation = Complex64::from_polar(1.0, step);
             state.heard = offset.abs() < rate / 2.0;
         }
-        for (state, am) in self.am.iter_mut().zip(&self.config.am) {
-            let offset = am.freq_hz - self.config.center_hz;
+        for (state, sent) in self.baseband.iter_mut().zip(&self.config.baseband) {
+            let offset = sent.freq_hz - self.config.center_hz;
             state.rotation = Complex64::from_polar(1.0, std::f64::consts::TAU * offset / rate);
             state.heard = offset.abs() < rate / 2.0;
         }
@@ -682,22 +678,25 @@ impl Generator {
             sample += phasor * fm.amplitude;
             fm.phasor *= turn;
         }
-        for (am, config) in self.am.iter_mut().zip(&self.config.am) {
-            let at = am.position;
-            am.position = (am.position + 1) % am.period;
-            let Some(into) = at.checked_sub(am.first).filter(|_| am.heard) else {
+        for (state, sent) in self.baseband.iter_mut().zip(&self.config.baseband) {
+            let at = state.position;
+            state.position = (state.position + 1) % state.period;
+            let Some(into) = at.checked_sub(state.first).filter(|_| state.heard) else {
                 continue;
             };
-            let sound = into * u64::from(config.sound_rate) / rate;
-            let at = usize::try_from(sound).ok();
-            let Some(&amplitude) = at.and_then(|at| am.amplitudes.get(at)) else {
+            let place = into as f64 * f64::from(sent.sample_rate) / rate as f64;
+            let index = place as usize;
+            let Some(&before) = sent.samples.get(index) else {
                 continue;
             };
+            let after = sent.samples.get(index + 1).copied().unwrap_or(before);
+            let between = before + (after - before) * place.fract() as f32;
             if renormalize {
-                am.phasor /= am.phasor.norm();
+                state.phasor /= state.phasor.norm();
             }
-            sample += Iq::new(am.phasor.re as f32, am.phasor.im as f32) * amplitude;
-            am.phasor *= am.rotation;
+            let phasor = Iq::new(state.phasor.re as f32, state.phasor.im as f32);
+            sample += phasor * between * state.amplitude;
+            state.phasor *= state.rotation;
         }
         if !self.noise.is_empty() {
             // One random word picks both values; the table is far shorter
@@ -775,7 +774,7 @@ mod tests {
             tones,
             codes: vec![],
             fm: vec![],
-            am: vec![],
+            baseband: vec![],
             seed: 42,
         }
     }
@@ -826,26 +825,34 @@ mod tests {
     }
 
     #[test]
-    fn a_sound_changes_the_level_of_an_am_carrier_while_it_plays() {
-        let am = Am {
+    fn a_baseband_s_level_and_phase_are_its_carrier_s_while_it_is_sent() {
+        let turned = Iq::new(0.0, 0.6);
+        let sent = Baseband {
             freq_hz: CENTER + 10_000.0,
             level_dbfs: -20.0,
             first_s: 0.02,
             period_s: 0.05,
-            sound: [vec![0.5; 50], vec![-0.5; 50]].concat(),
-            sound_rate: 10_000,
-            depth: 0.8,
+            samples: [vec![Iq::new(1.4, 0.0); 50], vec![turned; 50]].concat(),
+            sample_rate: 10_000,
         };
         let mut generator = Generator::new(GeneratorConfig {
-            am: vec![am],
+            baseband: vec![sent],
             ..config(None, vec![])
         });
         assert_eq!(power(&take(&mut generator, 20_000)), 0.0);
-        // 0.1 of full scale, and 0.4 of it more, then less.
-        let up = take(&mut generator, 5_000);
-        assert!((power(&up) - 0.14 * 0.14).abs() < 1e-4);
+        // 0.14 of full scale, then 0.06; a straight line between them, for
+        // one of the hundred samples.
+        let up = take(&mut generator, 4_900);
+        assert!((power(&up) - 0.14 * 0.14).abs() < 1e-5);
         assert!((frequency_offset(&up) - 10_000.0).abs() < 1.0);
-        assert!((power(&take(&mut generator, 5_000)) - 0.06 * 0.06).abs() < 1e-4);
+        let line = take(&mut generator, 100);
+        let down = take(&mut generator, 5_000);
+        assert!((power(&down) - 0.06 * 0.06).abs() < 1e-5);
+        // A quarter of a turn on from where the carrier would be: the 100
+        // samples are a whole turn of it.
+        let turn = (down[0] / up[4_800]).arg();
+        assert!((turn - std::f32::consts::FRAC_PI_2).abs() < 1e-2, "{turn}");
+        assert!(power(&line) < 0.14 * 0.14);
         assert_eq!(power(&take(&mut generator, 20_000)), 0.0);
         generator.tune(CENTER + 2e6).unwrap();
         assert_eq!(power(&take(&mut generator, 50_000)), 0.0);

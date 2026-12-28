@@ -217,7 +217,7 @@ mod tests {
             tones,
             codes: vec![],
             fm: vec![],
-            am: vec![],
+            baseband: vec![],
             seed: 7,
         })
     }
