@@ -465,6 +465,7 @@ mod tests {
             ],
             codes: vec![],
             fm: vec![],
+            baseband: vec![],
             seed: 5,
         });
         app.source = generator.info();

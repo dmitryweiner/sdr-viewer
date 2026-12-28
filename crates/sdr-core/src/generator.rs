@@ -7,7 +7,7 @@ use num_complex::Complex64;
 
 use crate::rng::SplitMix64;
 use crate::source::{Iq, Source, SourceError, SourceInfo};
-use crate::{pocsag, rds, rs41};
+use crate::{acars, pocsag, rds, rs41};
 
 /// A carrier at an absolute frequency, optionally switched on and off.
 #[derive(Debug, Clone, PartialEq)]
@@ -141,6 +141,45 @@ impl Fm {
         }
     }
 }
+
+/// A carrier whose level and phase are given: from `first_s` into every
+/// `period_s` for the samples' length, `level_dbfs` for a sample of 1,
+/// straight lines between them; silent between.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Baseband {
+    pub freq_hz: f64,
+    pub level_dbfs: f32,
+    pub first_s: f64,
+    pub period_s: f64,
+    pub samples: Vec<Iq>,
+    pub sample_rate: u32,
+}
+
+impl Baseband {
+    /// The demo's aircraft on an ACARS channel, `DEMO_ACARS`: AM, 80% of
+    /// the carrier.
+    pub fn acars_demo(freq_hz: f64, level_dbfs: f32, first_s: f64, period_s: f64) -> Self {
+        Baseband {
+            freq_hz,
+            level_dbfs,
+            first_s,
+            period_s,
+            samples: (acars::sound(&DEMO_ACARS).into_iter())
+                .map(|sound| Iq::new(1.0 + 0.8 * sound, 0.0))
+                .collect(),
+            sample_rate: acars::SOUND_RATE,
+        }
+    }
+}
+
+/// What the demo's aircraft tells by ACARS.
+pub const DEMO_ACARS: acars::Block = acars::Block {
+    tail: "N738DE",
+    flight: "ZZ0001",
+    label: "5Z",
+    number: "M01A",
+    text: "SDR-VIEWER DEMO: ALL IS WELL",
+};
 
 /// The demo's radiosonde as its loop of `DEMO_FLIGHT_S` begins: 12 km
 /// over New York, climbing 5 m/s in a wind of 20 m/s from the west.
@@ -304,6 +343,7 @@ pub struct GeneratorConfig {
     pub tones: Vec<Tone>,
     pub codes: Vec<Code>,
     pub fm: Vec<Fm>,
+    pub baseband: Vec<Baseband>,
     pub seed: u64,
 }
 
@@ -313,7 +353,8 @@ impl GeneratorConfig {
     /// remote pressed every 7 s within the window `rtl_433` hears; tuned
     /// to 1090 MHz, an aircraft; tuned to 144.8 MHz, an APRS station
     /// beaconing every 10 s; tuned to 166.35 MHz, a pager paged every
-    /// 10 s from 1.5 s; tuned to 405.3 MHz, a radiosonde; tuned to 100 MHz, two broadcast stations sending
+    /// 10 s from 1.5 s; tuned to 405.3 MHz, a radiosonde; tuned to
+    /// 131.725 MHz, an aircraft's ACARS every 10 s from 2 s; tuned to 100 MHz, two broadcast stations sending
     /// RDS.
     pub fn demo() -> Self {
         GeneratorConfig {
@@ -352,6 +393,7 @@ impl GeneratorConfig {
                     .map(|((freq_hz, _), mpx)| Fm::rds(*freq_hz, -30.0, mpx.clone())),
             )
             .collect(),
+            baseband: vec![Baseband::acars_demo(131.725e6, -40.0, 2.0, 10.0)],
             seed: 1,
         }
     }
@@ -367,6 +409,7 @@ pub struct Generator {
     index: u64,
     tones: Vec<ToneState>,
     fm: Vec<FmState>,
+    baseband: Vec<BasebandState>,
     /// Gaussian values already scaled to the noise level; empty for no noise.
     noise: Vec<f32>,
 }
@@ -395,6 +438,18 @@ struct FmState {
     heard: bool,
     /// In samples of the band: the period, where in it the sound starts,
     /// and where in it the next sample is.
+    period: u64,
+    first: u64,
+    position: u64,
+}
+
+/// A carrier turned by a fixed angle, times the sample it is at.
+struct BasebandState {
+    amplitude: f32,
+    phasor: Complex64,
+    rotation: Complex64,
+    heard: bool,
+    /// As `FmState`'s.
     period: u64,
     first: u64,
     position: u64,
@@ -524,6 +579,20 @@ impl Generator {
                 }
             })
             .collect();
+        let baseband = (config.baseband.iter())
+            .map(|sent| {
+                let period = samples(sent.period_s).max(1);
+                BasebandState {
+                    amplitude: 10f32.powf(sent.level_dbfs / 20.0),
+                    phasor: Complex64::new(1.0, 0.0),
+                    rotation: Complex64::new(1.0, 0.0),
+                    heard: true,
+                    period,
+                    first: samples(sent.first_s) % period,
+                    position: 0,
+                }
+            })
+            .collect();
         let mut rng = SplitMix64::new(config.seed);
         let noise = config
             .noise_dbfs
@@ -533,6 +602,7 @@ impl Generator {
             index: 0,
             tones,
             fm,
+            baseband,
             noise,
             config,
         };
@@ -548,6 +618,11 @@ impl Generator {
             let offset = freq_hz - self.config.center_hz;
             let step = std::f64::consts::TAU * offset / rate;
             state.rotation = Complex64::from_polar(1.0, step);
+            state.heard = offset.abs() < rate / 2.0;
+        }
+        for (state, sent) in self.baseband.iter_mut().zip(&self.config.baseband) {
+            let offset = sent.freq_hz - self.config.center_hz;
+            state.rotation = Complex64::from_polar(1.0, std::f64::consts::TAU * offset / rate);
             state.heard = offset.abs() < rate / 2.0;
         }
         for (state, fm) in self.fm.iter_mut().zip(&self.config.fm) {
@@ -602,6 +677,26 @@ impl Generator {
             let phasor = Iq::new(fm.phasor.re as f32, fm.phasor.im as f32);
             sample += phasor * fm.amplitude;
             fm.phasor *= turn;
+        }
+        for (state, sent) in self.baseband.iter_mut().zip(&self.config.baseband) {
+            let at = state.position;
+            state.position = (state.position + 1) % state.period;
+            let Some(into) = at.checked_sub(state.first).filter(|_| state.heard) else {
+                continue;
+            };
+            let place = into as f64 * f64::from(sent.sample_rate) / rate as f64;
+            let index = place as usize;
+            let Some(&before) = sent.samples.get(index) else {
+                continue;
+            };
+            let after = sent.samples.get(index + 1).copied().unwrap_or(before);
+            let between = before + (after - before) * place.fract() as f32;
+            if renormalize {
+                state.phasor /= state.phasor.norm();
+            }
+            let phasor = Iq::new(state.phasor.re as f32, state.phasor.im as f32);
+            sample += phasor * between * state.amplitude;
+            state.phasor *= state.rotation;
         }
         if !self.noise.is_empty() {
             // One random word picks both values; the table is far shorter
@@ -679,6 +774,7 @@ mod tests {
             tones,
             codes: vec![],
             fm: vec![],
+            baseband: vec![],
             seed: 42,
         }
     }
@@ -724,6 +820,40 @@ mod tests {
         // Again 20 ms into the next period; beyond the band, nothing.
         assert_eq!(power(&take(&mut generator, 20_000)), 0.0);
         assert!((power(&take(&mut generator, 10_000)) - 0.01).abs() < 1e-4);
+        generator.tune(CENTER + 2e6).unwrap();
+        assert_eq!(power(&take(&mut generator, 50_000)), 0.0);
+    }
+
+    #[test]
+    fn a_baseband_s_level_and_phase_are_its_carrier_s_while_it_is_sent() {
+        let turned = Iq::new(0.0, 0.6);
+        let sent = Baseband {
+            freq_hz: CENTER + 10_000.0,
+            level_dbfs: -20.0,
+            first_s: 0.02,
+            period_s: 0.05,
+            samples: [vec![Iq::new(1.4, 0.0); 50], vec![turned; 50]].concat(),
+            sample_rate: 10_000,
+        };
+        let mut generator = Generator::new(GeneratorConfig {
+            baseband: vec![sent],
+            ..config(None, vec![])
+        });
+        assert_eq!(power(&take(&mut generator, 20_000)), 0.0);
+        // 0.14 of full scale, then 0.06; a straight line between them, for
+        // one of the hundred samples.
+        let up = take(&mut generator, 4_900);
+        assert!((power(&up) - 0.14 * 0.14).abs() < 1e-5);
+        assert!((frequency_offset(&up) - 10_000.0).abs() < 1.0);
+        let line = take(&mut generator, 100);
+        let down = take(&mut generator, 5_000);
+        assert!((power(&down) - 0.06 * 0.06).abs() < 1e-5);
+        // A quarter of a turn on from where the carrier would be: the 100
+        // samples are a whole turn of it.
+        let turn = (down[0] / up[4_800]).arg();
+        assert!((turn - std::f32::consts::FRAC_PI_2).abs() < 1e-2, "{turn}");
+        assert!(power(&line) < 0.14 * 0.14);
+        assert_eq!(power(&take(&mut generator, 20_000)), 0.0);
         generator.tune(CENTER + 2e6).unwrap();
         assert_eq!(power(&take(&mut generator, 50_000)), 0.0);
     }

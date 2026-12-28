@@ -216,7 +216,8 @@ fn empty_text(link: &Link) -> String {
     let adsb = "Tuned to 1090 MHz, ADS-B hears aircraft; to 162 MHz, AIS-catcher hears ships; \
                 to the APRS channel (--aprs, 144.8 MHz), direwolf hears APRS; to the pager's \
                 channel (--pocsag, 166.35 MHz), multimon-ng hears its pages; to the radiosonde's \
-                (--sonde, 405.3 MHz), rs41mod hears it; to 87.5–108 MHz, \
+                (--sonde, 405.3 MHz), rs41mod hears it; to 131.550 MHz, acarsdec hears \
+                airliners' messages; to 87.5–108 MHz, \
                 redsea hears the stations' RDS.";
     match link {
         Link::Off => format!("rtl_433 is off: started with --no-rtl433. {adsb}"),
@@ -254,6 +255,13 @@ fn empty_text(link: &Link) -> String {
              network's channel is local, and the panorama (7) shows what comes and goes.",
             format_hz(*center_hz)
         ),
+        Link::Listening {
+            decoder: Decoder::Acars,
+            ..
+        } => "No aircraft's message heard yet. acarsdec hears the ACARS channels the band \
+              holds, from 130.025 to 131.850 MHz: an airliner in sight of the antenna sends \
+              one every few minutes, where its company has not left them for VDL Mode 2."
+            .into(),
         Link::Listening {
             decoder: Decoder::Sonde,
             center_hz,

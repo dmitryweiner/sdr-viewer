@@ -160,6 +160,7 @@ mod tests {
             tones,
             codes: vec![],
             fm: vec![],
+            baseband: vec![],
             seed: 3,
         });
         let mut buf = vec![Iq::new(0.0, 0.0); samples];
@@ -212,6 +213,7 @@ mod tests {
             tones: vec![tone(100_000.0, 0.0)],
             codes: vec![],
             fm: vec![],
+            baseband: vec![],
             seed: 3,
         });
         let mut buf = vec![Iq::new(0.0, 0.0); 3 * N + N / 2];
@@ -289,6 +291,7 @@ mod tests {
             tones: vec![tone(50_000.0, -10.0)],
             codes: vec![],
             fm: vec![],
+            baseband: vec![],
             seed: 3,
         });
         let mut analyzer = Analyzer::new(AnalyzerConfig {

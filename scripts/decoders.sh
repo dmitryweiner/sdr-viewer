@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the decoders the system's own archive does not have — redsea
-# (RDS), AIS-catcher (AIS) and rs41mod (radiosondes), and for a Mac
-# multimon-ng (POCSAG) — and puts the programs in ~/.local/bin, each at the version the app was tried
+# (RDS), AIS-catcher (AIS), rs41mod (radiosondes) and acarsdec (ACARS),
+# and for a Mac multimon-ng (POCSAG) — and puts the programs in ~/.local/bin, each at the version the app was tried
 # with, checked by its commit. The rest are packages: `brew install
 # rtl_433 direwolf sox`; on Debian and Ubuntu the app's .deb brings them.
 #
@@ -22,12 +22,12 @@ wanted=()
 while (($#)); do
   case $1 in
     --prefix) prefix=${2:?--prefix wants a directory}; shift 2 ;;
-    redsea | multimon-ng | AIS-catcher | rs41mod) wanted+=("$1"); shift ;;
-    *) echo "usage: decoders.sh [--prefix DIR] [redsea|multimon-ng|AIS-catcher|rs41mod]..." >&2; exit 2 ;;
+    redsea | multimon-ng | AIS-catcher | rs41mod | acarsdec) wanted+=("$1"); shift ;;
+    *) echo "usage: decoders.sh [--prefix DIR] [redsea|multimon-ng|AIS-catcher|rs41mod|acarsdec]..." >&2; exit 2 ;;
   esac
 done
 if ((${#wanted[@]} == 0)); then
-  wanted=(redsea AIS-catcher rs41mod)
+  wanted=(redsea AIS-catcher rs41mod acarsdec)
   # Debian has multimon-ng.
   command -v apt-get > /dev/null || wanted+=(multimon-ng)
 fi
@@ -119,6 +119,35 @@ build_rs41mod() {
   fetch_commit https://github.com/rs1729/RS.git a69621005be4ffc174ca7ae172c9183661097f2a
   make -C "$work/src/demod/mod" rs41mod
   put "$work/src/demod/mod/rs41mod" rs41mod
+}
+
+# libacars reads what is inside an ACARS message, and puts a long one's
+# parts together: a library of its own, linked into the decoder.
+build_libacars() {
+  [[ -d $work/libacars ]] && return
+  fetch https://github.com/szpajder/libacars.git v2.2.3 \
+    88402846bd0521627503e13c7c69e513f37979a0
+  cmake -S "$work/src" -B "$work/build" -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX="$work/libacars" -DCMAKE_INSTALL_LIBDIR=lib \
+    -DZLIB=OFF -DLIBXML2=OFF -DJANSSON=OFF
+  cmake --build "$work/build" --parallel
+  cmake --install "$work/build"
+  # The static one in place of the shared, which would have to stay.
+  find "$work/libacars/lib" \( -name '*.so*' -o -name '*.dylib' \) -delete
+  cp "$work/build/libacars/libacars-2.a" "$work/libacars/lib/"
+}
+
+build_acarsdec() {
+  need "cmake pkgconf cjson" "git gcc cmake pkgconf libcjson-dev"
+  build_libacars
+  fetch https://github.com/f00b4r0/acarsdec.git v4.7 \
+    4f0e5541240f930bc3b5d206e8a4033391120a5d
+  PKG_CONFIG_PATH=$work/libacars/lib/pkgconfig \
+    cmake -S "$work/src" -B "$work/build" -DCMAKE_BUILD_TYPE=Release \
+    -DRTLSDR=OFF -DSOAPYSDR=OFF -DAIRSPY=OFF -DSDRPLAY=OFF -DSNDFILE=OFF \
+    -DALSA=OFF -DMQTT=OFF -DCMAKE_C_STANDARD_LIBRARIES=-lm
+  cmake --build "$work/build" --parallel
+  put "$work/build/acarsdec" acarsdec
 }
 
 for decoder in "${wanted[@]}"; do

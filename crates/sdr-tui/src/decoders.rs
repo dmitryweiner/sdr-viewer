@@ -321,7 +321,7 @@ impl DecodersView {
                         .find_map(|name| named(name))
                         .unwrap_or_else(|| row.name()),
                     kind: match row.decoder() {
-                        Decoder::Adsb => Kind::Aircraft,
+                        Decoder::Adsb | Decoder::Acars => Kind::Aircraft,
                         Decoder::Ais => Kind::Ship,
                         Decoder::Aprs => Kind::Station,
                         Decoder::Sonde => Kind::Balloon,

@@ -123,7 +123,9 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   generator pages `1234567` every 10 s from 1.5 s: `--center
   166.35M`); with the radiosonde's (`--sonde FREQ`, 405.3M by default)
   rs41mod (the generator's `SDR00001`, a frame a second: `--center
-  405.6M`); at `--center 1090M` the app's own ADS-B. `--snapshot 160x45
+  405.6M`); with 131.550 MHz in the band acarsdec ACARS (the generator's
+  `N738DE` at 131.725 MHz every 10 s from 2 s: `--center 130.94M`); at
+  `--center 1090M` the app's own ADS-B. `--snapshot 160x45
   --screen 8 --secs 12` waits for it and lists what it decoded (the
   generator's remote: at 3.5 and 10.5 s).
 - `cargo test -p sdr-decode -- --ignored --nocapture live_` — the demo
@@ -132,7 +134,7 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   `testdata/ais162.cu8` through AIS-catcher, four ships, the
   generator's APRS station through direwolf, its two broadcast
   stations through redsea, its pager through multimon-ng, and its
-  radiosonde through rs41mod; `cargo test -p sdr-core -- --ignored
+  radiosonde through rs41mod, its ACARS aircraft through acarsdec; `cargo test -p sdr-core -- --ignored
   live_` — the generator's RDS bits through `redsea -i bits`;
   `cargo test --release -p sdr-decode -- --ignored --nocapture bench_` —
   the bridge's cost a sample (`cat` in place of `rtl_433`), and the
@@ -218,7 +220,7 @@ the SigMF test did, and the raise to 0.1.1 broke it.
   the `PATH`. In the zip. No `pwsh` on the Mac: CI's jobs run it.
 - `scripts/version.sh` — the version of a package of this commit, for
   both of them.
-- `scripts/decoders.sh [--prefix DIR] [redsea|multimon-ng|AIS-catcher|rs41mod]…`
+- `scripts/decoders.sh [--prefix DIR] [redsea|multimon-ng|AIS-catcher|rs41mod|acarsdec]…`
   — builds the decoders Homebrew does not have, at commits pinned in it,
   into `~/.local/bin`; 30 s on this Mac. In the Mac's archive too, so it
   uses nothing else of the repository, and in the `.deb`
@@ -577,7 +579,9 @@ a crate is added in the phase that needs it):
 - `sdr-core` — `Source` trait (`read`, `tune`, `set_gain`,
   `lost_samples`) and `Iq` samples; `clip` (samples at full scale); `generator` (seeded tones, gated bursts, noise; `Code`s: carriers keyed pulse by pulse with 20 µs edges, `Code::ev1527` a remote — the demo presses one at 433.95 MHz every 7 s from 3.5 s; `Code::mode_s` Mode S frames, keyed hard — the demo's aircraft at 1090 MHz, 738DE0 `DEMO1` over New York (40.75 N 73.98 W), four frames a second; a code's pulses come round its period; `Fm`: a carrier frequency-modulated by a sound, `Fm::aprs_demo` the demo's APRS station `N0CALL-9` at 144.8 MHz, at 40.725 N 74.0 W, every 10 s from 2.5 s — `aprs-demo.s16`, a packet's sound from direwolf's `gen_packets` (the WAV of a file with the packet's line, its 44-byte header cut); `Fm::pocsag_demo` the demo's pager at 166.35 MHz, `DEMO_PAGER` (`1234567`, "sdr-viewer demo page") every 10 s from 1.5 s, ±4.5 kHz, a sample of sound a bit; `Fm::rds` a broadcast station, ±75 kHz, its MPX looped — `DEMO_STATIONS`, `SDR DEMO` at 99.6 MHz with a RadioText and `SDR NEWS` at 100.4 MHz without, their MPX worked out once a process (`DEMO_MPX`); a tone beyond its band is not heard, as a receiver's filters keep it out), `rds` (the generator's RDS: `block` with its checkword and offset, `groups` — a cycle of 19, so it loops whole at 2.4 MS/s: the name in 0A, 60 characters of RadioText in 2A — `bits`, `mpx`: programme tones, the pilot and the data, differential biphase on 57 kHz), `pocsag` (the generator's pager: `codeword`, BCH(31,21) and parity; `page`: idle up to the address's frame, the address, the 7-bit text, sync words a batch; `bits` after the 576-bit preamble; `sound`, a 1 the lower frequency), `rs41` (the generator's radiosonde: `frame` of a
   `Sonde` — header, two Reed-Solomon words, blocks with their CRC, proved on a
-  frame heard — and `sound`, a frame a second), `file` (raw IQ
+  frame heard — and `sound`, a frame a second), `acars` (the generator's ACARS
+  `Block`: `bytes` with parity and CRC, `sound`, MSK; sent as a `Baseband`, a
+  carrier whose level and phase are given), `file` (raw IQ
   formats, looping), `pace` (real-time playback, `Clock` trait), `platform` (`System`: Mac or
   Linux, `here()`), `rate`
   (`RateMeter`), `units` (parse/format Hz), `bands` (`band_at`: the name of the band a
@@ -757,7 +761,12 @@ a crate is added in the phase that needs it):
   (`hears`: the radiosonde's channel in the band at a multiple of 48 kS/s;
   `args`: 16-bit pairs from stdin, `--dc` follows the receiver's error,
   some 5 kHz; `Frames::read`: rs41mod's JSON a frame, one of ten told, a
-  `Message` of `MODEL` "RS41", its place only with satellites), `listen` (the
+  `Message` of `MODEL` "RS41", its place only with satellites), `acars` (`hears`: 131.550 MHz in the band
+  at a multiple of 12 kS/s; `args`: the whole band from stdin, no
+  `Downconverter`, every of `CHANNELS` it holds, `-i ""` so that it does not
+  tell the machine's name; `parse`, `told`, the fields of `Parts`; `Loudest`:
+  a near aircraft is read on several channels in the same moment, so a
+  message is told `SETTLES` after the last copy, on the loudest's), `listen` (the
   sound listened to: `Mode` — NFM, AM, WFM; `of` a frequency's band,
   `next`, `width_hz`, `squelched` — `Listen`, a channel and its mode
   (`band`, `heard_in` a band whole); `Listener`: the channel narrowed
@@ -1079,7 +1088,8 @@ a crate is added in the phase that needs it):
   `rtl_433` is ended; holding 162 MHz's two channels, AIS-catcher;
   holding 144.800 MHz, direwolf; holding the pager's channel
   (`--pocsag`, 166.35 MHz), multimon-ng; holding the radiosonde's
-  (`--sonde`, 405.3 MHz), rs41mod; centred in 87.5–108 MHz, redsea, a
+  (`--sonde`, 405.3 MHz), rs41mod; holding 131.550 MHz, acarsdec, which
+  is given the band as it is; centred in 87.5–108 MHz, redsea, a
   process of its own for each station's visit, the stations in turn as
   the bridge's own spectrum of the band shows them (`rds::Tour`), the
   band looked at again after each round, no station heard meanwhile
