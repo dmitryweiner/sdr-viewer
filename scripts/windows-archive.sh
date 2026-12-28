@@ -2,7 +2,7 @@
 # The archive of the app for Windows (x86-64), from its release build
 # already made there: the program, decoders.ps1, README and the license.
 # For Git Bash on Windows, with 7-Zip on the PATH (CI's runner has both).
-# CI makes it on every run and puts it in the release; prints its path.
+# release.yml makes it and puts it in the release; prints its path.
 # The version is scripts/version.sh's.
 #
 #   cargo build --release && scripts/windows-archive.sh

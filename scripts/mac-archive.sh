@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The archive of the app for a Mac with Apple silicon, from its release
 # build already made: the binary, decoders.sh, README and the license.
-# CI makes it on every run and puts it in the release; prints its path.
+# release.yml makes it and puts it in the release; prints its path.
 # The version is scripts/version.sh's.
 #
 #   cargo build --release && scripts/mac-archive.sh
