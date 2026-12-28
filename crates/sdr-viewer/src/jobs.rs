@@ -201,8 +201,15 @@ mod tests {
                 "nowhere to save samples: name a directory with --iq-dir".into()
             )]
         );
-        match &told(Some(Path::new("/dev/null/iq")), vec![Job::Save(cut(2))])[..] {
-            [Update::Notice(why)] => assert!(why.starts_with("IQ not saved in /dev/null/iq")),
+        // Below a file there is no directory.
+        let nowhere = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml/iq");
+        match &told(Some(Path::new(nowhere)), vec![Job::Save(cut(2))])[..] {
+            [Update::Notice(why)] => {
+                assert!(
+                    why.starts_with(&format!("IQ not saved in {nowhere}")),
+                    "{why}"
+                )
+            }
             other => panic!("{other:?}"),
         }
     }

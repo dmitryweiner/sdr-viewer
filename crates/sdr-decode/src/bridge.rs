@@ -10,9 +10,10 @@
 //! window goes round the stations (`rds::Tour`), each heard by a redsea
 //! of its own.
 
+use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError, sync_channel};
@@ -99,6 +100,21 @@ impl Decoder {
             }
             (Decoder::Pocsag, System::Linux) => {
                 "multimon-ng is not installed: sudo apt install multimon-ng"
+            }
+            (Decoder::Rtl433, System::Windows) => {
+                "rtl_433 is not installed: the app's decoders.ps1 fetches it"
+            }
+            (Decoder::Aprs, System::Windows) => {
+                "direwolf is not installed: the app's decoders.ps1 fetches it"
+            }
+            (Decoder::Pocsag, System::Windows) => {
+                "multimon-ng is not installed: the app's decoders.ps1 fetches it"
+            }
+            (Decoder::Ais, System::Windows) => {
+                "AIS-catcher is not installed: the app's decoders.ps1 fetches it"
+            }
+            (Decoder::Rds, System::Windows) => {
+                "redsea is not installed: it has no build for Windows"
             }
             (Decoder::Rds, _) => "redsea is not installed: the app's decoders.sh builds it",
             (Decoder::Ais, _) => "AIS-catcher is not installed: the app's decoders.sh builds it",
@@ -385,11 +401,33 @@ pub struct Launch {
 /// `spawn_decoders`, or a test's own.
 pub type Spawn = Box<dyn FnMut(&Launch) -> Option<io::Result<Child>> + Send>;
 
+/// Where a decoder's `program` is on Windows: in the directory
+/// `decoders` beside the app `exe`, where `decoders.ps1` puts it, if it
+/// `exists` there; else by its name, on the `PATH`.
+#[cfg(any(windows, test))]
+fn beside(program: &str, exe: Option<&Path>, exists: impl Fn(&Path) -> bool) -> PathBuf {
+    exe.and_then(Path::parent)
+        .map(|dir| dir.join("decoders").join(format!("{program}.exe")))
+        .filter(|path| exists(path))
+        .unwrap_or_else(|| program.into())
+}
+
+#[cfg(windows)]
+fn command(program: &str) -> std::process::Command {
+    let exe = std::env::current_exe().ok();
+    std::process::Command::new(beside(program, exe.as_deref(), Path::is_file))
+}
+
+#[cfg(not(windows))]
+fn command(program: &str) -> std::process::Command {
+    std::process::Command::new(program)
+}
+
 /// Starts `rtl_433` (unless not `rtl433`), AIS-catcher, direwolf and
 /// redsea.
 pub fn spawn_decoders(rtl433: bool) -> Spawn {
     Box::new(move |launch| {
-        use std::process::{Command, Stdio};
+        use std::process::Stdio;
         let (program, piped) = match launch.decoder {
             Decoder::Rtl433 if rtl433 => (rtl433::PROGRAM, true),
             // Its samples and messages go through sockets.
@@ -400,7 +438,7 @@ pub fn spawn_decoders(rtl433: bool) -> Spawn {
             Decoder::Rtl433 | Decoder::Adsb => return None,
         };
         let pipe = || if piped { Stdio::piped() } else { Stdio::null() };
-        let mut command = Command::new(program);
+        let mut command = command(program);
         if let Some(dir) = &launch.dir {
             command.current_dir(dir);
         }
@@ -597,10 +635,11 @@ enum Input {
     Tcp(TcpStream),
 }
 
-/// Where its messages come from: `rtl_433`'s lines, AIS-catcher's
-/// datagrams.
+/// Where its messages come from: `rtl_433`'s lines, direwolf's log on
+/// Windows (and what else it writes), AIS-catcher's datagrams.
 enum Output {
     Lines(ChildStdout),
+    Log(PathBuf, ChildStdout),
     Datagrams(UdpSocket),
 }
 
@@ -629,7 +668,7 @@ impl Session {
             }
             _ => None,
         };
-        let (mut dir, mut config) = (None, None);
+        let (mut dir, mut config, mut log) = (None, None, None);
         let args = match &sockets {
             Some((samples, messages)) => {
                 let port = |addr: io::Result<SocketAddr>| addr.map_or(0, |addr| addr.port());
@@ -642,7 +681,15 @@ impl Session {
                 let temp = std::env::temp_dir();
                 let count = CONFIGS.fetch_add(1, Ordering::Relaxed);
                 let name = format!("sdr-viewer-direwolf-{}-{count}.conf", std::process::id());
-                std::fs::write(temp.join(&name), aprs::CONFIG)
+                let logged = match System::here() {
+                    System::Windows => {
+                        let logged = format!("{name}.log");
+                        log = Some(temp.join(&logged));
+                        logged
+                    }
+                    System::Mac | System::Linux => aprs::STDOUT.into(),
+                };
+                std::fs::write(temp.join(&name), aprs::config(&logged))
                     .map_err(|err| failed("its configuration not written", err))?;
                 config = Some(temp.join(&name));
                 dir = Some(temp);
@@ -682,7 +729,13 @@ impl Session {
                 Err(why) => return Err(stop(child, why)),
             },
             None => match (child.stdin.take(), child.stdout.take()) {
-                (Some(input), Some(output)) => (Input::Pipe(input), Output::Lines(output)),
+                (Some(input), Some(output)) => {
+                    let output = match log.clone() {
+                        Some(log) => Output::Log(log, output),
+                        None => Output::Lines(output),
+                    };
+                    (Input::Pipe(input), output)
+                }
                 _ => return Err(stop(child, "was started without its pipes".into())),
             },
         };
@@ -711,8 +764,8 @@ impl Session {
             let heard = (decoder, setup.window_hz, station);
             read(child, output, told_to_end, heard, place, tell);
             // Read as it started; its own, since none is shared.
-            if let Some(config) = config {
-                let _ = std::fs::remove_file(config);
+            for file in [config, log].into_iter().flatten() {
+                let _ = std::fs::remove_file(file);
             }
         });
         Ok(Session {
@@ -762,6 +815,9 @@ impl Session {
                     }
                 }
             }
+        }
+        if self.setup.decoder == Decoder::Rtl433 && System::here() == System::Windows {
+            rtl433::keep_clear_of_text_mode(bytes);
         }
         // Before they are written: a message of them may come back before
         // the write returns.
@@ -824,6 +880,33 @@ fn last_line(errors: impl Read) -> Option<String> {
     let lines = BufReader::new(errors).lines().map_while(Result::ok);
     let last = lines.filter(|line| !line.trim().is_empty()).last();
     last.map(|line| line.trim().to_string())
+}
+
+/// How often a log that grows is looked at.
+const LOOK: Duration = Duration::from_millis(100);
+
+/// Tells `said` each line of the file at `path` as it is written — the
+/// file may not be there yet — until its writer has `ended`.
+fn follow(path: &Path, mut ended: impl FnMut() -> bool, mut said: impl FnMut(&str)) {
+    let (mut file, mut waiting) = (None, Vec::new());
+    loop {
+        // Asked before the file is read: what it wrote last is not missed.
+        let last = ended();
+        if file.is_none() {
+            file = File::open(path).ok();
+        }
+        if let Some(file) = &mut file {
+            let _ = file.read_to_end(&mut waiting);
+        }
+        while let Some(end) = waiting.iter().position(|&byte| byte == b'\n') {
+            let line: Vec<u8> = waiting.drain(..=end).collect();
+            said(String::from_utf8_lossy(&line).trim_end());
+        }
+        if last {
+            return;
+        }
+        std::thread::sleep(LOOK);
+    }
 }
 
 /// How a decoder's positions become the stream's time.
@@ -902,6 +985,7 @@ fn read<T>(
             tell(DecoderUpdate::Message(message));
         }
     };
+    let mut last_said = None;
     let status = match output {
         Output::Lines(output) => {
             for line in BufReader::new(output).lines().map_while(Result::ok) {
@@ -916,6 +1000,14 @@ fn read<T>(
                     }
                 }
             }
+            Some(child.wait())
+        }
+        Output::Log(path, rest) => {
+            // Read, or it would stand still with a full pipe; its errors
+            // are there too.
+            let rest = std::thread::spawn(move || last_line(rest));
+            follow(&path, || !matches!(child.try_wait(), Ok(None)), &mut said);
+            last_said = rest.join().ok().flatten();
             Some(child.wait())
         }
         Output::Datagrams(socket) => {
@@ -955,7 +1047,7 @@ fn read<T>(
     let Some(status) = status else {
         return;
     };
-    let last_error = last_error.join().ok().flatten();
+    let last_error = last_error.join().ok().flatten().or(last_said);
     let name = decoder.program();
     match status {
         Ok(status) if status.success() => {}
@@ -1302,17 +1394,22 @@ mod tests {
         // It tells, as the packet's comment, the bytes it was given.
         let script = r#"n=$(wc -c | tr -d ' ')
 echo "[0.3] N0CALL-9>APDW17,WIDE1-1:!4043.50N/07400.00W>demo<0x0a>"
-echo "0,1796392400,2026-12-04T13:53:20Z,N0CALL-9,N0CALL-9,50(14/14),0,!,N0CALL-9,/>,40.725000,-74.000000,,,,,,,,,,$n""#;
+echo "0,1796392400,2026-12-04T13:53:20Z,N0CALL-9,N0CALL-9,50(14/14),0,!,N0CALL-9,/>,40.725000,-74.000000,,,,,,,,,,$n" >> "$LOG""#;
         let spawn = move |launch: &Launch| {
             let config = launch.dir.as_ref().unwrap().join(&launch.args[1]);
             let written = std::fs::read_to_string(&config).ok();
-            let _ = started.send((launch.clone(), config, written));
+            // Its log is where the configuration tells.
+            let told = written.as_deref().and_then(|text| text.lines().last());
+            let log = told.and_then(|line| line.strip_prefix("LOGFILE "));
             let child = Command::new("sh")
                 .args(["-c", script])
+                .env("LOG", log.unwrap_or_default())
+                .current_dir(launch.dir.as_ref().unwrap())
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn();
+            let _ = started.send((launch.clone(), config, written));
             Some(child)
         };
         let (mut feed, inlet) = channel(4, Frequencies::default());
@@ -1329,8 +1426,13 @@ echo "0,1796392400,2026-12-04T13:53:20Z,N0CALL-9,N0CALL-9,50(14/14),0,!,N0CALL-9
         assert_eq!((launch.center_hz, launch.rate), (144.8e6, 24_000.0));
         // Its configuration is written where it is started, named by its
         // arguments, and removed when it has ended.
-        assert_eq!(written.as_deref(), Some(aprs::CONFIG));
+        let log = match System::here() {
+            System::Windows => format!("{}.log", launch.args[1]),
+            System::Mac | System::Linux => aprs::STDOUT.into(),
+        };
+        assert_eq!(written.as_deref(), Some(aprs::config(&log).as_str()));
         assert!(!config.exists());
+        assert!(System::here() != System::Windows || !config.with_file_name(log).exists());
         let updates: Vec<DecoderUpdate> = updates.try_iter().collect();
         assert_eq!(
             updates[0],
@@ -1559,17 +1661,53 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
         ];
         for decoder in programs {
             let told = format!("{} is not installed: ", decoder.program());
-            for system in [System::Mac, System::Linux] {
+            for system in [System::Mac, System::Linux, System::Windows] {
                 assert!(decoder.missing(system).starts_with(&told), "{decoder:?}");
             }
             let mac = decoder.missing(System::Mac);
             assert!(!mac.contains("apt") && !mac.contains(".deb"), "{mac}");
             assert!(!decoder.missing(System::Linux).contains("brew"));
+            let windows = decoder.missing(System::Windows);
+            for other in ["brew", "apt", "decoders.sh"] {
+                assert!(!windows.contains(other), "{windows}");
+            }
         }
         assert_eq!(
             Decoder::Rtl433.missing(System::Mac),
             "rtl_433 is not installed: brew install rtl_433"
         );
+    }
+
+    #[test]
+    fn on_windows_a_decoder_is_taken_from_beside_the_app_first() {
+        let exe = Path::new("apps/sdr-viewer.exe");
+        let there = Path::new("apps/decoders/rtl_433.exe");
+        assert_eq!(beside("rtl_433", Some(exe), |path| path == there), there);
+        let none = beside("direwolf", Some(exe), |path| path == there);
+        assert_eq!(none, Path::new("direwolf"));
+        assert_eq!(beside("rtl_433", None, |_| true), Path::new("rtl_433"));
+    }
+
+    #[test]
+    fn a_log_is_read_as_it_grows_to_its_writers_last_line() {
+        let name = format!("sdr-viewer-follow-{}.log", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_file(&path);
+        let mut looks = 0;
+        let mut lines = Vec::new();
+        // Nothing yet; a line and a half; the rest, and it ended.
+        let ended = || {
+            looks += 1;
+            match looks {
+                1 => {}
+                2 => std::fs::write(&path, "one\r\ntw").unwrap(),
+                _ => std::fs::write(&path, "one\r\ntwo\n").unwrap(),
+            }
+            looks == 3
+        };
+        follow(&path, ended, |line| lines.push(line.to_string()));
+        assert_eq!(lines, ["one", "two"]);
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

@@ -112,6 +112,44 @@ jobs:
           name: sdr-viewer-macos-arm64
           path: ${{ env.ARCHIVE }}
 
+  # Windows: the checks (their stand-ins for programs are Git Bash's sh),
+  # and the archive of the release. The app out of it decodes the
+  # generator's remote through the rtl_433 that decoders.ps1 fetched, and
+  # the other decoders read what they do elsewhere; redsea has no build
+  # for Windows.
+  windows:
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: ./scripts/check.sh
+      - run: cargo build --release
+      - run: echo "ARCHIVE=$(scripts/windows-archive.sh)" >> "$GITHUB_ENV"
+      - run: 7z x -bso0 -ounpacked "$ARCHIVE" && mv unpacked/* app
+      - name: Fetch the decoders as a user does
+        shell: cmd
+        run: powershell -ExecutionPolicy Bypass -File app\decoders.ps1
+      - name: Run the app out of the archive
+        run: |
+          app/sdr-viewer --version
+          app/sdr-viewer --demo --snapshot 100x30 --screen 8 --secs 12 | tee snapshot.txt | tail -4
+          grep -q 'Generic-Remote' snapshot.txt
+          # No receiver there: said so, in Windows' words.
+          if app/sdr-viewer --snapshot 80x24 2> told.txt; then exit 1; fi
+          cat told.txt
+          grep -q 'none is connected (is it plugged in? The Device Manager' told.txt
+      - run: PATH="$PWD/app/decoders:$PATH" cargo test -p sdr-decode -- --ignored live_ --skip redsea
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdr-viewer-windows-x64
+          path: ${{ env.ARCHIVE }}
+
   # A tag vX.Y.Z (the crate's version) makes a release with both packages.
   # It does not wait for a Mac: GitHub may have none free for hours, and
   # then gives the job up.

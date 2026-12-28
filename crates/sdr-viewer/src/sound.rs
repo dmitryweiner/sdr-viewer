@@ -1,9 +1,13 @@
 //! Listening as the app runs it: the reader hands the samples of the band
 //! to a thread of its own, which demodulates the channel listened to and
 //! writes the sound to a player — `aplay`, or sox's `play` where there is
-//! none — started when the sound begins and ended when it stops.
+//! none; on Windows the sound card itself — started when the sound begins
+//! and ended when it stops.
 
-use std::io::{self, Write};
+#[cfg(any(not(windows), test))]
+use std::io;
+use std::io::Write;
+#[cfg(not(windows))]
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{
     Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError, channel, sync_channel,
@@ -11,9 +15,12 @@ use std::sync::mpsc::{
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use sdr_core::{Iq, SourceInfo, System};
+#[cfg(not(windows))]
+use sdr_core::System;
+use sdr_core::{Iq, SourceInfo};
 use sdr_decode::listen::{Listen, Listener, SOUND_RATE};
 
+#[cfg(not(windows))]
 use crate::player;
 use crate::reader::Update;
 
@@ -26,6 +33,7 @@ const DEPTH: usize = 150;
 /// What the player holds before it begins, and plays while no sound comes:
 /// the sound is that much late. With 0.2 s an Atom netbook with another
 /// program busy broke off ten times in 18 s, with 0.5 s once or twice.
+#[cfg(not(windows))]
 const PLAYER_BUFFER: &str = "--buffer-time=500000";
 
 /// Without samples for this long the player is ended: listening stopped,
@@ -184,8 +192,16 @@ fn run(
     }
 }
 
+/// The sound card, which Windows lets the app play to by itself.
+#[cfg(windows)]
+pub fn open_player() -> Result<Player, String> {
+    let speaker = crate::speaker::Speaker::open(SOUND_RATE);
+    Ok(Box::new(speaker.map_err(|why| format!("no sound: {why}"))?))
+}
+
 /// A player: `aplay` where there is one, else sox's `play` (a Mac has no
 /// `aplay`), reading raw sound from its standard input.
+#[cfg(not(windows))]
 pub fn open_player() -> Result<Player, String> {
     let rate = SOUND_RATE.to_string();
     let aplay = [
@@ -230,12 +246,14 @@ pub fn open_player() -> Result<Player, String> {
 }
 
 /// A player's process, ended when it is let go.
+#[cfg(not(windows))]
 struct Process {
     program: &'static str,
     child: Child,
     stdin: Option<ChildStdin>,
 }
 
+#[cfg(not(windows))]
 impl Write for Process {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let Some(stdin) = &mut self.stdin else {
@@ -252,6 +270,7 @@ impl Write for Process {
     }
 }
 
+#[cfg(not(windows))]
 impl Drop for Process {
     fn drop(&mut self) {
         drop(self.stdin.take());

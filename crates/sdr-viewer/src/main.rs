@@ -12,6 +12,7 @@ mod keep;
 mod mesh;
 mod pipeline;
 mod platform;
+#[cfg(any(not(windows), test))]
 mod player;
 mod reader;
 mod record;
@@ -19,6 +20,8 @@ mod recordings;
 mod save;
 mod snapshot;
 mod sound;
+#[cfg(any(windows, test))]
+mod speaker;
 mod sweep;
 mod writer;
 

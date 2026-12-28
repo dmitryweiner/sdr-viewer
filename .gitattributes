@@ -1,0 +1,3 @@
+# Every file as it is in the repository: on Windows Git would turn the
+# line ends of the tests' texts, and of the scripts, into its own.
+* -text

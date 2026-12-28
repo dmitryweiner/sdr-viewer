@@ -3,7 +3,8 @@
 //! The driver (`rtl-sdr-rs` on `nusb`) talks to the device through the
 //! system's own USB interface. On a Mac nothing else wants the receiver;
 //! on Linux the kernel's DVB driver takes it as a TV tuner, and the app
-//! detaches that driver first (`kernel`).
+//! detaches that driver first (`kernel`); on Windows the user gives it the
+//! WinUSB driver once, with Zadig.
 
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod kernel;
@@ -47,6 +48,9 @@ pub enum OpenError {
     Busy,
     /// The user may not open it.
     Denied,
+    /// It has not the driver through which a program opens it: Windows'
+    /// WinUSB.
+    Driver,
     /// It is on a port of 12 Mbit/s or less.
     Slow,
     Other(SourceError),
@@ -58,6 +62,7 @@ impl fmt::Display for OpenError {
             OpenError::Absent => f.write_str("none is connected"),
             OpenError::Busy => f.write_str("it is in use"),
             OpenError::Denied => f.write_str("permission denied"),
+            OpenError::Driver => f.write_str("it has not the WinUSB driver"),
             OpenError::Slow => {
                 f.write_str("it is on a port of 12 Mbit/s or less, too slow for its samples")
             }
@@ -99,7 +104,7 @@ fn on_the_bus(vendor: u16, product: u16) -> Option<DeviceInfo> {
 
 /// Takes the receiver from the kernel's DVB driver, if that has it.
 #[cfg(target_os = "linux")]
-fn free_from_the_kernel(device: &DeviceInfo) -> Result<(), OpenError> {
+fn make_ready(device: &DeviceInfo) -> Result<(), OpenError> {
     if !kernel::is_tv_tuner(device.sysfs_path()) {
         return Ok(());
     }
@@ -115,9 +120,36 @@ fn free_from_the_kernel(device: &DeviceInfo) -> Result<(), OpenError> {
     })
 }
 
-/// Elsewhere no driver of the system's wants it.
-#[cfg(not(target_os = "linux"))]
-fn free_from_the_kernel(_: &DeviceInfo) -> Result<(), OpenError> {
+/// Tries whether the receiver can be had, for the driver does not tell why
+/// not in a way to be told apart; it is let go again at once.
+#[cfg(windows)]
+fn make_ready(device: &DeviceInfo) -> Result<(), OpenError> {
+    let claimed = device
+        .open()
+        .wait()
+        .and_then(|open| open.claim_interface(0).wait());
+    claimed.map(drop).map_err(|err| {
+        why_not_on_windows(err.kind(), err.os_error())
+            .unwrap_or_else(|| OpenError::Other(SourceError::Device(err.to_string())))
+    })
+}
+
+/// A failure to claim the receiver on Windows that has a name here: the
+/// USB library knows no driver but WinUSB, and a receiver another program
+/// holds is an access denied (5) or a sharing violation (32).
+#[cfg(any(windows, test))]
+fn why_not_on_windows(kind: nusb::ErrorKind, os_error: Option<u32>) -> Option<OpenError> {
+    match (kind, os_error) {
+        (nusb::ErrorKind::Unsupported, _) => Some(OpenError::Driver),
+        (nusb::ErrorKind::Busy, _) | (_, Some(5 | 32)) => Some(OpenError::Busy),
+        (nusb::ErrorKind::Disconnected, _) => Some(OpenError::Absent),
+        _ => None,
+    }
+}
+
+/// On a Mac no driver of the system's wants it.
+#[cfg(not(any(target_os = "linux", windows)))]
+fn make_ready(_: &DeviceInfo) -> Result<(), OpenError> {
     Ok(())
 }
 
@@ -160,7 +192,7 @@ impl RtlSource {
             if too_slow(device.speed()) {
                 return Err(OpenError::Slow);
             }
-            free_from_the_kernel(&device)?;
+            make_ready(&device)?;
         }
         let mut sdr = RtlSdr::open(DeviceId::Index(0))?;
         sdr.set_sample_rate(config.sample_rate)?;
@@ -369,6 +401,27 @@ mod tests {
         assert!(named(Some(UsbErrorKind::Stall)).is_none());
         let other = OpenError::from(RtlsdrError::RtlsdrErr("no tuner".into()));
         assert_eq!(other.to_string(), "receiver: no tuner");
+    }
+
+    #[test]
+    fn on_windows_another_driver_and_another_program_are_told_apart() {
+        use nusb::ErrorKind;
+        let told = |kind, os| why_not_on_windows(kind, os).map(|err| err.to_string());
+        assert_eq!(
+            told(ErrorKind::Unsupported, None).as_deref(),
+            Some("it has not the WinUSB driver")
+        );
+        for denied in [5, 32] {
+            assert_eq!(
+                told(ErrorKind::Other, Some(denied)).as_deref(),
+                Some("it is in use")
+            );
+        }
+        assert_eq!(told(ErrorKind::Other, Some(31)), None);
+        assert_eq!(
+            told(ErrorKind::Disconnected, Some(1167)).as_deref(),
+            Some("none is connected")
+        );
     }
 
     #[test]

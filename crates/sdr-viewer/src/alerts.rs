@@ -1,18 +1,22 @@
 //! Alerts in the running app: the rules of the user's file, read at the
 //! start, and the tone — two short beeps, played through the speaker by a
-//! player ([`player`]) on a thread of its own, so that nothing waits for
-//! the sound.
+//! player (`player`; on Windows by the app itself, `speaker`) on a thread
+//! of its own, so that nothing waits for the sound.
 
+#[cfg(any(not(windows), test))]
 use std::io::Write;
 use std::path::{Path, PathBuf};
+#[cfg(any(not(windows), test))]
 use std::process::Stdio;
 use std::sync::mpsc::{Sender, SyncSender, channel};
 use std::thread::JoinHandle;
 
+#[cfg(any(not(windows), test))]
 use sdr_core::System;
 use sdr_store::alerts::AlertsFile;
 use sdr_tui::alerts::Change;
 
+#[cfg(any(not(windows), test))]
 use crate::player::{self, Choice};
 use crate::reader::Update;
 use crate::writer;
@@ -74,6 +78,9 @@ pub fn save(path: PathBuf, updates: SyncSender<Update>) -> (Sender<Vec<Change>>,
     (new, saver)
 }
 
+/// The bytes of a WAV file before its samples.
+const WAV_HEADER: usize = 44;
+
 /// The tone as a WAV file: 16-bit mono PCM, two beeps.
 pub fn wav() -> Vec<u8> {
     let beep = (BEEP_S * f64::from(RATE)) as usize;
@@ -93,7 +100,7 @@ pub fn wav() -> Vec<u8> {
     });
     let data: Vec<u8> = samples.flat_map(i16::to_le_bytes).collect();
     let data_len = u32::try_from(data.len()).expect("a beep is short");
-    let mut wav = Vec::with_capacity(44 + data.len());
+    let mut wav = Vec::with_capacity(WAV_HEADER + data.len());
     wav.extend_from_slice(b"RIFF");
     wav.extend_from_slice(&(36 + data_len).to_le_bytes());
     wav.extend_from_slice(b"WAVEfmt ");
@@ -112,13 +119,28 @@ pub fn wav() -> Vec<u8> {
 }
 
 /// The players of the tone, a WAV on their standard input.
+#[cfg(any(not(windows), test))]
 const PLAYERS: [Choice; 2] = [("aplay", &["-q", "-"]), ("play", &["-q", "-t", "wav", "-"])];
 
 /// Plays `wav` and waits for it to end.
+#[cfg(windows)]
+pub fn play_tone(wav: &[u8]) -> Result<(), String> {
+    let speaker = crate::speaker::Speaker::open(RATE);
+    speaker
+        .and_then(|speaker| {
+            let played = speaker.play(&wav[WAV_HEADER..]);
+            played.map_err(|err| err.to_string())
+        })
+        .map_err(|why| format!("no alert tone: {why}"))
+}
+
+/// Plays `wav` and waits for it to end.
+#[cfg(not(windows))]
 pub fn play_tone(wav: &[u8]) -> Result<(), String> {
     play_with(&PLAYERS, wav).map_err(|why| format!("no alert tone: {why}"))
 }
 
+#[cfg(any(not(windows), test))]
 fn play_with(players: &[Choice], wav: &[u8]) -> Result<(), String> {
     let (program, mut child) = player::start(players, Stdio::piped, System::here())?;
     if let Some(mut stdin) = child.stdin.take() {

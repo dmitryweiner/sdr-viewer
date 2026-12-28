@@ -180,11 +180,13 @@ mod tests {
 
     #[test]
     fn a_failure_says_where_and_why() {
-        let told = told(Path::new("/dev/null/iq"), None, vec![cut(), cut()]);
+        // Below a file there is no directory.
+        let nowhere = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml/iq");
+        let told = told(Path::new(nowhere), None, vec![cut(), cut()]);
         assert_eq!(told.len(), 2);
         let message = told[0].as_ref().unwrap_err();
         assert!(
-            message.starts_with("IQ not saved in /dev/null/iq: "),
+            message.starts_with(&format!("IQ not saved in {nowhere}: ")),
             "{message}"
         );
     }
