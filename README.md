@@ -295,7 +295,7 @@ The spectrum of the band received, with its max hold, over the waterfall.
 | `g` `G` `a` | gain up, down a step of the tuner; automatic |
 | `l` | listen at the cursor (see [Listening](#listening)); again: silence |
 | `M` | the sound's modulation: chosen by itself (auto), NFM, AM, WFM, USB, LSB, CW |
-| `,` `.` | tune the sound by 50 Hz down, up, the cursor with it |
+| `,` `.` | tune the sound by 50 Hz down, up, the cursor with it: its frequency over the spectrum is told to 10 Hz |
 | `Space` | pause |
 | `m` | reset max hold |
 
@@ -819,7 +819,7 @@ none — to the headphones or the speaker; the sound follows the cursor,
 and after a retune (`Enter`, `[` `]`, `f`, and `Enter` on the other
 screens) it is where the cursor goes, the middle. `l` again is silence.
 The channel listened to is marked under the spectrum (`━▲━`) and named
-on the status line of every screen: `♪ NFM 433.920 MHz`.
+on the status line of every screen: `♪ NFM 433.92000 MHz`.
 
 The mode is chosen by itself (`♪ auto NFM …`): at first it is the band's —
 broadcast FM (WFM) in 87.5–108 MHz, AM in the airband (118–137 MHz), narrow
@@ -832,8 +832,8 @@ or at another frequency, begins with the band's again.
 
 A single sideband (USB, LSB) has no carrier to find it by: put the cursor
 beside the voice — below it for USB, above for LSB — and bring it to its
-own pitch with `,` and `.`, 50 Hz a press; the status line tells the
-frequency to the ten hertz. The amateurs use USB above 10 MHz (28, 50, 144
+own pitch with `,` and `.`, 50 Hz a press; the frequency, over the
+spectrum and on the status line, is told to ten hertz. The amateurs use USB above 10 MHz (28, 50, 144
 and 432 MHz), CB some of both. Morse (CW) tuned to exactly is a tone of
 700 Hz.
 

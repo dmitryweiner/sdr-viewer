@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use sdr_core::SpectrumFrame;
 use sdr_core::bands::band_at;
-use sdr_core::units::format_hz;
+use sdr_core::units::{format_exact, format_hz};
 use sdr_decode::listen::Listen;
 
 use crate::spectrum::{
@@ -81,9 +81,11 @@ fn draw_header(
     area: Rect,
 ) {
     let floor = view.floor().map(|floor| view.visible(floor));
-    let (label, hz, db, floor) = match cursor {
-        Some(column) => {
-            let hz = view.hz(latest, (column as f64 + 0.5) / width as f64);
+    let (label, hz, db, floor) = match cursor.zip(view.cursor) {
+        // The level is its column's; the frequency its own, as it is tuned
+        // to and listened at: a step of `,` or `.` moves it by 50 Hz.
+        Some((column, at)) => {
+            let hz = view.hz(latest, at);
             let db = columns(view.visible(&latest.power_db), width)[column];
             let floor = floor.map(|floor| columns(floor, width)[column]);
             ("cursor", hz, db, floor)
@@ -101,7 +103,11 @@ fn draw_header(
     };
     let mut spans = vec![
         Span::raw(format!("{label} ")).dark_gray(),
-        Span::raw(format_hz(hz)).bold(),
+        Span::raw(match cursor {
+            Some(_) => format_exact(hz),
+            None => format_hz(hz),
+        })
+        .bold(),
     ];
     if let Some(band) = cursor.and_then(|_| other_band(view, latest, hz)) {
         spans.push(Span::raw(format!("  {band}")).fg(BAND));

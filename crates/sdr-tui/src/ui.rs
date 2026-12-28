@@ -518,7 +518,7 @@ mod tests {
         app.on_key(KeyEvent::from(KeyCode::Char('l')));
         let text = render_text(&app, 80, 24);
         assert!(
-            text.contains("433.920 MHz │ ♪ auto NFM 433.720 MHz │"),
+            text.contains("433.920 MHz │ ♪ auto NFM 433.72032 MHz │"),
             "{text}"
         );
         insta::assert_snapshot!(render(&app, 160, 45).backend());
@@ -528,7 +528,25 @@ mod tests {
         assert!(text.contains('━'), "{text}");
         app.on_key(KeyEvent::from(KeyCode::Char('5')));
         let text = render_text(&app, 80, 24);
-        assert!(text.contains("♪ auto NFM 433.720 MHz"), "{text}");
+        assert!(text.contains("♪ auto NFM 433.72032 MHz"), "{text}");
+    }
+
+    #[test]
+    fn a_fine_step_of_the_cursor_shows_over_the_spectrum() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let mut app = app_with_signal();
+        app.spectrum.cursor = Some(0.5);
+        // Listened to or not, and on the density as well.
+        for (key, tuned) in [('.', "433.92005"), ('l', "433.92005"), ('.', "433.92010")] {
+            app.on_key(KeyEvent::from(KeyCode::Char(key)));
+            let text = render_text(&app, 80, 24);
+            assert!(text.contains(&format!("cursor {tuned} MHz  ")), "{text}");
+        }
+        let mut app = app_on_the_density();
+        app.spectrum.cursor = Some(0.5);
+        app.on_key(KeyEvent::from(KeyCode::Char('.')));
+        let text = render_text(&app, 80, 24);
+        assert!(text.contains("cursor 433.92005 MHz  "), "{text}");
     }
 
     #[test]
@@ -1012,7 +1030,7 @@ mod tests {
         let terminal = render(&app, 160, 45);
         let text = render_text(&app, 160, 45);
         assert!(
-            text.contains("cursor 434.217 MHz  busy 49% of the time  half-life 30 s"),
+            text.contains("cursor 434.22003 MHz  busy 49% of the time  half-life 30 s"),
             "{text}"
         );
         insta::assert_snapshot!(terminal.backend());

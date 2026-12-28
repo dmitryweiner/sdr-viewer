@@ -3,7 +3,7 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::time::Duration;
 
-use sdr_core::units::{format_hz, parse_hz};
+use sdr_core::units::{format_exact, format_hz, parse_hz};
 use sdr_core::{GainChange, SourceInfo, SpectrumFrame};
 use sdr_decode::bridge::{Decoder, DecoderUpdate, Frequencies, decoder_of};
 use sdr_decode::listen::{Listen, Mode};
@@ -242,8 +242,6 @@ struct Listening {
     /// until one is, the band's.
     chosen: Option<Mode>,
     told: Option<Mode>,
-    /// Put there by `,` and `.`: every step is told.
-    fine: bool,
 }
 
 impl Listening {
@@ -324,17 +322,12 @@ impl App {
         self.listening.as_ref().map(Listening::listen)
     }
 
-    /// It in words: "NFM 433.920 MHz", and to the ten hertz when it is
-    /// tuned so.
+    /// It in words, its frequency as the spectrum's header tells the
+    /// cursor's: "NFM 433.92000 MHz".
     pub fn listened(&self) -> Option<String> {
-        let listening = self.listening.as_ref()?;
-        let Listen { hz, mode, auto } = listening.listen();
-        let at = match listening.fine || mode.finely_tuned() {
-            true => format!("{:.5} MHz", hz / 1e6),
-            false => format_hz(hz),
-        };
+        let Listen { hz, mode, auto } = self.listening()?;
         let auto = if auto { "auto " } else { "" };
-        Some(format!("{auto}{} {at}", mode.name()))
+        Some(format!("{auto}{} {}", mode.name(), format_exact(hz)))
     }
 
     /// Pieces of the sweep's range, as they were measured.
@@ -1222,7 +1215,6 @@ impl App {
             hz,
             chosen: None,
             told: None,
-            fine: false,
         };
         self.listening = Some(listening);
         self.commands
@@ -1281,7 +1273,7 @@ impl App {
         }
         self.spectrum.cursor = Some(across);
         if let Some(listening) = &mut self.listening {
-            (listening.hz, listening.fine) = (hz, true);
+            listening.hz = hz;
             self.commands
                 .push(Command::Listen(Some(listening.listen())));
         }
@@ -1335,7 +1327,6 @@ impl App {
         if let Some(listening) = &mut self.listening {
             let before = listening.listen();
             listening.hz = hz;
-            listening.fine = false;
             listening.told = None;
             if listening.listen() != before {
                 self.commands
@@ -2959,7 +2950,7 @@ mod tests {
         assert_eq!(app.listening().map(|listen| listen.auto), Some(false));
         // Round the modes to auto, the band's again.
         type_keys(&mut app, "MMMMMM");
-        assert_eq!(app.listened().as_deref(), Some("auto WFM 100.012 MHz"));
+        assert_eq!(app.listened().as_deref(), Some("auto WFM 100.01200 MHz"));
         press(&mut app, KeyCode::Char('M'));
         // Listening afresh, the band's again.
         app.commands.clear();
@@ -3020,12 +3011,12 @@ mod tests {
         let hz = app.listening().unwrap().hz;
         assert!((hz - 433.9199e6).abs() < 0.01, "{hz}");
         assert!((app.cursor_hz().unwrap() - hz).abs() < 1.0);
-        // An arrow goes on from there, a whole step, told as before.
+        // An arrow goes on from there, a whole step.
         press(&mut app, KeyCode::Right);
         let hz = app.listening().unwrap().hz;
         assert!((hz - 433.9319e6).abs() < 1.0, "{hz}");
-        assert_eq!(app.listened().as_deref(), Some("auto NFM 433.932 MHz"));
-        // A sideband wants every step told.
+        assert_eq!(app.listened().as_deref(), Some("auto NFM 433.93190 MHz"));
+        // Told alike in every mode.
         type_keys(&mut app, "MMMM");
         assert_eq!(app.listened().as_deref(), Some("USB 433.93190 MHz"));
         // With nothing listened to, the cursor alone; at the edge it stays.

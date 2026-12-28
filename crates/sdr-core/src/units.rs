@@ -18,6 +18,11 @@ pub fn format_hz(hz: f64) -> String {
     with_unit(hz, ["Hz", "kHz", "MHz", "GHz"])
 }
 
+/// "433.92005 MHz": to ten hertz, for what is tuned finer than a kilohertz.
+pub fn format_exact(hz: f64) -> String {
+    format!("{:.5} MHz", hz / 1e6)
+}
+
 /// "2.400 MS/s", "250.000 kS/s", "0 S/s".
 pub fn format_rate(samples_per_second: f64) -> String {
     with_unit(samples_per_second, ["S/s", "kS/s", "MS/s", "GS/s"])
@@ -39,6 +44,12 @@ fn with_unit(value: f64, units: [&str; 4]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_exact_frequency_is_told_to_ten_hertz() {
+        assert_eq!(format_exact(433_920_050.0), "433.92005 MHz");
+        assert_eq!(format_exact(1.09e9), "1090.00000 MHz");
+    }
 
     #[test]
     fn parses_suffixes_and_plain_numbers() {
