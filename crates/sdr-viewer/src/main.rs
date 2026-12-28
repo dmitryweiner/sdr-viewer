@@ -2,6 +2,7 @@
 
 mod alerts;
 mod channels;
+mod classify;
 mod cli;
 mod decode;
 mod fragment;
@@ -291,6 +292,11 @@ fn take_updates(
             Update::Done(done) => app.done = Some(done),
             Update::Better { heard, better } => app.on_better(heard, better),
             Update::Picture(event, fragment) => app.on_picture(&event, fragment),
+            // On the rows with the next frame, as the events are.
+            Update::Classified(answers) => {
+                app.on_answers(&answers);
+                continue;
+            }
             Update::Density(map) => app.on_density(map),
             Update::RecordingsFull => app.alerts.set_full(),
             Update::Hops(hops) => app.on_hops(hops),

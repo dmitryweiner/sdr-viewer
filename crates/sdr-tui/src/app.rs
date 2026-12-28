@@ -19,6 +19,7 @@ use crate::channels::ChannelsView;
 use crate::decoders::{self, DecodersView};
 use crate::fragment::{Fragment, Picture};
 use crate::gps::{GpsView, format_span};
+use crate::kind::{Answer, Question};
 use crate::log::LogView;
 use crate::map::MapView;
 use crate::mesh::{Link, MeshView};
@@ -172,6 +173,8 @@ pub enum Command {
     DecodeAt(f64),
     /// Listen to this channel, while the band holds it; with none, stop.
     Listen(Option<Listen>),
+    /// Tell what these seconds of the channels' signals carry.
+    Classify(Vec<Question>),
     /// The session's start was this many milliseconds off by the GPS's
     /// time: what is timed by the wall clock from now on — the store's,
     /// the novelty detector's, the saved samples' — is timed from it put
@@ -431,7 +434,16 @@ impl App {
     /// The events going on now.
     pub fn on_open_events(&mut self, open: Vec<Event>) {
         self.channels.set_open(&open);
+        let questions = self.channels.questions();
+        if !questions.is_empty() {
+            self.commands.push(Command::Classify(questions));
+        }
         self.log.set_open(open);
+    }
+
+    /// What the seconds of the channels asked about carry.
+    pub fn on_answers(&mut self, answers: &[Answer]) {
+        self.channels.on_answers(answers);
     }
 
     pub fn on_mesh(&mut self, update: MeshUpdate) {

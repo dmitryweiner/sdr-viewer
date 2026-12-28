@@ -581,7 +581,20 @@ mod tests {
             },
             sdr_detect::Levels::default(),
         );
+        // The one still on is long enough to be told: a voice's.
         app.on_open_events(vec![event(48_500, 11_500, 1100.0, 25.0)]);
+        let Some(crate::app::Command::Classify(questions)) = app.commands.pop() else {
+            panic!("nothing asked about");
+        };
+        let answer = crate::kind::Answer {
+            question: questions[0],
+            told: Some(sdr_dsp::modulation::Told {
+                modulation: sdr_dsp::modulation::Modulation::Fm,
+                offset_hz: 0.0,
+            }),
+        };
+        // By two judgements.
+        app.on_answers(&[answer, answer]);
         app
     }
 
@@ -665,9 +678,9 @@ mod tests {
         let text = render_text(&app, 80, 24);
         let lines: Vec<&str> = text.lines().collect();
         assert!(lines[3].starts_with("    LPD 17"), "{text}");
-        assert!(lines[3].ends_with("▂····  5.00 s  5.6%   4 s"), "{text}");
+        assert!(lines[3].ends_with("▂····  5.00 s  5.5%   4 s"), "{text}");
         // What is on without a rhythm has none.
-        assert!(lines[5].ends_with("█           27%   now"), "{text}");
+        assert!(lines[5].ends_with("█           30%   now"), "{text}");
     }
 
     #[test]
@@ -909,31 +922,33 @@ mod tests {
     fn rows_are_aligned_in_time_and_tell_share_and_silence() {
         let text = render_text(&app_on_the_channels(), 80, 24);
         let rows: Vec<&str> = text.lines().collect();
-        assert_eq!(rows[1], " 4 channels · 1 s a column · the last 43 s");
-        // 43 columns: seconds 17 to 59, after the marks.
+        assert_eq!(rows[1], " 4 channels · 1 s a column · the last 38 s");
+        // 38 columns: seconds 22 to 59, after the marks and what each
+        // carries, told of one alone.
         // A 0.3 s burst every 5 s, the last at 55.2 s.
         assert!(
-            rows[3].starts_with("    LPD 17       ···▂····▂····▂····"),
+            rows[3].starts_with("    LPD 17       ?    ···▂····▂····▂····"),
             "{text}"
         );
         // No period is told before one is worked out.
-        assert!(rows[3].ends_with("▂····          5.6%   4 s"), "{text}");
+        assert!(rows[3].ends_with("▂····          5.5%   4 s"), "{text}");
         // On from 10 s to 30 s.
         assert!(
-            rows[4].starts_with("    433.700 MHz  █████████████····"),
+            rows[4].starts_with("    433.700 MHz  ?    ████████····"),
             "{text}"
         );
-        assert!(rows[4].ends_with("  30%  30 s"), "{text}");
+        assert!(rows[4].ends_with("  21%  30 s"), "{text}");
         // On since 48.5 s and still.
         assert!(
-            rows[5].ends_with("·▄███████████           27%   now"),
+            rows[5].ends_with("·▄███████████           30%   now"),
             "{text}"
         );
+        assert!(rows[5].starts_with("    434.100 MHz  NFM  ···"), "{text}");
         // Never heard here.
-        assert!(rows[2].starts_with("    a name too l ·····"), "{text}");
+        assert!(rows[2].starts_with("    a name too l ?    ·····"), "{text}");
         assert!(rows[2].ends_with("····            0%     —"), "{text}");
         assert!(
-            rows[22].contains("−43 s") && rows[22].ends_with("now"),
+            rows[22].contains("−38 s") && rows[22].ends_with("now"),
             "{text}"
         );
         // The hidden channel took its event and has no row.

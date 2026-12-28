@@ -1,6 +1,7 @@
 //! Drawing the channel strip: one row per channel, its name or frequency
 //! on the left — after `!` when an alert watches its band, `!R` when the
-//! alert records, `✦` when it had something new — how busy it was through
+//! alert records, `✦` when it had something new —, what it carries (`?`
+//! until that is told), how busy it was through
 //! time in the middle, yellow where it was new — all rows on one time
 //! axis, now at the right — and on the right its share of that time and
 //! how long it has been quiet.
@@ -16,15 +17,21 @@ use sdr_core::units::format_hz;
 use crate::alerts::AlertsView;
 use crate::channels::{ChannelsView, Row, format_ago};
 use crate::density_ui::percent;
+use crate::kind::Kind;
 use crate::period::format_period;
 use crate::spectrum::BARS;
 
 /// Columns for the marks: the alert's "!R", "✦" and a space.
 const MARK: u16 = 4;
 
-/// Columns for the mark and the channel's name: "1090.000 MHz" and a
-/// space.
-const LABEL: u16 = MARK + 13;
+/// Columns for the channel's name: "1090.000 MHz" and a space.
+const NAME: u16 = 13;
+
+/// Columns for what it carries: "data" and a space.
+const KIND: u16 = 5;
+
+/// Columns left of the strip.
+const LABEL: u16 = MARK + NAME + KIND;
 
 /// Columns right of the strip: "  2.04 s 12.3%  now".
 const FIGURES: u16 = 20;
@@ -119,7 +126,7 @@ fn draw_row(
     columns: usize,
     area: Rect,
 ) {
-    let width = usize::from(LABEL - MARK) - 1;
+    let width = usize::from(NAME) - 1;
     let label = match &row.channel.name {
         Some(name) => name.chars().take(width).collect(),
         None => format_hz(row.channel.center_hz),
@@ -170,6 +177,17 @@ fn draw_row(
         ..area
     };
     frame.render_widget(Span::styled(format!("{label:<width$}"), style), name);
+    let kind = match view.kind(row.index) {
+        Some(Kind::Heard(mode)) => Span::raw(mode.name()).fg(BUSY),
+        Some(Kind::Data) => Span::raw(Kind::Data.word()),
+        None => Span::raw("?").dark_gray(),
+    };
+    let place = Rect {
+        x: area.x + MARK + NAME,
+        width: KIND,
+        ..area
+    };
+    frame.render_widget(kind, place);
     frame.render_widget(
         Line::from(figures).right_aligned(),
         Rect {

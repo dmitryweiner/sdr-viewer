@@ -12,6 +12,7 @@ pub mod density;
 mod density_ui;
 pub mod fragment;
 pub mod gps;
+pub mod kind;
 pub mod log;
 mod log_ui;
 pub mod map;

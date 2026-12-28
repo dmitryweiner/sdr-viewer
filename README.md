@@ -326,10 +326,17 @@ dimmed. Before the name, `!` marks a channel with an alert on its band,
 had something new in the 4 hours the strip keeps; the columns it was new
 in are yellow (see [What is new](#what-is-new)).
 
+After the name is what the channel carries: `NFM`, `AM`, `USB`, `LSB` or
+`CW` when it can be listened to in that mode, `data` when it cannot, and
+`?` until that is told. It is told of the samples of a signal that lasts a
+second or more, a voice by two seconds that agree; short bursts, bare
+carriers, signals wider than a voice's channel and broadcast stations stay
+`?`, and with `--iq-buffer 0` every channel does.
+
 ```
-!R  LPD 17       ····▂····▂····▂····▂····▂····▂····▂····  5.00 s  6.0%   4 s
-  ✦ 433.700 MHz  ·····████████████████████··············           36%  30 s
-    434.100 MHz  ···························▄███████████           21%   now
+!R  LPD 17       ?    ····▂····▂····▂····▂····▂····▂····  5.00 s  6.0%   4 s
+  ✦ 433.700 MHz  data ····████████████████████··········           59%  10 s
+    434.100 MHz  NFM  ······················▄███████████           34%   now
 ```
 
 | Key | What |
@@ -1136,7 +1143,8 @@ ssh:
 sdr-viewer capture.cu8 --rate 2.4M --center 433.92M --snapshot 160x45 --secs 10
 ```
 
-`--screen 2` prints the channel strip instead of the spectrum, `--screen 3`
+`--screen 2` prints the channel strip (and what each long signal was told
+to carry) instead of the spectrum, `--screen 3`
 the periodicity of the channel that repeats most surely, `--screen 4` the
 density; `--channels FILE` gives a snapshot its channels (it adds none to
 the file), `--alerts FILE` its rules, and their alerts are listed after

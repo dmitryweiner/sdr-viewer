@@ -107,7 +107,10 @@ What the user's Mac has (its `events.db`, 2026-12-27 and 28, and its
 - Always shown, in its band: a channel the user named. `hide = true` hides
   as before.
 - A modulation once told stays; another takes its place after two judgements
-  that agree. A carrier — a voice's pause — changes nothing.
+  that agree. A carrier — a voice's pause — changes nothing. Since step 1:
+  what can be heard is told by two that agree from the first (one second of
+  data on the air passed for FM, and step 2 writes the mode to the file);
+  data by one.
 - `l` tunes the receiver only when the band does not hold the channel whole;
   the mode told is where "Auto" starts, and it judges on.
 - Without the ring (`--iq-buffer 0`) nothing can be told: the strip shows
@@ -118,7 +121,7 @@ What the user's Mac has (its `events.db`, 2026-12-27 and 28, and its
 - **Judging, in the worker.** Once a second at most the reader takes the
   channels on for the last second (gaps up to 0.25 s) that are not told, or
   told more than some seconds ago, the strongest first, 4 at most; one cut
-  of that second goes out with their frequencies (`Job::Judge`). The worker
+  of that second goes out with their frequencies (`Job::Classify`). The worker
   narrows each (`Downconverter::to_rate`, 24 kS/s) and asks `tell`; the
   answers come back as an `Update`. Never while sweeping, nor across a
   retune (the ring is cleared). The reader waits for nothing: with an answer
@@ -144,16 +147,37 @@ What the user's Mac has (its `events.db`, 2026-12-27 and 28, and its
 
 ## Steps
 
-- [ ] **1. Judging, seen before it hides anything**: `Job::Judge`, the kinds
-      in `ChannelsView`, the word on the row, `--snapshot --screen 2` with
-      it. Then listen on the air for a while and count what the 140 channels
-      of 430–440 MHz are: the rest of the plan rests on it.
+- [x] **1. Judging, seen before it hides anything**: `Command::Classify`,
+      the kinds in `ChannelsView`, the word on the row, `--snapshot --screen
+      2` with it. What the air said is below.
 - [ ] **2. The list**: the band, the kinds, `a`, the header, the places given
       up, the file.
 - [ ] **3. `l` on screen 2**, and screens 3 and `n` (decisions 6, 7).
 - [ ] README ("The channel strip"), its screenshot
       (`scripts/screenshots.sh main`), the help, AGENTS.md, the plan's
       section 12.
+
+## What step 1 found on the air (2026-12-28, the Mac's antenna, gain 30)
+
+- **430–440 MHz holds nothing to listen to**: in some 15 minutes over the
+  band, 28 to 67 channels a run, 10 to 19 of them on for a second and more,
+  and none a voice. The long ones are data: transmissions of 3 s that come
+  back every 40 s or so on other channels (12 kBd, wider than 12.5 kHz: not
+  told, which is right), sensors, bare carriers. The list of step 2 will be
+  empty there until someone speaks, and that is the point: its empty screen
+  must say so, and count what is hidden.
+- **The first build told stations that were none**: AM at 124.800 and
+  124.987 MHz (the computer's spurs, steady tones), FM at 446.400 (a weak
+  carrier), AM on the receiver's own spike, one second of data as FM. Now a
+  voice's sound must come and go (`sdr_dsp::modulation`; the table on speech
+  is as it was, to the percent), a line within 5 Hz of the band's middle is
+  nothing, and two judgements must agree. After that: none in 8 minutes.
+- **A strong signal looks wide**: 33 kHz for ±4.5 at 50 dB over the floor.
+  Its channel is found by where its power is (`classify::middle_of_power`).
+- A synthetic band with speech as NFM (12, 20, 45 dB), AM (20, 40), USB,
+  LSB, CW and a carrier: every one told right, their frequencies to 100 Hz.
+- **Not seen yet: a real voice told on the strip.** Nobody spoke; the user's
+  handheld would do.
 
 ## How to check it
 

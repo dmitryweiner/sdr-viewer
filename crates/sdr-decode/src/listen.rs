@@ -4,6 +4,7 @@
 
 use sdr_core::Iq;
 use sdr_dsp::ddc::{self, Downconverter};
+use sdr_dsp::modulation::Modulation;
 
 use crate::fm::Fm;
 
@@ -91,6 +92,20 @@ impl Mode {
             Mode::Am
         } else {
             Mode::Nfm
+        }
+    }
+
+    /// The one that makes a signal so modulated heard; none for data, a
+    /// rattle in any, nor for a carrier, which may be a radio before its
+    /// first word.
+    pub fn for_modulation(modulation: Modulation) -> Option<Mode> {
+        match modulation {
+            Modulation::Am => Some(Mode::Am),
+            Modulation::Fm => Some(Mode::Nfm),
+            Modulation::Usb => Some(Mode::Usb),
+            Modulation::Lsb => Some(Mode::Lsb),
+            Modulation::Morse => Some(Mode::Cw),
+            Modulation::Carrier | Modulation::Fsk | Modulation::Ook => None,
         }
     }
 
