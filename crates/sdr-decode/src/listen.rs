@@ -1,8 +1,9 @@
 //! Listening: a channel of the band demodulated into sound for the
-//! headphones or the speaker — AM, narrow FM or broadcast FM.
+//! headphones or the speaker — AM, narrow FM, broadcast FM, a single
+//! sideband or Morse.
 
 use sdr_core::Iq;
-use sdr_dsp::ddc::Downconverter;
+use sdr_dsp::ddc::{self, Downconverter};
 
 use crate::fm::Fm;
 
@@ -43,6 +44,26 @@ const PROGRAMME_RATE: f64 = 40_000.0;
 /// carrier are followed.
 const FOLLOW_S: f64 = 0.1;
 
+/// A sideband's voice, from its carrier's place: the middle of 300 to
+/// 2 800 Hz, and the half of it kept whole.
+const SIDEBAND_MIDDLE_HZ: f64 = 1_550.0;
+const SIDEBAND_HALF_HZ: f64 = 1_250.0;
+
+/// A Morse signal's half: its keying, and a frequency not quite its own.
+const CW_HALF_HZ: f64 = 200.0;
+
+/// The tone a Morse signal is heard as when tuned to exactly.
+const CW_TONE_HZ: f64 = 700.0;
+
+/// How far beyond the half kept whole nothing is heard: the other
+/// sideband begins 300 Hz below voice's.
+const EDGE_HZ: f64 = 300.0;
+
+/// A sideband has no carrier to level the sound by: its strength is
+/// followed, up at once and down through the pauses of speech.
+const RISE_S: f64 = 0.002;
+const FALL_S: f64 = 0.5;
+
 /// How a channel is demodulated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -52,6 +73,12 @@ pub enum Mode {
     Am,
     /// Broadcast FM.
     Wfm,
+    /// The upper sideband: the amateurs above 10 MHz.
+    Usb,
+    /// The lower sideband.
+    Lsb,
+    /// Morse: a carrier keyed, heard as a tone.
+    Cw,
 }
 
 impl Mode {
@@ -67,12 +94,15 @@ impl Mode {
         }
     }
 
-    /// NFM → AM → WFM → NFM.
+    /// NFM → AM → WFM → USB → LSB → CW → NFM.
     pub fn next(self) -> Mode {
         match self {
             Mode::Nfm => Mode::Am,
             Mode::Am => Mode::Wfm,
-            Mode::Wfm => Mode::Nfm,
+            Mode::Wfm => Mode::Usb,
+            Mode::Usb => Mode::Lsb,
+            Mode::Lsb => Mode::Cw,
+            Mode::Cw => Mode::Nfm,
         }
     }
 
@@ -81,6 +111,9 @@ impl Mode {
             Mode::Nfm => "NFM",
             Mode::Am => "AM",
             Mode::Wfm => "WFM",
+            Mode::Usb => "USB",
+            Mode::Lsb => "LSB",
+            Mode::Cw => "CW",
         }
     }
 
@@ -91,13 +124,33 @@ impl Mode {
             Mode::Nfm => 12_500.0,
             Mode::Am => 10_000.0,
             Mode::Wfm => 200_000.0,
+            Mode::Usb | Mode::Lsb => 3_000.0,
+            Mode::Cw => 1_000.0,
         }
     }
 
-    /// Whether a squelch holds the sound: broadcast FM has none, a
-    /// station is on all the time.
+    /// Where the channel's middle is from the frequency tuned to: a
+    /// sideband is all on one side of it.
+    fn middle_hz(self) -> f64 {
+        match self {
+            Mode::Usb => self.width_hz() / 2.0,
+            Mode::Lsb => -self.width_hz() / 2.0,
+            _ => 0.0,
+        }
+    }
+
+    /// Whether a squelch holds the sound. Broadcast FM has none: a station
+    /// is on all the time. Nor have a sideband and Morse: they are weak and
+    /// full of pauses, and the squelch leaves out the receiver's spike on
+    /// the band's centre, which is most of so narrow a channel there.
     pub fn squelched(self) -> bool {
-        self != Mode::Wfm
+        matches!(self, Mode::Nfm | Mode::Am)
+    }
+
+    /// Whether tens of hertz are heard: a sideband off its frequency is
+    /// another voice.
+    pub fn finely_tuned(self) -> bool {
+        matches!(self, Mode::Usb | Mode::Lsb | Mode::Cw)
     }
 }
 
@@ -112,7 +165,8 @@ impl Listen {
     /// The channel's edges, low and high.
     pub fn band(&self) -> (f64, f64) {
         let half = self.mode.width_hz() / 2.0;
-        (self.hz - half, self.hz + half)
+        let middle = self.hz + self.mode.middle_hz();
+        (middle - half, middle + half)
     }
 
     /// Whether a band received at `rate` around `center_hz` holds the
@@ -128,6 +182,8 @@ impl Listen {
 /// [`SOUND_RATE`].
 #[derive(Debug, Clone)]
 pub struct Listener {
+    /// Where the channel narrowed to is from the frequency tuned to.
+    beside_hz: f64,
     narrow: Downconverter,
     narrowed: Vec<Iq>,
     demod: Demod,
@@ -158,6 +214,17 @@ enum Demod {
         mpx: Vec<Iq>,
         narrowed: Vec<Iq>,
     },
+    /// The channel narrowed around its middle and moved to where it is
+    /// heard: what was on one side of the frequency alone.
+    Sideband {
+        filter: ddc::LowPass,
+        filtered: Vec<Iq>,
+        /// The turn a sample from the middle to where it is heard, and
+        /// how far it has come.
+        turn: f64,
+        phase: f64,
+        level: Level,
+    },
 }
 
 impl Listener {
@@ -165,10 +232,15 @@ impl Listener {
     /// at `input_rate`.
     pub fn new(input_rate: u32, offset_hz: f64, mode: Mode) -> Self {
         let least = match mode {
-            Mode::Nfm | Mode::Am => NARROW_RATE,
             Mode::Wfm => WFM_RATE,
+            _ => NARROW_RATE,
         };
-        let narrow = Downconverter::to_rate(input_rate, offset_hz, least);
+        let beside_hz = match mode {
+            Mode::Usb => SIDEBAND_MIDDLE_HZ,
+            Mode::Lsb => -SIDEBAND_MIDDLE_HZ,
+            _ => 0.0,
+        };
+        let narrow = Downconverter::to_rate(input_rate, offset_hz + beside_hz, least);
         let rate = narrow.output_rate();
         let (demod, sound_from) = match mode {
             Mode::Nfm => (
@@ -199,14 +271,35 @@ impl Listener {
                 };
                 (demod, sound_from)
             }
+            Mode::Usb | Mode::Lsb | Mode::Cw => {
+                let (half_hz, heard_at_hz) = match mode {
+                    Mode::Cw => (CW_HALF_HZ, CW_TONE_HZ),
+                    _ => (SIDEBAND_HALF_HZ, beside_hz),
+                };
+                let demod = Demod::Sideband {
+                    filter: ddc::LowPass::new(rate, half_hz, half_hz + EDGE_HZ),
+                    filtered: Vec::new(),
+                    turn: std::f64::consts::TAU * heard_at_hz / rate,
+                    phase: 0.0,
+                    level: Level::new(rate),
+                };
+                (demod, rate)
+            }
         };
         Listener {
+            beside_hz,
             narrow,
             narrowed: Vec::new(),
             demod,
             resampler: Resampler::new(sound_from),
             sound: Vec::new(),
         }
+    }
+
+    /// Moves to the channel at `offset_hz`, in the same mode, the sound
+    /// going on.
+    pub fn tune(&mut self, offset_hz: f64) {
+        self.narrow.tune(offset_hz + self.beside_hz);
     }
 
     /// Appends the sound of `samples` to `out`, 16-bit little-endian;
@@ -218,6 +311,7 @@ impl Listener {
             demod,
             resampler,
             sound,
+            ..
         } = self;
         narrowed.clear();
         narrow.push(samples, narrowed);
@@ -263,6 +357,24 @@ impl Listener {
                     resampler.push(sample.re, sound);
                 }
             }
+            Demod::Sideband {
+                filter,
+                filtered,
+                turn,
+                phase,
+                level,
+            } => {
+                filtered.clear();
+                filter.push(narrowed, filtered);
+                for sample in filtered.iter() {
+                    *phase = (*phase + *turn) % std::f64::consts::TAU;
+                    let level = level.push(sample.norm());
+                    // The real part, moved to where it is heard.
+                    let (sin, cos) = phase.sin_cos();
+                    let heard = sample.re * cos as f32 - sample.im * sin as f32;
+                    resampler.push(if level > 0.0 { heard / level } else { 0.0 }, sound);
+                }
+            }
         }
         for &value in sound.iter() {
             let value = if open {
@@ -294,6 +406,36 @@ impl Follow {
     /// Takes the next value; the mean as of it.
     fn push(&mut self, value: f32) -> f32 {
         self.value += (value - self.value) * self.share;
+        self.value
+    }
+}
+
+/// The strength of a signal without a carrier: up with it at once, down
+/// slowly.
+#[derive(Debug, Clone, Copy)]
+struct Level {
+    rise: f32,
+    fall: f32,
+    value: f32,
+}
+
+impl Level {
+    fn new(rate: f64) -> Self {
+        Level {
+            rise: (1.0 / (RISE_S * rate)) as f32,
+            fall: (1.0 / (FALL_S * rate)) as f32,
+            value: 0.0,
+        }
+    }
+
+    /// Takes the next envelope; the level as of it.
+    fn push(&mut self, envelope: f32) -> f32 {
+        let share = if envelope > self.value {
+            self.rise
+        } else {
+            self.fall
+        };
+        self.value += (envelope - self.value) * share;
         self.value
     }
 }
@@ -437,12 +579,136 @@ mod tests {
         assert_eq!(Mode::of(433.92e6), Mode::Nfm);
         assert_eq!(Mode::Nfm.next(), Mode::Am);
         assert_eq!(Mode::Am.next(), Mode::Wfm);
-        assert_eq!(Mode::Wfm.next(), Mode::Nfm);
+        assert_eq!(Mode::Wfm.next(), Mode::Usb);
+        assert_eq!(Mode::Usb.next(), Mode::Lsb);
+        assert_eq!(Mode::Lsb.next(), Mode::Cw);
+        assert_eq!(Mode::Cw.next(), Mode::Nfm);
+        let all = [
+            Mode::Nfm,
+            Mode::Am,
+            Mode::Wfm,
+            Mode::Usb,
+            Mode::Lsb,
+            Mode::Cw,
+        ];
         assert_eq!(
-            [Mode::Nfm, Mode::Am, Mode::Wfm].map(Mode::name),
-            ["NFM", "AM", "WFM"]
+            all.map(Mode::name),
+            ["NFM", "AM", "WFM", "USB", "LSB", "CW"]
         );
-        assert!(Mode::Nfm.squelched() && Mode::Am.squelched() && !Mode::Wfm.squelched());
+        assert_eq!(
+            all.map(Mode::squelched),
+            [true, true, false, false, false, false]
+        );
+        assert_eq!(
+            all.map(Mode::finely_tuned),
+            [false, false, false, true, true, true]
+        );
+    }
+
+    #[test]
+    fn a_sideband_is_on_its_side_of_the_frequency() {
+        let band = |mode| Listen { hz: 144.3e6, mode }.band();
+        assert_eq!(band(Mode::Usb), (144.3e6, 144.303e6));
+        assert_eq!(band(Mode::Lsb), (144.297e6, 144.3e6));
+        assert_eq!(band(Mode::Cw), (144.2995e6, 144.3005e6));
+    }
+
+    /// `seconds` of bare carriers, (Hz from the centre, amplitude).
+    fn carriers(of: &[(f64, f32)], seconds: f64) -> Vec<Iq> {
+        (0..(seconds * f64::from(RATE)) as usize)
+            .map(|n| {
+                let t = n as f64 / f64::from(RATE);
+                (of.iter())
+                    .map(|&(hz, level)| Iq::from_polar(level, (TAU * hz * t % TAU) as f32))
+                    .sum()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_sideband_is_heard_as_far_from_the_frequency_as_it_is_and_the_other_is_not() {
+        for (mode, side) in [(Mode::Usb, 1.0), (Mode::Lsb, -1.0)] {
+            // A tone of 1 kHz on the side listened to, one of 1.7 kHz as
+            // strong on the other.
+            let both = [(100e3 + side * 1e3, 0.2), (100e3 - side * 1.7e3, 0.2)];
+            let sound = listen(&carriers(&both, 1.0), 100e3, mode, true);
+            assert!(sound.len().abs_diff(48_000) <= 48, "{}", sound.len());
+            let sound = settled(&sound);
+            let (wanted, other) = (amplitude(sound, 1_000.0), amplitude(sound, 1_700.0));
+            assert!(wanted > 0.2, "{mode:?}: {wanted}");
+            assert!(other < wanted / 1_000.0, "{mode:?}: {other} of {wanted}");
+            assert!(wanted * wanted / 2.0 > 0.98 * mean_square(sound));
+        }
+    }
+
+    #[test]
+    fn a_sideband_s_edges_are_voice_s() {
+        let heard = |hz: f64| {
+            // Beside a tone in the middle, which the level is set by.
+            let both = [(100e3 + 1_500.0, 0.2), (100e3 + hz, 0.05)];
+            let sound = listen(&carriers(&both, 1.0), 100e3, Mode::Usb, true);
+            let sound = settled(&sound);
+            amplitude(sound, hz) / amplitude(sound, 1_500.0) / 0.25
+        };
+        for hz in [400.0, 2_600.0] {
+            assert!((heard(hz) - 1.0).abs() < 0.1, "{hz}: {}", heard(hz));
+        }
+        for hz in [10.0, 3_300.0] {
+            assert!(heard(hz) < 0.01, "{hz}: {}", heard(hz));
+        }
+    }
+
+    #[test]
+    fn morse_on_the_frequency_is_a_tone_and_its_neighbour_is_not_heard() {
+        let both = [(100e3, 0.1), (101e3, 0.1)];
+        let sound = listen(&carriers(&both, 1.0), 100e3, Mode::Cw, true);
+        let sound = settled(&sound);
+        let tone = amplitude(sound, CW_TONE_HZ);
+        assert!(tone > 0.2, "{tone}");
+        assert!(tone * tone / 2.0 > 0.99 * mean_square(sound));
+    }
+
+    #[test]
+    fn a_sideband_is_levelled_whatever_its_strength() {
+        let loud = |level: f32| {
+            let sound = listen(&carriers(&[(101e3, level)], 1.0), 100e3, Mode::Usb, true);
+            amplitude(settled(&sound), 1_000.0)
+        };
+        let (weak, strong) = (loud(0.001), loud(0.5));
+        assert!((weak - strong).abs() < 0.01, "{weak} {strong}");
+        // A strong one after a pause does not go over full scale for long.
+        let mut samples = carriers(&[(101e3, 0.001)], 0.5);
+        samples.extend(carriers(&[(101e3, 0.5)], 0.5));
+        let sound = listen(&samples, 100e3, Mode::Usb, true);
+        let clipped = sound.iter().filter(|value| value.abs() > 0.99).count();
+        assert!(clipped < 48 * 20, "{clipped} samples");
+    }
+
+    #[test]
+    fn tuned_finely_the_sound_goes_on_and_the_tone_moves() {
+        let samples = carriers(&[(101e3, 0.2)], 2.0);
+        let (before, after) = samples.split_at(samples.len() / 2);
+        let mut listener = Listener::new(RATE, 100e3, Mode::Usb);
+        let mut sound = Vec::new();
+        listener.push(before, true, &mut sound);
+        let settled_at = sound.len();
+        listener.tune(100.05e3);
+        listener.push(after, true, &mut sound);
+        let (pairs, _) = sound.as_chunks::<2>();
+        let sound: Vec<f32> = (pairs.iter())
+            .map(|&pair| f32::from(i16::from_le_bytes(pair)) / 32767.0)
+            .collect();
+        // No gap and no click: the level holds through the step.
+        let around = &sound[settled_at / 2 - 480..settled_at / 2 + 4_800];
+        for part in around.chunks(480) {
+            let peak = part
+                .iter()
+                .fold(0.0f32, |peak, value| peak.max(value.abs()));
+            assert!((0.2..0.95).contains(&peak), "{peak}");
+        }
+        let last = &sound[sound.len() - 24_000..];
+        assert!(amplitude(last, 950.0) > 0.2);
+        assert!(amplitude(last, 1_000.0) < 0.01);
     }
 
     #[test]
@@ -519,7 +785,7 @@ mod tests {
     #[ignore = "a benchmark: cargo test --release -p sdr-decode -- --ignored --nocapture bench_"]
     fn bench_listener() {
         let samples = fm(300e3, 37_500.0, 1_000.0, 2.0, 0.3);
-        for mode in [Mode::Nfm, Mode::Am, Mode::Wfm] {
+        for mode in [Mode::Nfm, Mode::Am, Mode::Wfm, Mode::Usb, Mode::Cw] {
             let mut listener = Listener::new(RATE, 300e3, mode);
             let mut sound = Vec::new();
             let started = std::time::Instant::now();

@@ -237,6 +237,8 @@ struct Listening {
     hz: f64,
     /// The mode `M` chose; until it does, the band's.
     chosen: Option<Mode>,
+    /// Put there by `,` and `.`: every step is told.
+    fine: bool,
 }
 
 impl Listening {
@@ -260,6 +262,10 @@ struct Entering {
 /// Cursor steps as shares of the width: fine, and coarse with Shift.
 const CURSOR_STEP: f64 = 0.005;
 const CURSOR_LEAP: f64 = 0.05;
+
+/// A step of `,` and `.`: a voice of a sideband so far off its frequency
+/// still sounds its own.
+const FINE_STEP_HZ: f64 = 50.0;
 
 /// Rows a page key moves the log's selection.
 const LOG_PAGE: isize = 10;
@@ -310,6 +316,18 @@ impl App {
     /// What is listened to, if anything is.
     pub fn listening(&self) -> Option<Listen> {
         self.listening.as_ref().map(Listening::listen)
+    }
+
+    /// It in words: "NFM 433.920 MHz", and to the ten hertz when it is
+    /// tuned so.
+    pub fn listened(&self) -> Option<String> {
+        let listening = self.listening.as_ref()?;
+        let Listen { hz, mode } = listening.listen();
+        let at = match listening.fine || mode.finely_tuned() {
+            true => format!("{:.5} MHz", hz / 1e6),
+            false => format_hz(hz),
+        };
+        Some(format!("{} {at}", mode.name()))
     }
 
     /// Pieces of the sweep's range, as they were measured.
@@ -1100,6 +1118,8 @@ impl App {
             KeyCode::Right => self.step_cursor(step),
             KeyCode::Char('l') => self.toggle_listening(),
             KeyCode::Char('M') => self.step_mode(),
+            KeyCode::Char(',') => self.tune_finely(-FINE_STEP_HZ),
+            KeyCode::Char('.') => self.tune_finely(FINE_STEP_HZ),
             KeyCode::Char(' ') => self.spectrum.paused = !self.spectrum.paused,
             KeyCode::Char('m') => self.spectrum.reset_max_hold(),
             KeyCode::Char('+' | '=') => self.spectrum.zoom_in(),
@@ -1182,7 +1202,11 @@ impl App {
             Some(latest) => self.spectrum.hz(latest, cursor),
             None => (self.spectrum).hz_in(self.source.center_hz, self.source.sample_rate, cursor),
         };
-        let listening = Listening { hz, chosen: None };
+        let listening = Listening {
+            hz,
+            chosen: None,
+            fine: false,
+        };
         self.listening = Some(listening);
         self.commands
             .push(Command::Listen(Some(listening.listen())));
@@ -1217,6 +1241,29 @@ impl App {
         }
     }
 
+    /// `,` and `.`: what is listened to, or else the cursor's frequency,
+    /// by a step a sideband is tuned by, the cursor with it. Not over the
+    /// edge of the view: the arrows go there.
+    fn tune_finely(&mut self, by_hz: f64) {
+        let at_hz = match &self.listening {
+            Some(listening) => Some(listening.hz),
+            None => self.cursor_hz(),
+        };
+        let (Some(at_hz), Some(latest)) = (at_hz, self.spectrum.latest()) else {
+            return;
+        };
+        let hz = at_hz + by_hz;
+        let across = self.spectrum.across_view(latest, hz);
+        if !(0.0..=1.0).contains(&across) {
+            return;
+        }
+        self.spectrum.cursor = Some(across);
+        self.listen_at(hz);
+        if let Some(listening) = &mut self.listening {
+            listening.fine = true;
+        }
+    }
+
     /// Asks for the band whose edge is this one's: once, however long the
     /// key is held. A paused picture is of its band alone.
     fn tune_beside(&mut self, up: bool) {
@@ -1243,6 +1290,7 @@ impl App {
         if let Some(listening) = &mut self.listening {
             let before = listening.listen();
             listening.hz = hz;
+            listening.fine = false;
             if listening.listen() != before {
                 self.commands
                     .push(Command::Listen(Some(listening.listen())));
@@ -2855,16 +2903,51 @@ mod tests {
         type_keys(&mut app, "lM");
         assert_eq!(
             listens(&app),
-            [Some((100e6, Mode::Wfm)), Some((100e6, Mode::Nfm))]
+            [Some((100e6, Mode::Wfm)), Some((100e6, Mode::Usb))]
         );
         // The mode chosen stays with the cursor.
         app.commands.clear();
         press(&mut app, KeyCode::Right);
-        assert_eq!(listens(&app), [Some((100.012e6, Mode::Nfm))]);
+        assert_eq!(listens(&app), [Some((100.012e6, Mode::Usb))]);
         // Listening afresh, the band's again.
         app.commands.clear();
         type_keys(&mut app, "ll");
         assert_eq!(listens(&app), [None, Some((100.012e6, Mode::Wfm))]);
+    }
+
+    #[test]
+    fn comma_and_point_tune_the_sound_finely_and_the_cursor_with_it() {
+        let mut app = app();
+        // Without a frame there is nothing to tune.
+        type_keys(&mut app, ".");
+        assert!(app.commands.is_empty());
+        app.spectrum
+            .on_frame(frame(), sdr_detect::Levels::default());
+        type_keys(&mut app, "l");
+        app.commands.clear();
+        type_keys(&mut app, ".");
+        assert_eq!(listens(&app), [Some((433.92005e6, Mode::Nfm))]);
+        assert_eq!(app.listened().as_deref(), Some("NFM 433.92005 MHz"));
+        type_keys(&mut app, ",,,");
+        let hz = app.listening().unwrap().hz;
+        assert!((hz - 433.9199e6).abs() < 0.01, "{hz}");
+        assert!((app.cursor_hz().unwrap() - hz).abs() < 1.0);
+        // An arrow goes on from there, a whole step, told as before.
+        press(&mut app, KeyCode::Right);
+        let hz = app.listening().unwrap().hz;
+        assert!((hz - 433.9319e6).abs() < 1.0, "{hz}");
+        assert_eq!(app.listened().as_deref(), Some("NFM 433.932 MHz"));
+        // A sideband wants every step told.
+        type_keys(&mut app, "MMM");
+        assert_eq!(app.listened().as_deref(), Some("USB 433.93190 MHz"));
+        // With nothing listened to, the cursor alone; at the edge it stays.
+        type_keys(&mut app, "l");
+        app.commands.clear();
+        app.spectrum.cursor = Some(1.0);
+        type_keys(&mut app, ".");
+        assert_eq!(app.spectrum.cursor, Some(1.0));
+        assert!(app.commands.is_empty());
+        assert_eq!(app.listened(), None);
     }
 
     #[test]
