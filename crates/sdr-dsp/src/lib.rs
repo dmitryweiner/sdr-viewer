@@ -3,6 +3,7 @@
 pub mod analyzer;
 pub mod average;
 pub mod ddc;
+pub mod modulation;
 pub mod period;
 pub mod resample;
 
