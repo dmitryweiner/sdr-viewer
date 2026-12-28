@@ -346,6 +346,13 @@ the SigMF test did, and the raise to 0.1.1 broke it.
 
 ## The user's device
 
+**Temporarily unavailable (since 2026-12-28, the user's word): check
+nothing on the uConsole for now** — no ssh, no benchmarks, no live runs;
+check on the Mac, and say in the pull request what is left to measure
+there. Remove this note when the user says the device is back.
+Waiting for it: the cost of listening to USB, LSB and CW (PR #81,
+`scripts/bench-on-device.sh sdr-decode bench_listener`).
+
 `ssh dmw@192.168.1.246` (key login; `sudo` works without a password).
 Allowed without asking: read-only checks, our files in
 `~/sdr-viewer-check/`, and installing `aiov2_ctl`, `rtl-sdr`,
