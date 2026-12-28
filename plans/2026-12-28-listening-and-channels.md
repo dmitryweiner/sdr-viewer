@@ -63,7 +63,8 @@ Chosen by the agent, for the user to change:
 
 ## Steps, each its own pull request
 
-- [ ] USB, LSB, CW; `,` and `.`.
+- [x] USB, LSB, CW; `,` and `.`. Heard through the app on a synthetic band
+      with speech on both sidebands; not on the air yet.
 - [ ] The modulation told: a classifier in a crate of ours, on samples from
       the IQ ring, in the worker; "Auto". Proved on recordings from the
       device, not on synthetic signals alone.

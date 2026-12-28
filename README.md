@@ -294,7 +294,8 @@ The spectrum of the band received, with its max hold, over the waterfall.
 | `+` `-` | zoom in, out (up to ×16) around the cursor |
 | `g` `G` `a` | gain up, down a step of the tuner; automatic |
 | `l` | listen at the cursor (see [Listening](#listening)); again: silence |
-| `M` | the sound's modulation: NFM, AM, WFM |
+| `M` | the sound's modulation: NFM, AM, WFM, USB, LSB, CW |
+| `,` `.` | tune the sound by 50 Hz down, up, the cursor with it |
 | `Space` | pause |
 | `m` | reset max hold |
 
@@ -815,19 +816,31 @@ on the status line of every screen: `♪ NFM 433.920 MHz`.
 
 The mode is the band's — broadcast FM (WFM) in 87.5–108 MHz, AM in the
 airband (118–137 MHz), narrow FM (NFM) elsewhere — until `M` steps it:
-NFM → AM → WFM. Listening afresh takes the band's again.
+NFM → AM → WFM → USB → LSB → CW. Listening afresh takes the band's again.
+
+A single sideband (USB, LSB) has no carrier to find it by: put the cursor
+beside the voice — below it for USB, above for LSB — and bring it to its
+own pitch with `,` and `.`, 50 Hz a press; the status line tells the
+frequency to the ten hertz. The amateurs use USB above 10 MHz (28, 50, 144
+and 432 MHz), CB some of both. Morse (CW) tuned to exactly is a tone of
+700 Hz.
 
 | Mode | The channel | The sound |
 |---|---|---|
 | NFM | ±10 kHz heard, its offset let go: a channel a few kHz off the cursor is heard whole | voice's band; 5 kHz of deviation is 0.7 of full scale |
 | AM | the same | the envelope over the carrier's level (an AGC), voice's band |
 | WFM | ±80 kHz | the programme de-emphasised (50 µs; the Americas' stations use 75, a little brighter here), mono |
+| USB, LSB | 300 to 2 800 Hz above the frequency, or below it; the other sideband is not heard | the voice, levelled by its own strength (an AGC) |
+| CW | ±200 Hz | a tone of 700 Hz, higher or lower with the tuning, levelled the same |
 
 NFM and AM have a squelch, the detector's: the sound is on while the
 channel has a bin over the detector's threshold — the dotted line — that
 is neither the splash of a stronger signal keyed beside it nor the
 receiver's own spike on the centre, and a quarter of a second after.
-Nothing to set: what the spectrum shows over the line is heard. The
+Nothing to set: what the spectrum shows over the line is heard. USB, LSB
+and CW have none, like WFM: between the voices is the noise. The
+receiver's own spike on the band's centre is a tone in CW there: listen
+beside the middle. The
 volume is the system's.
 
 The sound goes to `aplay` (`alsa-utils`), or to sox's `play` where there

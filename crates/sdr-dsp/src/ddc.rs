@@ -110,11 +110,15 @@ fn convolve(a: &[f64], b: &[f64]) -> Vec<f64> {
 /// A Blackman-windowed sinc decimating by `factor`: flat to `PASS` of
 /// the output rate, down from `STOP` on, gain 1 at zero.
 fn sinc_taps(factor: usize) -> Vec<f32> {
-    // The transition, as a share of the input rate; a Blackman window
-    // needs about 5.5 over it taps.
-    let transition = (STOP - PASS) / factor as f64;
-    let count = ((5.5 / transition).ceil() as usize) | 1;
-    let cutoff = (PASS + STOP) / 2.0 / factor as f64;
+    blackman_sinc(PASS / factor as f64, STOP / factor as f64)
+}
+
+/// A Blackman-windowed sinc, flat to `pass` and down from `stop` on, both
+/// shares of the rate, gain 1 at zero.
+fn blackman_sinc(pass: f64, stop: f64) -> Vec<f32> {
+    // A Blackman window needs about 5.5 over the transition taps.
+    let count = ((5.5 / (stop - pass)).ceil() as usize) | 1;
+    let cutoff = (pass + stop) / 2.0;
     let middle = (count - 1) as f64 / 2.0;
     let taps: Vec<f64> = (0..count)
         .map(|index| {
@@ -149,6 +153,34 @@ pub fn decimation_to(input_rate: u32, least_rate: f64) -> usize {
         most / LAST_FACTOR * LAST_FACTOR
     } else {
         most
+    }
+}
+
+/// What turns a sample to the next one's phase, `offset_hz` moved to zero.
+fn rotation(input_rate: u32, offset_hz: f64) -> Iq {
+    let turn = -std::f64::consts::TAU * offset_hz / f64::from(input_rate);
+    Iq::new(turn.cos() as f32, turn.sin() as f32)
+}
+
+/// A low-pass filter that keeps the rate, for an edge steeper than a
+/// downconverter's: a sideband from the other, a Morse signal from its
+/// neighbour.
+#[derive(Debug, Clone)]
+pub struct LowPass(Decimator);
+
+impl LowPass {
+    /// At `rate`: flat to `pass_hz` on either side of zero, down from
+    /// `stop_hz` on.
+    pub fn new(rate: f64, pass_hz: f64, stop_hz: f64) -> Self {
+        LowPass(Decimator::new(
+            blackman_sinc(pass_hz / rate, stop_hz / rate),
+            1,
+        ))
+    }
+
+    /// Takes the next samples; `out` gets as many.
+    pub fn push(&mut self, input: &[Iq], out: &mut Vec<Iq>) {
+        self.0.push(input, out);
     }
 }
 
@@ -195,12 +227,11 @@ impl Downconverter {
             .unwrap_or(1)
             .min(decimation);
         let first = decimation / last;
-        let turn = -std::f64::consts::TAU * offset_hz / f64::from(input_rate);
         Downconverter {
             input_rate,
             decimation,
             phasor: Iq::new(1.0, 0.0),
-            rotation: Iq::new(turn.cos() as f32, turn.sin() as f32),
+            rotation: rotation(input_rate, offset_hz),
             since_renormalised: 0,
             first: Decimator::new(cic_taps(first), first),
             last: Decimator::new(sinc_taps(last), last),
@@ -218,13 +249,20 @@ impl Downconverter {
         f64::from(self.input_rate) / self.decimation as f64
     }
 
+    /// Moves to the signal at `offset_hz` from the next sample on: the
+    /// phase goes on from where it is, and what the filters hold stays.
+    pub fn tune(&mut self, offset_hz: f64) {
+        self.rotation = rotation(self.input_rate, offset_hz);
+    }
+
     /// Takes the next input samples; `out` gets the output samples they
     /// complete.
     pub fn push(&mut self, input: &[Iq], out: &mut Vec<Iq>) {
         self.between.clear();
         // A band in the middle needs no turning: on the CM4 turning took
         // 10 ns a sample of the window's 36.
-        if self.rotation == Iq::new(1.0, 0.0) {
+        let still = Iq::new(1.0, 0.0);
+        if self.rotation == still && self.phasor == still {
             self.first.push(input, &mut self.between);
             self.last.push(&self.between, out);
             return;
@@ -390,6 +428,50 @@ mod tests {
                 per_sample * 1e9,
                 per_sample * 2.4e6 * 100.0
             );
+        }
+    }
+
+    #[test]
+    fn a_new_offset_goes_on_without_a_step_in_the_phase() {
+        // Through the middle too, where nothing is turned.
+        for (hz, offsets) in [(301e3, [300e3, 300.05e3, 301e3]), (1e3, [0.0, 500.0, 0.0])] {
+            let input = tone(hz, 0.5, 0.15);
+            let mut ddc = Downconverter::new(RATE, offsets[0], 10e3);
+            let mut out = Vec::new();
+            for (part, offset_hz) in input.chunks(input.len() / 3).zip(offsets) {
+                ddc.tune(offset_hz);
+                ddc.push(part, &mut out);
+            }
+            let settled = &out[100..];
+            // At 50 kS/s 1 kHz turns by an eighth of a radian a sample.
+            for pair in settled.windows(2) {
+                assert!((pair[0].norm() - 0.5).abs() < 0.01, "{hz}: {}", pair[0]);
+                let turn = (pair[1] * pair[0].conj()).arg();
+                assert!((-0.01..0.14).contains(&turn), "{hz}: {turn}");
+            }
+            let last = settled[settled.len() - 1] * settled[settled.len() - 2].conj();
+            let expected = std::f64::consts::TAU * (hz - offsets[2]) / 50e3;
+            assert!((f64::from(last.arg()) - expected).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn a_low_pass_keeps_its_band_at_the_same_rate() {
+        for (hz, least, most) in [(0.0, 0.99, 1.01), (900.0, 0.98, 1.02), (1_600.0, 0.0, 1e-3)] {
+            let mut filter = LowPass::new(24_000.0, 1_000.0, 1_500.0);
+            let input: Vec<Iq> = (0..24_000)
+                .map(|n| {
+                    Iq::from_polar(
+                        1.0,
+                        (std::f64::consts::TAU * hz * f64::from(n) / 24e3) as f32,
+                    )
+                })
+                .collect();
+            let mut out = Vec::new();
+            filter.push(&input, &mut out);
+            assert_eq!(out.len(), input.len());
+            let level = power(&out).sqrt();
+            assert!((least..=most).contains(&level), "{hz}: {level}");
         }
     }
 

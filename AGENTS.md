@@ -793,12 +793,15 @@ a crate is added in the phase that needs it):
   that, then `resampler` to dumpvdl2's 420 kS/s; `args`; `parse`: a JSON
   line a frame, told when it is ACARS, a controller's message or a link's
   with something of the aircraft or the station), `listen` (the
-  sound listened to: `Mode` — NFM, AM, WFM; `of` a frequency's band,
-  `next`, `width_hz`, `squelched` — `Listen`, a channel and its mode
+  sound listened to: `Mode` — NFM, AM, WFM, USB, LSB, CW; `of` a frequency's band,
+  `next`, `width_hz`, `squelched` (NFM and AM alone), `finely_tuned` — `Listen`, a channel and its mode
   (`band`, `heard_in` a band whole); `Listener`: the channel narrowed
   (`Downconverter::to_rate`, 24 kS/s at least, WFM's 200), demodulated —
   NFM's frequency with its offset let go, AM's envelope over its
-  carrier, WFM's de-emphasised (50 µs) and narrowed again to 40 kS/s —
+  carrier, WFM's de-emphasised (50 µs) and narrowed again to 40 kS/s, a
+  sideband's or Morse's narrowed once more around its middle (`ddc::LowPass`)
+  and moved to where it is heard, levelled by its own strength; `tune`, to
+  another channel with the sound going on —
   through voice's band (3 kHz, one pole) for NFM and AM, to 16-bit sound
   at `SOUND_RATE` (48 kHz) by straight lines, 0.7 of full scale a full
   deviation; silence while the squelch is not open).

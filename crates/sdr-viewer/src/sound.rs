@@ -18,7 +18,7 @@ use std::time::Duration;
 #[cfg(not(windows))]
 use sdr_core::System;
 use sdr_core::{Iq, SourceInfo};
-use sdr_decode::listen::{Listen, Listener, SOUND_RATE};
+use sdr_decode::listen::{Listen, Listener, Mode, SOUND_RATE};
 
 #[cfg(not(windows))]
 use crate::player;
@@ -146,7 +146,7 @@ fn run(
     quiet: Duration,
     mut tell: impl FnMut(String),
 ) {
-    let mut listener: Option<((f64, u32, Listen), Listener)> = None;
+    let mut listener: Option<((f64, u32, Mode), f64, Listener)> = None;
     let mut player: Option<Player> = None;
     let mut failed = false;
     let mut sound = Vec::new();
@@ -159,15 +159,20 @@ fn run(
             }
             Err(RecvTimeoutError::Disconnected) => return,
         };
-        let key = (piece.center_hz, piece.rate, piece.listen);
-        let (_, heard) = match &mut listener {
+        let Listen { hz, mode } = piece.listen;
+        let (key, offset_hz) = ((piece.center_hz, piece.rate, mode), hz - piece.center_hz);
+        let (_, at_hz, heard) = match &mut listener {
             Some(made) if made.0 == key => made,
             _ => {
-                let offset_hz = piece.listen.hz - piece.center_hz;
-                let made = Listener::new(piece.rate, offset_hz, piece.listen.mode);
-                listener.insert((key, made))
+                let made = Listener::new(piece.rate, offset_hz, mode);
+                listener.insert((key, hz, made))
             }
         };
+        // Another channel in the same band: the sound goes on.
+        if *at_hz != hz {
+            *at_hz = hz;
+            heard.tune(offset_hz);
+        }
         sound.clear();
         heard.push(&piece.samples, piece.open, &mut sound);
         let _ = inlet.spare.send(piece.samples);
@@ -284,7 +289,6 @@ mod tests {
     use super::*;
     use sdr_core::Source;
     use sdr_core::generator::{Generator, GeneratorConfig};
-    use sdr_decode::listen::Mode;
     use std::sync::{Arc, Mutex};
 
     /// A player that keeps what it was given, and says when it is let go.

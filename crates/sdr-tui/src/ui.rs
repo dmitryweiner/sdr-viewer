@@ -28,7 +28,7 @@ const KEYS: [(&str, &str); 5] = [
 ];
 
 /// The spectrum's keys but the last; the density has them too.
-const BAND_KEYS: [(&str, &str); 10] = [
+const BAND_KEYS: [(&str, &str); 11] = [
     ("←, →", "move the cursor, on over the edge (Shift: faster)"),
     ("Enter", "tune to the cursor"),
     ("d", "rtl_433 hears around the cursor"),
@@ -37,7 +37,8 @@ const BAND_KEYS: [(&str, &str); 10] = [
     ("+, -", "zoom in, out"),
     ("g, G, a", "gain up, down, automatic"),
     ("l", "listen at the cursor; again: silence"),
-    ("M", "the sound's modulation: NFM, AM, WFM"),
+    ("M", "the sound's: NFM, AM, WFM, USB, LSB, CW"),
+    (",, .", "tune the sound by 50 Hz down, up"),
     ("Space", "pause"),
 ];
 
@@ -290,8 +291,8 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
         tuned,
         separator(),
     ];
-    if let Some(listen) = app.listening() {
-        let listened = format!("♪ {} {}", listen.mode.name(), format_hz(listen.hz));
+    if let Some(listened) = app.listened() {
+        let listened = format!("♪ {listened}");
         left.extend([Span::raw(listened).fg(LISTENED), separator()]);
     }
     left.extend([
