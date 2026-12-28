@@ -295,7 +295,7 @@ The spectrum of the band received, with its max hold, over the waterfall.
 | `g` `G` `a` | gain up, down a step of the tuner; automatic |
 | `l` | listen at the cursor (see [Listening](#listening)); again: silence |
 | `M` | the sound's modulation: chosen by itself (auto), NFM, AM, WFM, USB, LSB, CW |
-| `,` `.` | tune the sound by 50 Hz down, up, the cursor with it |
+| `,` `.` | tune the sound by 50 Hz down, up, the cursor with it: its frequency over the spectrum is told to 10 Hz |
 | `Space` | pause |
 | `m` | reset max hold |
 

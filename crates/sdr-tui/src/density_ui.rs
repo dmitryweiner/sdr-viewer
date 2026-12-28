@@ -8,7 +8,7 @@ use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use sdr_core::SpectrumFrame;
-use sdr_core::units::format_hz;
+use sdr_core::units::format_exact;
 use sdr_decode::listen::Listen;
 use sdr_detect::DensityMap;
 
@@ -73,10 +73,10 @@ fn draw_header(
     area: Rect,
 ) {
     let mut spans = Vec::new();
-    if let Some(column) = cursor {
-        let hz = view.hz(latest, (column as f64 + 0.5) / width as f64);
+    if let Some((column, at)) = cursor.zip(view.cursor) {
+        let hz = view.hz(latest, at);
         spans.push(Span::raw("cursor ").dark_gray());
-        spans.push(Span::raw(format_hz(hz)).bold());
+        spans.push(Span::raw(format_exact(hz)).bold());
         if let Some(band) = other_band(view, latest, hz) {
             spans.push(Span::raw(format!("  {band}")).fg(BAND));
         }

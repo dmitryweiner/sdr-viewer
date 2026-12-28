@@ -3,7 +3,7 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::time::Duration;
 
-use sdr_core::units::{format_hz, parse_hz};
+use sdr_core::units::{format_exact, format_hz, parse_hz};
 use sdr_core::{GainChange, SourceInfo, SpectrumFrame};
 use sdr_decode::bridge::{Decoder, DecoderUpdate, Frequencies, decoder_of};
 use sdr_decode::listen::{Listen, Mode};
@@ -330,7 +330,7 @@ impl App {
         let listening = self.listening.as_ref()?;
         let Listen { hz, mode, auto } = listening.listen();
         let at = match listening.fine || mode.finely_tuned() {
-            true => format!("{:.5} MHz", hz / 1e6),
+            true => format_exact(hz),
             false => format_hz(hz),
         };
         let auto = if auto { "auto " } else { "" };
