@@ -9,7 +9,9 @@
 #   ... -Dir C:\somewhere     another folder (put it on the PATH then)
 #
 # A new version: its address, its hash (Get-FileHash) and the files to
-# take, below; CI's job "windows" then runs the app with them.
+# take, below; CI's jobs "windows" and "windows-sound" run them.
+# Without this the first name given would be taken for -Dir.
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [string]$Dir,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$Names

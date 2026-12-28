@@ -2,8 +2,8 @@
 
 A console app that watches the air through an RTL-SDR receiver and shows
 what a person would otherwise miss: when, where and how often something
-was transmitted. It runs on Linux and on a Mac with any RTL2832U receiver
-on USB, and was made for the
+was transmitted. It runs on Linux, on a Mac and on Windows with any
+RTL2832U receiver on USB, and was made for the
 [ClockworkPi uConsole](https://www.clockworkpi.com/uconsole) with the
 HackerGadgets AIO V2 board.
 
@@ -128,6 +128,55 @@ about one of its two threads with a decoder running. The made-up signals
 of `--demo` cost it more than the air and run slower than time there.
 With other programs busy give it `--rate 1.2M` (see [Listening](#listening)).
 
+### On Windows
+
+Windows 10 or later, x86-64. From a
+[release](https://github.com/dmitryweiner/sdr-viewer/releases) take
+`sdr-viewer_*_windows-x64.zip` and unpack it where it is to stay; there
+is nothing to install.
+
+Windows takes the receiver for a TV tuner, so it is given another driver,
+WinUSB, once — as for every SDR program:
+
+1. Plug the receiver in and start [Zadig](https://zadig.akeo.ie).
+2. *Options → List All Devices*, and choose `Bulk-In, Interface
+   (Interface 0)`, or `RTL2838UHIDIR`: its USB ID is `0BDA 2838` or
+   `0BDA 2832`. Not another device: it would lose its own driver.
+3. Choose `WinUSB` at the right of the arrow, and *Replace Driver* (or
+   *Install Driver*).
+
+On another USB port Windows may want it once more. Then, in
+[Windows Terminal](https://aka.ms/terminal) (Windows 11 has it; the old
+console window draws slower and has fewer characters), in the app's
+folder:
+
+```powershell
+.\sdr-viewer --center 433.92M --gain 30
+powershell -ExecutionPolicy Bypass -File decoders.ps1    # the decoders, once
+```
+
+The program has no signature, so Windows may ask once whether to run it:
+*More info → Run anyway*. Sound and the alerts' tone need nothing more.
+`decoders.ps1` fetches rtl_433 (sensors, remotes, tyres), AIS-catcher
+(ships), direwolf (APRS) and multimon-ng (pagers) from their own releases
+into the folder `decoders` beside the app; one on the `PATH` does too.
+Aircraft (ADS-B) are decoded by the app itself. What Windows does not
+have:
+
+- **RDS**, the broadcast stations' names: redsea has no build for it;
+- **APRS without a sound output**: direwolf does not start where there is
+  none, though it plays nothing;
+- the LoRa radio: the Meshtastic pulse (screen 6) shows a node on the
+  network, `--mesh=HOST`; and `gpsd`, so distances are told only with
+  another machine's, `--gps HOST`.
+
+What the app keeps is in `%LOCALAPPDATA%\sdr-viewer` (the database, the
+saved samples) and `%APPDATA%\sdr-viewer` (the channels, the alerts):
+the places told below as `~/.local/share` and `~/.config`.
+
+From source, with [Rust](https://rustup.rs) and Visual Studio's C++ build
+tools: `cargo install --path crates/sdr-viewer`.
+
 ### On the uConsole
 
 The `arm64` package, as above. The AIO V2's modules have no power until
@@ -146,7 +195,7 @@ rule, which lets the `plugdev` group open it, or `sudo`.
 ### Between releases
 
 Every CI run builds them too — the artifacts `sdr-viewer-macos-arm64`,
-`sdr-viewer-deb-amd64` and `sdr-viewer-deb-arm64` —, versioned
+`sdr-viewer-windows-x64`, `sdr-viewer-deb-amd64` and `sdr-viewer-deb-arm64` —, versioned
 `X.Y.Z~git…`: below the release they lead to.
 
 ## Run
@@ -176,9 +225,10 @@ When the receiver does not open, the app says why:
 
 | It says | What to do |
 |---|---|
-| `none is connected` | look for it with `lsusb`, on a Mac with `ioreg -p IOUSB`; try another port or cable, or no hub |
+| `none is connected` | look for it with `lsusb`, on a Mac with `ioreg -p IOUSB`, on Windows in the Device Manager; try another port or cable, or no hub |
 | `it is in use` | another program receives with it — another `sdr-viewer`, `rtl_tcp`, an SDR app: one at a time can |
 | `it is on a port of 12 Mbit/s or less` | its samples need a faster port |
+| `it has not the WinUSB driver` | on Windows, Zadig: see [On Windows](#on-windows) |
 | `permission denied` | on Linux, the udev rule: see [On another Linux](#on-another-linux) |
 
 ### Keys everywhere
@@ -670,7 +720,7 @@ volume is the system's.
 
 The sound goes to `aplay` (`alsa-utils`), or to sox's `play` where there
 is no `aplay` (a Mac), 16-bit at 48 kHz; neither installed, the status
-line says so. The sound is half a second late, so that it does not break
+line says so. On Windows the app plays it itself. The sound is half a second late, so that it does not break
 off when the machine is busy for a moment. While the panorama sweeps, nothing is heard. On a CM4 the
 app takes some 6 points of a core more while it listens to NFM, 13 to
 WFM.
@@ -693,13 +743,13 @@ moment an event meets a rule — while it is still on — the status line
 says so, red: the rule's name and how many alerts it gave
 (`! gate ×3`, or `! gate ×3 of 5` when other rules gave some too), bright
 for 10 s, then dim. A tone, two short beeps, plays through the speaker
-(with `aplay`, or sox's `play` where there is none; without either the
-status line says so): at most once in 10 s a rule, so a rule over a busy
+(with `aplay`, or sox's `play` where there is none, on Windows by the
+app itself; without either the status line says so): at most once in 10 s a rule, so a rule over a busy
 band does not beep without end. An event gives a rule's alert once,
 however long it goes on.
 
 With a receiver the rules are in `sdr-viewer/alerts.toml` under
-`$XDG_CONFIG_HOME` or `~/.config` (`--alerts FILE` elsewhere — and for a
+`$XDG_CONFIG_HOME` or `~/.config`, on Windows `%APPDATA%` (`--alerts FILE` elsewhere — and for a
 recording or the generator, which have none otherwise; `--no-alerts`
 reads none). A file that is not there is made, with this example in its
 comments:
@@ -800,7 +850,7 @@ The app holds the last 30 s of samples in memory (`--iq-buffer SECS`;
 saved after it was seen: `r` on a selected row of the log writes its
 samples, with 50 ms before and after, as a [SigMF](https://sigmf.org) pair
 of files into `sdr-viewer/iq` under `$XDG_DATA_HOME` or `~/.local/share`
-(`--iq-dir DIR` elsewhere):
+— on Windows `%LOCALAPPDATA%` — (`--iq-dir DIR` elsewhere):
 
 ```
 20261112T170451.250Z_433.925MHz.sigmf-data   # cu8, the whole received band
@@ -851,8 +901,8 @@ sdr-viewer --demo --center 1090M --snapshot 160x45 --screen 8 --secs 5 --gps loc
 A channel is made by itself where a signal is found that is in none: for
 an event at least 10 dB above the noise, as wide as the event and at least
 10 kHz (at most 500 are made in a run). With a receiver the channels are
-kept in `sdr-viewer/channels.toml` under `$XDG_CONFIG_HOME` or `~/.config`
-(`--channels FILE` elsewhere — and for a recording or the generator, which
+kept in `sdr-viewer/channels.toml` under `$XDG_CONFIG_HOME` or `~/.config`,
+on Windows `%APPDATA%` (`--channels FILE` elsewhere — and for a recording or the generator, which
 keep none otherwise; `--no-channels` reads and writes no file). The file
 is yours to edit:
 
@@ -878,7 +928,8 @@ wrong; it is never overwritten.
 ### The event database
 
 With a receiver every detected event is also kept in a SQLite file:
-`sdr-viewer/events.db` under `$XDG_DATA_HOME`, or under `~/.local/share`;
+`sdr-viewer/events.db` under `$XDG_DATA_HOME`, or under `~/.local/share`,
+on Windows under `%LOCALAPPDATA%`;
 with `--mesh` every packet the node hands the app is kept in the same
 file. `--db FILE` names another file — and keeps the events of a recording
 or of the generator too, which are not kept otherwise; `--no-db` keeps
@@ -972,6 +1023,7 @@ many pieces it took. `--screen 8` waits for `rtl_433` to decode the
 ./scripts/check.sh      # fmt + clippy + tests, the same as CI
 scripts/deb.sh TARGET   # the .deb of a release build (cargo-deb)
 scripts/mac-archive.sh  # the Mac's archive of a release build
+scripts/windows-archive.sh  # Windows' (in Git Bash there)
 ```
 
 How the app is built and why is in [plans/PLAN.md](plans/PLAN.md), what
