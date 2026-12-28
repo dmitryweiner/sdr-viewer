@@ -37,7 +37,7 @@ const BAND_KEYS: [(&str, &str); 11] = [
     ("+, -", "zoom in, out"),
     ("g, G, a", "gain up, down, automatic"),
     ("l", "listen at the cursor; again: silence"),
-    ("M", "the sound's: NFM, AM, WFM, USB, LSB, CW"),
+    ("M", "the sound's: auto, NFM, AM, WFM, USB, LSB, CW"),
     (",, .", "tune the sound by 50 Hz down, up"),
     ("Space", "pause"),
 ];
@@ -517,7 +517,10 @@ mod tests {
         app.spectrum.paused = true;
         app.on_key(KeyEvent::from(KeyCode::Char('l')));
         let text = render_text(&app, 80, 24);
-        assert!(text.contains("433.920 MHz │ ♪ NFM 433.720 MHz │"), "{text}");
+        assert!(
+            text.contains("433.920 MHz │ ♪ auto NFM 433.720 MHz │"),
+            "{text}"
+        );
         insta::assert_snapshot!(render(&app, 160, 45).backend());
         // On the density too, and the sound goes on elsewhere.
         app.on_key(KeyEvent::from(KeyCode::Char('4')));
@@ -525,7 +528,7 @@ mod tests {
         assert!(text.contains('━'), "{text}");
         app.on_key(KeyEvent::from(KeyCode::Char('5')));
         let text = render_text(&app, 80, 24);
-        assert!(text.contains("♪ NFM 433.720 MHz"), "{text}");
+        assert!(text.contains("♪ auto NFM 433.720 MHz"), "{text}");
     }
 
     #[test]

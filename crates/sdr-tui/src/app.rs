@@ -235,8 +235,10 @@ pub struct App {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Listening {
     hz: f64,
-    /// The mode `M` chose; until it does, the band's.
+    /// The mode `M` chose; until it does, the one told of the signal, and
+    /// until one is, the band's.
     chosen: Option<Mode>,
+    told: Option<Mode>,
     /// Put there by `,` and `.`: every step is told.
     fine: bool,
 }
@@ -245,7 +247,8 @@ impl Listening {
     fn listen(&self) -> Listen {
         Listen {
             hz: self.hz,
-            mode: self.chosen.unwrap_or(Mode::of(self.hz)),
+            mode: (self.chosen.or(self.told)).unwrap_or(Mode::of(self.hz)),
+            auto: self.chosen.is_none(),
         }
     }
 }
@@ -322,12 +325,13 @@ impl App {
     /// tuned so.
     pub fn listened(&self) -> Option<String> {
         let listening = self.listening.as_ref()?;
-        let Listen { hz, mode } = listening.listen();
+        let Listen { hz, mode, auto } = listening.listen();
         let at = match listening.fine || mode.finely_tuned() {
             true => format!("{:.5} MHz", hz / 1e6),
             false => format_hz(hz),
         };
-        Some(format!("{} {at}", mode.name()))
+        let auto = if auto { "auto " } else { "" };
+        Some(format!("{auto}{} {at}", mode.name()))
     }
 
     /// Pieces of the sweep's range, as they were measured.
@@ -1205,6 +1209,7 @@ impl App {
         let listening = Listening {
             hz,
             chosen: None,
+            told: None,
             fine: false,
         };
         self.listening = Some(listening);
@@ -1218,7 +1223,12 @@ impl App {
             self.notice = Some("nothing is listened to: l listens at the cursor".into());
             return;
         };
-        listening.chosen = Some(listening.listen().mode.next());
+        // From auto to the first, and after the last to auto again.
+        (listening.chosen, listening.told) = match listening.chosen {
+            None => (Some(Mode::Nfm), None),
+            Some(Mode::Cw) => (None, None),
+            Some(mode) => (Some(mode.next()), None),
+        };
         self.commands
             .push(Command::Listen(Some(listening.listen())));
     }
@@ -1258,9 +1268,32 @@ impl App {
             return;
         }
         self.spectrum.cursor = Some(across);
-        self.listen_at(hz);
         if let Some(listening) = &mut self.listening {
-            listening.fine = true;
+            (listening.hz, listening.fine) = (hz, true);
+            self.commands
+                .push(Command::Listen(Some(listening.listen())));
+        }
+    }
+
+    /// The sound's thread has judged the channel `heard`: it is better
+    /// heard as `better`. Of a channel no longer listened to so, nothing.
+    pub fn on_better(&mut self, heard: Listen, better: Listen) {
+        let Some(listening) = &mut self.listening else {
+            return;
+        };
+        if listening.listen() != heard || listening.chosen.is_some() {
+            return;
+        }
+        (listening.hz, listening.told) = (better.hz, Some(better.mode));
+        self.commands
+            .push(Command::Listen(Some(listening.listen())));
+        // The cursor goes with it, when it stood there.
+        if let (Some(latest), Some(cursor)) = (self.spectrum.latest(), self.spectrum.cursor) {
+            let at = self.spectrum.across_view(latest, better.hz);
+            let stood = self.spectrum.across_view(latest, heard.hz);
+            if (cursor - stood).abs() < 1e-6 && (0.0..=1.0).contains(&at) {
+                self.spectrum.cursor = Some(at);
+            }
         }
     }
 
@@ -1291,6 +1324,7 @@ impl App {
             let before = listening.listen();
             listening.hz = hz;
             listening.fine = false;
+            listening.told = None;
             if listening.listen() != before {
                 self.commands
                     .push(Command::Listen(Some(listening.listen())));
@@ -2864,6 +2898,7 @@ mod tests {
         let listen = Listen {
             hz: 433.92e6,
             mode: Mode::Nfm,
+            auto: true,
         };
         assert_eq!(app.listening(), Some(listen));
         app.commands.clear();
@@ -2886,7 +2921,7 @@ mod tests {
     }
 
     #[test]
-    fn the_mode_is_the_bands_until_m_steps_it() {
+    fn the_mode_is_the_bands_until_m_steps_it_and_auto_again_after_the_last() {
         let mut app = app();
         let broadcast = sdr_core::SpectrumFrame {
             center_hz: 100e6,
@@ -2903,16 +2938,57 @@ mod tests {
         type_keys(&mut app, "lM");
         assert_eq!(
             listens(&app),
-            [Some((100e6, Mode::Wfm)), Some((100e6, Mode::Usb))]
+            [Some((100e6, Mode::Wfm)), Some((100e6, Mode::Nfm))]
         );
         // The mode chosen stays with the cursor.
         app.commands.clear();
         press(&mut app, KeyCode::Right);
-        assert_eq!(listens(&app), [Some((100.012e6, Mode::Usb))]);
+        assert_eq!(listens(&app), [Some((100.012e6, Mode::Nfm))]);
+        assert_eq!(app.listening().map(|listen| listen.auto), Some(false));
+        // Round the modes to auto, the band's again.
+        type_keys(&mut app, "MMMMMM");
+        assert_eq!(app.listened().as_deref(), Some("auto WFM 100.012 MHz"));
+        press(&mut app, KeyCode::Char('M'));
         // Listening afresh, the band's again.
         app.commands.clear();
         type_keys(&mut app, "ll");
         assert_eq!(listens(&app), [None, Some((100.012e6, Mode::Wfm))]);
+    }
+
+    #[test]
+    fn a_mode_told_of_the_signal_is_taken_until_the_channel_or_the_mode_changes() {
+        let mut app = app();
+        app.spectrum
+            .on_frame(frame(), sdr_detect::Levels::default());
+        type_keys(&mut app, "l");
+        let heard = app.listening().unwrap();
+        let better = Listen {
+            hz: heard.hz + 1_250.0,
+            mode: Mode::Usb,
+            auto: true,
+        };
+        app.commands.clear();
+        app.on_better(heard, better);
+        assert_eq!(app.commands, [Command::Listen(Some(better))]);
+        assert_eq!(app.listened().as_deref(), Some("auto USB 433.92125 MHz"));
+        assert!((app.cursor_hz().unwrap() - better.hz).abs() < 1.0);
+        // Tuned by hand from there, the mode stays.
+        type_keys(&mut app, ".");
+        assert_eq!(app.listened().as_deref(), Some("auto USB 433.92130 MHz"));
+        // Late word of the channel before is let go.
+        app.commands.clear();
+        app.on_better(heard, better);
+        assert!(app.commands.is_empty());
+        // Another channel is the band's again, and by hand nothing is told.
+        press(&mut app, KeyCode::Right);
+        assert_eq!(app.listening().map(|listen| listen.mode), Some(Mode::Nfm));
+        type_keys(&mut app, "M");
+        let by_hand = app.listening().unwrap();
+        app.commands.clear();
+        app.on_better(by_hand, better);
+        type_keys(&mut app, "l");
+        app.on_better(heard, better);
+        assert_eq!(app.commands, [Command::Listen(None)]);
     }
 
     #[test]
@@ -2927,7 +3003,7 @@ mod tests {
         app.commands.clear();
         type_keys(&mut app, ".");
         assert_eq!(listens(&app), [Some((433.92005e6, Mode::Nfm))]);
-        assert_eq!(app.listened().as_deref(), Some("NFM 433.92005 MHz"));
+        assert_eq!(app.listened().as_deref(), Some("auto NFM 433.92005 MHz"));
         type_keys(&mut app, ",,,");
         let hz = app.listening().unwrap().hz;
         assert!((hz - 433.9199e6).abs() < 0.01, "{hz}");
@@ -2936,9 +3012,9 @@ mod tests {
         press(&mut app, KeyCode::Right);
         let hz = app.listening().unwrap().hz;
         assert!((hz - 433.9319e6).abs() < 1.0, "{hz}");
-        assert_eq!(app.listened().as_deref(), Some("NFM 433.932 MHz"));
+        assert_eq!(app.listened().as_deref(), Some("auto NFM 433.932 MHz"));
         // A sideband wants every step told.
-        type_keys(&mut app, "MMM");
+        type_keys(&mut app, "MMMM");
         assert_eq!(app.listened().as_deref(), Some("USB 433.93190 MHz"));
         // With nothing listened to, the cursor alone; at the edge it stays.
         type_keys(&mut app, "l");

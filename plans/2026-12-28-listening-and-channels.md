@@ -57,6 +57,11 @@ Chosen by the agent, for the user to change:
 - USB, LSB and CW have no squelch: their signals are weak and full of
   pauses, and the squelch leaves the receiver's middle out, where `Enter`
   puts a channel and where one of 3 kHz would be all but lost.
+- On auto every mode but WFM has the squelch, a channel's wide: between two
+  transmissions there is nothing to judge.
+- The crystal of the user's receiver is some 100 ppm off (their radio's
+  446.006 MHz is seen at 445.961): not corrected, the user's word — one
+  tunes to what one sees.
 - Digital voice counts as data until something here plays it.
 - A bare carrier counts as not told: there is nothing to hear.
 - A channel the user named is always shown (in its band).
@@ -65,7 +70,12 @@ Chosen by the agent, for the user to change:
 
 - [x] USB, LSB, CW; `,` and `.`. Heard through the app on a synthetic band
       with speech on both sidebands; not on the air yet.
-- [ ] The modulation told: a classifier in a crate of ours, on samples from
-      the IQ ring, in the worker; "Auto". Proved on recordings from the
-      device, not on synthetic signals alone.
+- [x] The modulation told (`sdr_dsp::modulation`) and "Auto", judged in the
+      sound's thread. On speech by the Mac's `say`, 40 tries each: at 12 to
+      30 dB all eight kinds 97–100%; at 8 dB AM 80% (else a carrier). On the
+      user's handheld radio (45 s of 446.006 MHz: voice, and the key pressed
+      in silence; noise put in, as the receiver was overloaded and its
+      envelope lost): the silence is always a carrier, a plain voice always
+      FM, a soft one FM at 25 dB and half the time a carrier at 12 — which
+      changes nothing for the ear. Not yet: AM and a sideband from the air.
 - [ ] Screen 2: decisions 1 to 4.

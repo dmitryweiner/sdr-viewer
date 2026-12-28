@@ -242,6 +242,7 @@ fn interface(
                     Update::Source(info) => app.set_source(info),
                     Update::Notice(notice) => app.on_notice(notice),
                     Update::Done(done) => app.done = Some(done),
+                    Update::Better { heard, better } => app.on_better(heard, better),
                     Update::Picture(event, fragment) => app.on_picture(&event, fragment),
                     Update::Density(map) => app.on_density(map),
                     Update::RecordingsFull => app.alerts.set_full(),

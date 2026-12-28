@@ -18,6 +18,7 @@ use std::time::Duration;
 #[cfg(not(windows))]
 use sdr_core::System;
 use sdr_core::{Iq, SourceInfo};
+use sdr_decode::auto::Auto;
 use sdr_decode::listen::{Listen, Listener, Mode, SOUND_RATE};
 
 #[cfg(not(windows))]
@@ -129,8 +130,8 @@ pub fn start(
 ) -> (SoundFeed, JoinHandle<()>) {
     let (feed, inlet) = channel_of(DEPTH);
     let thread = std::thread::spawn(move || {
-        run(inlet, open, QUIET, |why| {
-            let _ = updates.send(Update::Notice(why));
+        run(inlet, open, QUIET, |update| {
+            let _ = updates.send(update);
         });
     });
     (feed, thread)
@@ -139,14 +140,16 @@ pub fn start(
 /// Demodulates each piece and writes its sound to a player opened with
 /// `open` at the first; ends the player after `quiet` without pieces, and
 /// when the feed is gone. A player that does not open, or stops, is told
-/// once, and not tried again before a quiet.
+/// once, and not tried again before a quiet. A channel whose mode is to be
+/// chosen is judged by the way.
 fn run(
     inlet: Inlet,
     mut open: impl FnMut() -> Result<Player, String>,
     quiet: Duration,
-    mut tell: impl FnMut(String),
+    mut tell: impl FnMut(Update),
 ) {
     let mut listener: Option<((f64, u32, Mode), f64, Listener)> = None;
+    let mut auto: Option<Choosing> = None;
     let mut player: Option<Player> = None;
     let mut failed = false;
     let mut sound = Vec::new();
@@ -159,7 +162,19 @@ fn run(
             }
             Err(RecvTimeoutError::Disconnected) => return,
         };
-        let Listen { hz, mode } = piece.listen;
+        if !piece.listen.auto || piece.listen.mode == Mode::Wfm {
+            auto = None;
+        } else {
+            let choosing = match auto.take() {
+                Some(choosing) if choosing.is_of(&piece) => auto.insert(choosing),
+                _ => auto.insert(Choosing::new(&piece)),
+            };
+            if let Some(better) = choosing.push(&piece) {
+                let heard = piece.listen;
+                tell(Update::Better { heard, better });
+            }
+        }
+        let Listen { hz, mode, .. } = piece.listen;
         let (key, offset_hz) = ((piece.center_hz, piece.rate, mode), hz - piece.center_hz);
         let (_, at_hz, heard) = match &mut listener {
             Some(made) if made.0 == key => made,
@@ -185,15 +200,58 @@ fn run(
                 Ok(opened) => player.insert(opened),
                 Err(why) => {
                     failed = true;
-                    tell(why);
+                    tell(Update::Notice(why));
                     continue;
                 }
             },
         };
         if let Err(err) = playing.write_all(&sound) {
             (player, failed) = (None, true);
-            tell(format!("the sound stopped: {err}"));
+            tell(Update::Notice(format!("the sound stopped: {err}")));
         }
+    }
+}
+
+/// The channel whose mode is being chosen.
+struct Choosing {
+    center_hz: f64,
+    rate: u32,
+    hz: f64,
+    auto: Auto,
+}
+
+/// Moved by less, the channel is the same signal's, tuned by hand.
+const SAME_SIGNAL_HZ: f64 = 3_000.0;
+
+impl Choosing {
+    fn new(piece: &Piece) -> Self {
+        let hz = piece.listen.hz;
+        Choosing {
+            center_hz: piece.center_hz,
+            rate: piece.rate,
+            hz,
+            auto: Auto::new(piece.rate, hz - piece.center_hz),
+        }
+    }
+
+    fn is_of(&self, piece: &Piece) -> bool {
+        (self.center_hz, self.rate) == (piece.center_hz, piece.rate)
+            && (self.hz - piece.listen.hz).abs() < SAME_SIGNAL_HZ
+    }
+
+    /// How the channel is better heard, once that is known.
+    fn push(&mut self, piece: &Piece) -> Option<Listen> {
+        let better = self.auto.push(&piece.samples, piece.open)?;
+        let hz = self.hz + better.offset_hz;
+        if hz != self.hz {
+            self.hz = hz;
+            self.auto.tune(hz - self.center_hz);
+        }
+        Some(Listen {
+            hz,
+            mode: better.mode,
+            auto: true,
+        })
     }
 }
 
@@ -317,7 +375,70 @@ mod tests {
     const BURST: Listen = Listen {
         hz: 434.2e6,
         mode: Mode::Nfm,
+        auto: false,
     };
+
+    /// The notices among `updates`.
+    fn notices(updates: Vec<Update>) -> Vec<String> {
+        (updates.into_iter())
+            .filter_map(|update| match update {
+                Update::Notice(why) => Some(why),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_channel_on_auto_is_judged_and_how_it_is_better_heard_told() {
+        // An airband voice where narrow FM is the mode at first: a second
+        // and a half of AM by a few tones, noise under it.
+        let info = SourceInfo {
+            sample_rate: 240_000,
+            center_hz: 433.92e6,
+            description: String::new(),
+        };
+        let samples: Vec<Iq> = (0..360_000)
+            .map(|n| {
+                let turn = |hz: f64| (std::f64::consts::TAU * hz * f64::from(n) / 240e3) as f32;
+                let voice = 0.4 * turn(400.0).cos() + 0.3 * turn(1_000.0).cos();
+                Iq::from_polar(0.2 + 0.2 * voice, turn(20e3))
+                    + Iq::from_polar(1e-3, (n as f32 * 1.7).sin() * 99.0 * (n % 89) as f32)
+            })
+            .collect();
+        let told = |listen: Listen| {
+            let (mut feed, inlet) = channel_of(200);
+            for read in samples.chunks(2_400) {
+                assert!(feed.hand(read, &info, listen, true));
+            }
+            drop(feed);
+            let mut told = Vec::new();
+            let open = || Ok(Box::new(std::io::sink()) as Player);
+            run(inlet, open, Duration::from_secs(3600), |update| {
+                if let Update::Better { heard, better } = update {
+                    told.push((heard, better));
+                }
+            });
+            told
+        };
+        let heard = Listen {
+            hz: 433.94e6,
+            mode: Mode::Nfm,
+            auto: true,
+        };
+        let better = Listen {
+            mode: Mode::Am,
+            ..heard
+        };
+        assert_eq!(told(heard), [(heard, better)]);
+        // A mode chosen by hand is let be.
+        assert_eq!(
+            told(Listen {
+                auto: false,
+                ..heard
+            }),
+            []
+        );
+    }
 
     /// `reads` of the demo, each 10 ms.
     fn reads(reads: usize) -> (Vec<Vec<Iq>>, SourceInfo) {
@@ -372,7 +493,7 @@ mod tests {
         };
         run(inlet, open, Duration::from_secs(3600), |why| told.push(why));
         assert_eq!(opened, 1);
-        assert!(told.is_empty(), "{told:?}");
+        assert!(told.is_empty());
         assert_eq!(went.try_iter().count(), 1);
         // 30 ms at 48 kS/s, 16 bits; the first 10 ms, squelched, silent.
         let sound = sound.lock().unwrap();
@@ -392,7 +513,7 @@ mod tests {
         let mut told = Vec::new();
         let open = || Err("no sound: neither aplay nor play".to_string());
         run(inlet, open, Duration::from_secs(3600), |why| told.push(why));
-        assert_eq!(told, ["no sound: neither aplay nor play"]);
+        assert_eq!(notices(told), ["no sound: neither aplay nor play"]);
     }
 
     #[test]
