@@ -541,13 +541,18 @@ event database](#the-event-database)) every message is kept for 7 days and the s
 with the last day of them; erasing the log (`X` `X` on screen 5) leaves
 them, `X` `X` here erases them.
 
+The screen — its rows, its feed and its map — shows the messages of one
+decoder, the one that hears the band the receiver is tuned to: ships at 162
+MHz, aircraft at 1090. The others' are kept, and are there again when their
+band is (`[` `]`).
+
 | Key | What |
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a device (`Esc` lets go) |
 | `v` | the devices on a map, or the list (see [The map](#the-map)): on the map the arrows move it (Shift: a view), `PgUp` `PgDn` select, `c` fits all again |
 | `[` `]` | tune to the decoders' next band down or up, round: RDS (100 MHz), APRS (300 kHz above `--aprs`), AIS (162 MHz), POCSAG (300 kHz above `--pocsag`), `rtl_433` (300 kHz above `--rtl433`, its window put back there), ADS-B (1090 MHz) — beside a channel, so the receiver's spike is not on it |
 | `+` `-` | less, more time to a column: 10 s, 30 s, 1 m, 5 m, 15 m, 1 h; on the map, closer and further |
-| `X` `X` | erase every device (it asks once): the rows, the feed, and with a database the decoders' messages there too; what is decoded from then on is caught afresh. The log's events stay |
+| `X` `X` | erase the devices of the decoder on the screen (it asks once): the rows, the feed, and with a database its messages there too; the other decoders' stay. What is decoded from then on is caught afresh. The log's events stay |
 
 The built-in generator has a remote at 433.95 MHz, pressed every 7 s
 from 3.5 s on, which `rtl_433` reads as a `Generic-Remote`:

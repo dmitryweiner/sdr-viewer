@@ -1,10 +1,11 @@
-//! The decoders' state: the devices `rtl_433` decoded, each with the
+//! The decoders' state: the devices decoded, each with the
 //! times of its messages of the last day on the wall clock's axis and
 //! its last message; the feed of the latest messages; where the bridge
 //! hears, or why it does not; the selection and the time scale. A
 //! message's time is the stream's start by the wall clock plus its time
-//! in the stream; earlier runs' messages come with theirs. No drawing
-//! here.
+//! in the stream; earlier runs' messages come with theirs. Every
+//! decoder's messages are held, and what is shown, counted and erased is
+//! the current one's alone: the decoder of the band. No drawing here.
 
 use std::collections::VecDeque;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -23,7 +24,7 @@ pub const HISTORY_S: u64 = 24 * 3600;
 /// And at most so many of them.
 const MAX_TICKS: usize = 10_000;
 
-/// The messages the feed keeps, the newest.
+/// The messages of a decoder the feed keeps, the newest.
 pub const MAX_FEED: usize = 200;
 
 /// A tyre's sensor joins a car of its model heard within this long of it
@@ -71,6 +72,8 @@ pub struct DeviceRow {
 #[derive(Debug, Clone)]
 pub struct DecodersView {
     pub link: Link,
+    /// The band's decoder: whose devices and messages are shown.
+    decoder: Decoder,
     /// Seconds of samples the bridge could not keep up with, in all.
     pub behind_s: u64,
     devices: Vec<DeviceRow>,
@@ -83,9 +86,9 @@ pub struct DecodersView {
     /// The messages are kept in the database: erasing deletes them there
     /// too.
     pub kept: bool,
-    /// When the user erased the devices, Unix seconds: what began before
-    /// and is told only now is let go.
-    erased_at: u64,
+    /// When the user erased a decoder's devices, Unix seconds: what began
+    /// before and is told only now is let go.
+    erased_at: Vec<(Decoder, u64)>,
     /// Where we are, by the GPS: the distances are from here.
     here: Option<Place>,
     /// The devices on a map (`v`) in place of the list.
@@ -106,6 +109,7 @@ impl DecodersView {
     pub fn new(link: Link) -> Self {
         DecodersView {
             link,
+            decoder: Decoder::Rtl433,
             behind_s: 0,
             devices: Vec::new(),
             feed: VecDeque::new(),
@@ -113,10 +117,25 @@ impl DecodersView {
             axis: TimeAxis::new(FIRST_SCALE),
             selected: None,
             kept: false,
-            erased_at: 0,
+            erased_at: Vec::new(),
             here: None,
             map: MapView::default(),
         }
+    }
+
+    pub fn decoder(&self) -> Decoder {
+        self.decoder
+    }
+
+    /// Shows this decoder's devices from now on; another's is selected no
+    /// more. Whether it is another.
+    pub fn set_decoder(&mut self, decoder: Decoder) -> bool {
+        let changed = self.decoder != decoder;
+        if changed {
+            self.decoder = decoder;
+            self.selected = None;
+        }
+        changed
     }
 
     /// When the stream's time was zero by the wall clock.
@@ -158,20 +177,23 @@ impl DecodersView {
         self.add(at, message);
     }
 
-    /// Forgets every device and message: `X` twice. Returns how many
-    /// devices went.
+    /// Forgets every device and message of the current decoder: `X`
+    /// twice. Returns how many devices went.
     pub fn erase(&mut self) -> usize {
-        let gone = self.devices.len();
-        self.devices.clear();
-        self.feed.clear();
+        let gone = self.known();
+        let (decoder, now) = (self.decoder, self.now());
+        self.devices.retain(|row| row.decoder() != decoder);
+        self.feed.retain(|(_, message)| message.decoder != decoder);
         self.selected = None;
-        self.erased_at = self.now();
+        self.erased_at.retain(|(erased, _)| *erased != decoder);
+        self.erased_at.push((decoder, now));
         gone
     }
 
     /// `message`, which began at `at`, Unix seconds.
     fn add(&mut self, at: u64, message: Message) {
-        if at < self.erased_at {
+        let decoder = message.decoder;
+        if (self.erased_at.iter()).any(|&(erased, moment)| erased == decoder && at < moment) {
             return;
         }
         let index = self.row_of(at, &message);
@@ -198,8 +220,12 @@ impl DecodersView {
         // In the order they began, whatever order they came in.
         let place = self.feed.partition_point(|(time, _)| *time <= at);
         self.feed.insert(place, (at, message));
-        if self.feed.len() > MAX_FEED {
-            self.feed.pop_front();
+        // Another decoder's messages do not push this one's out.
+        let of_it = |(_, message): &(u64, Message)| message.decoder == decoder;
+        if self.feed.iter().filter(|told| of_it(told)).count() > MAX_FEED
+            && let Some(oldest) = self.feed.iter().position(of_it)
+        {
+            self.feed.remove(oldest);
         }
     }
 
@@ -268,7 +294,7 @@ impl DecodersView {
         }
         self.feed.iter_mut().for_each(|(at, _)| *at = moved(*at));
         (self.feed.make_contiguous()).sort_by_key(|(at, _)| *at);
-        self.erased_at = moved(self.erased_at);
+        (self.erased_at.iter_mut()).for_each(|(_, moment)| *moment = moved(*moment));
         self.stream_start_s += delta_ms as f64 / 1_000.0;
     }
 
@@ -332,9 +358,14 @@ impl DecodersView {
         format!("{}:{seconds:02}", self.axis.time_of_day(unix_s))
     }
 
-    /// The devices, the last heard first.
+    /// The current decoder's devices, in no order.
+    fn shown(&self) -> impl Iterator<Item = &DeviceRow> {
+        (self.devices.iter()).filter(|row| row.decoder() == self.decoder)
+    }
+
+    /// The current decoder's devices, the last heard first.
     pub fn rows(&self) -> Vec<&DeviceRow> {
-        let mut rows: Vec<&DeviceRow> = self.devices.iter().collect();
+        let mut rows: Vec<&DeviceRow> = self.shown().collect();
         rows.sort_by(|a, b| {
             b.last_heard
                 .cmp(&a.last_heard)
@@ -359,25 +390,29 @@ impl DecodersView {
             .count()
     }
 
-    /// How many messages were heard in the last day, from every device.
+    /// How many messages the current decoder heard in the last day.
     pub fn heard(&self) -> usize {
-        self.devices.iter().map(|row| self.messages(row)).sum()
+        self.shown().map(|row| self.messages(row)).sum()
     }
 
     fn day_ago(&self) -> u64 {
         self.axis.now().saturating_sub(HISTORY_S)
     }
 
-    /// The latest `count` messages, the newest first, with when they
-    /// began: of the selected device alone while one is.
+    /// The latest `count` messages of the current decoder, the newest
+    /// first, with when they began: of the selected device alone while one
+    /// is.
     pub fn feed(&self, count: usize) -> Vec<&(u64, Message)> {
         let selected = self.selected();
-        let of_it = |(_, message): &&(u64, Message)| selected.is_none_or(|row| row.holds(message));
+        let of_it = |(_, message): &&(u64, Message)| {
+            message.decoder == self.decoder && selected.is_none_or(|row| row.holds(message))
+        };
         self.feed.iter().rev().filter(of_it).take(count).collect()
     }
 
+    /// How many devices the current decoder heard.
     pub fn known(&self) -> usize {
-        self.devices.len()
+        self.shown().count()
     }
 
     pub fn seconds_per_column(&self) -> u64 {
@@ -394,7 +429,7 @@ impl DecodersView {
 
     pub fn selected(&self) -> Option<&DeviceRow> {
         let selected = self.selected.as_ref()?;
-        self.devices.iter().find(|row| row.device == *selected)
+        self.shown().find(|row| row.device == *selected)
     }
 
     pub fn selected_row(&self) -> Option<usize> {
@@ -421,6 +456,11 @@ impl DecodersView {
 }
 
 impl DeviceRow {
+    /// Which decoder reads it.
+    pub fn decoder(&self) -> Decoder {
+        self.last.decoder
+    }
+
     /// Whether `message` is of this row: of its device, or of one of its
     /// car's tyres.
     pub fn holds(&self, message: &Message) -> bool {
@@ -628,6 +668,9 @@ pub(crate) mod tests {
         Message {
             start: Duration::from_secs_f64(start_s),
             placed: true,
+            // The decoders but rtl_433 name their devices' model as
+            // themselves.
+            decoder: Decoder::named(model).unwrap_or(Decoder::Rtl433),
             device: Device {
                 model: model.into(),
                 channel: None,
@@ -667,26 +710,28 @@ pub(crate) mod tests {
         told(&mut view, message("AIS", "211000001", 500.0, &ship));
         told(&mut view, message("APRS", "N0CALL-9", 995.0, &here));
         told(&mut view, message("Generic-Remote", "23100", 998.0, &[]));
+        // The current decoder's alone; the ship was heard more than 5
+        // minutes ago.
+        for (decoder, label, kind, fresh) in [
+            (Decoder::Adsb, "DEMO1", Kind::Aircraft, true),
+            (Decoder::Ais, "SEA STAR", Kind::Ship, false),
+            (Decoder::Aprs, "N0CALL-9", Kind::Station, true),
+        ] {
+            view.set_decoder(decoder);
+            let (markers, unplaced) = view.markers();
+            let found: Vec<_> = (markers.iter())
+                .map(|marker| (marker.label.as_str(), marker.kind, marker.fresh))
+                .collect();
+            assert_eq!((found, unplaced), (vec![(label, kind, fresh)], 0));
+            assert_eq!(markers[0].place.longitude, 35.01);
+        }
+        told(&mut view, message("APRS", "N0CALL-1", 996.0, &[]));
+        told(&mut view, message("APRS", "N0CALL-2", 990.0, &here));
+        view.move_selection(1);
+        view.move_selection(1);
         let (markers, unplaced) = view.markers();
-        let found: Vec<_> = (markers.iter())
-            .map(|marker| (marker.label.as_str(), marker.kind, marker.fresh))
-            .collect();
-        // The ship was heard more than 5 minutes ago.
-        assert_eq!(
-            found,
-            [
-                ("N0CALL-9", Kind::Station, true),
-                ("DEMO1", Kind::Aircraft, true),
-                ("SEA STAR", Kind::Ship, false),
-            ]
-        );
-        assert_eq!(unplaced, 1);
-        assert_eq!(markers[0].place.longitude, 35.01);
-        view.move_selection(1);
-        view.move_selection(1);
-        let (markers, _) = view.markers();
         let selected: Vec<bool> = markers.iter().map(|marker| marker.selected).collect();
-        assert_eq!(selected, [true, false, false]);
+        assert_eq!((selected, unplaced), (vec![true, false], 1));
     }
 
     #[test]
@@ -729,6 +774,69 @@ pub(crate) mod tests {
         assert_eq!(view.known(), 0);
         told(&mut view, message("Toyota", "d7ee1819", 200.0, &[]));
         assert_eq!((view.known(), view.heard()), (1, 1));
+    }
+
+    /// The models of the rows and the ids of the feed.
+    fn shown(view: &DecodersView) -> (Vec<&str>, Vec<&str>) {
+        let rows = view.rows().into_iter();
+        let feed = view.feed(MAX_FEED).into_iter();
+        (
+            rows.map(|row| row.device.model.as_str()).collect(),
+            feed.map(|(_, message)| message.device.id.as_deref().unwrap_or_default())
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn the_current_decoder_s_devices_and_messages_alone_are_shown() {
+        let mut view = view(200);
+        told(&mut view, message("Toyota", "d7ee1819", 10.0, &[]));
+        told(&mut view, message("AIS", "211000001", 20.0, &[]));
+        told(&mut view, message("AIS", "211000002", 30.0, &[]));
+        assert_eq!(shown(&view), (vec!["Toyota"], vec!["d7ee1819"]));
+        assert_eq!((view.known(), view.heard()), (1, 1));
+        view.move_selection(1);
+        assert!(!view.set_decoder(Decoder::Rtl433));
+        assert!(view.selected().is_some());
+        assert!(view.set_decoder(Decoder::Ais));
+        assert!(view.selected().is_none());
+        let ships = vec!["211000002", "211000001"];
+        assert_eq!(shown(&view), (vec!["AIS", "AIS"], ships));
+        assert_eq!((view.known(), view.heard()), (2, 2));
+        // What another decoder's bridge still tells is held, not shown.
+        told(&mut view, message("Toyota", "d7ee1819", 40.0, &[]));
+        assert_eq!(view.heard(), 2);
+        view.set_decoder(Decoder::Rtl433);
+        assert_eq!((view.known(), view.heard()), (1, 2));
+    }
+
+    #[test]
+    fn erasing_leaves_the_other_decoders_devices() {
+        let mut view = view(200);
+        told(&mut view, message("Toyota", "d7ee1819", 10.0, &[]));
+        told(&mut view, message("AIS", "211000001", 20.0, &[]));
+        view.set_decoder(Decoder::Ais);
+        assert_eq!(view.erase(), 1);
+        assert_eq!((view.known(), view.heard()), (0, 0));
+        // Begun before it: a ship's is let go, a tyre's is not.
+        told(&mut view, message("AIS", "211000001", 150.0, &[]));
+        told(&mut view, message("Toyota", "d7ee1819", 150.0, &[]));
+        assert_eq!(view.known(), 0);
+        view.set_decoder(Decoder::Rtl433);
+        assert_eq!((view.known(), view.heard()), (1, 2));
+    }
+
+    #[test]
+    fn a_busy_decoder_does_not_push_another_s_messages_out_of_the_feed() {
+        let mut view = view(1_000);
+        told(&mut view, message("POCSAG", "2000043", 1.0, &[]));
+        for at in 0..=MAX_FEED {
+            told(&mut view, message("AIS", "211000001", 2.0 + at as f64, &[]));
+        }
+        view.set_decoder(Decoder::Ais);
+        assert_eq!(view.feed(usize::MAX).len(), MAX_FEED);
+        view.set_decoder(Decoder::Pocsag);
+        assert_eq!(view.feed(usize::MAX).len(), 1);
     }
 
     #[test]
@@ -894,6 +1002,7 @@ pub(crate) mod tests {
     #[test]
     fn an_aircraft_s_row_says_what_its_frames_told_apart() {
         let mut view = view(200);
+        view.set_decoder(Decoder::Adsb);
         let frames = [
             (10.0, vec![("flight", "ELY027")]),
             (
@@ -1100,6 +1209,7 @@ pub(crate) mod tests {
         // Its row by its frequency.
         station.device.channel = Some("101.25".into());
         let mut view = view(NOON);
+        view.set_decoder(Decoder::Rds);
         told(&mut view, station);
         assert_eq!(view.rows()[0].name(), "101.25");
     }

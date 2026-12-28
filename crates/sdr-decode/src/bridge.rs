@@ -48,6 +48,23 @@ pub enum Decoder {
 }
 
 impl Decoder {
+    pub const ALL: [Decoder; 6] = [
+        Decoder::Rtl433,
+        Decoder::Adsb,
+        Decoder::Ais,
+        Decoder::Aprs,
+        Decoder::Pocsag,
+        Decoder::Rds,
+    ];
+
+    /// The decoder of a `name`, as its messages are kept.
+    pub fn named(name: &str) -> Option<Decoder> {
+        Decoder::ALL
+            .into_iter()
+            .find(|decoder| decoder.name() == name)
+    }
+
+    /// Its name on the screen, and in the database: never changed.
     pub fn name(self) -> &'static str {
         match self {
             Decoder::Rtl433 => "rtl_433",

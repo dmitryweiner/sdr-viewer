@@ -86,8 +86,8 @@ pub enum Kept {
     /// A decoder read a message: from the decoders' bridge, not the
     /// reader.
     Decoded(sdr_decode::Message),
-    /// The user erased the decoders' messages: delete those kept.
-    EraseDecoded,
+    /// The user erased a decoder's messages: delete those kept.
+    EraseDecoded(sdr_decode::bridge::Decoder),
     /// The session's start was this many milliseconds off by the GPS's
     /// time: move what was kept of it, and time what comes from it put
     /// right.
@@ -312,8 +312,8 @@ pub fn run(
                 Command::EraseMesh => Ok(None),
                 // In order with the bridge's messages: those it handed
                 // the store before go, those after stay.
-                Command::EraseDecoded => {
-                    tell(vec![Kept::EraseDecoded]);
+                Command::EraseDecoded(decoder) => {
+                    tell(vec![Kept::EraseDecoded(decoder)]);
                     Ok(None)
                 }
                 // In order with the events: the store moves what it kept
@@ -1275,11 +1275,12 @@ mod tests {
         let (tx, rx) = sync_channel(1024);
         let (command_tx, command_rx) = channel();
         let (store_tx, store_rx) = channel();
-        command_tx.send(Command::EraseDecoded).unwrap();
+        let ais = sdr_decode::bridge::Decoder::Ais;
+        command_tx.send(Command::EraseDecoded(ais)).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         run(demo(), tx, command_rx, stop, events_to(store_tx));
         let stored: Vec<Kept> = store_rx.iter().flatten().collect();
-        assert_eq!(stored[0], Kept::EraseDecoded);
+        assert_eq!(stored[0], Kept::EraseDecoded(ais));
         // The log's events are not the decoders'.
         assert!(!stored.contains(&Kept::EraseAll));
         assert!(

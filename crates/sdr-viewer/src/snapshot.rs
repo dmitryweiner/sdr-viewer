@@ -18,7 +18,7 @@ use sdr_gps::GpsUpdate;
 use sdr_gps::client::{self as gps_client, Timing};
 use sdr_tui::alerts::AlertsView;
 use sdr_tui::channels::ChannelsView;
-use sdr_tui::decoders::{self, DecodersView};
+use sdr_tui::decoders;
 use sdr_tui::log::{decoded_in, format_duration};
 use sdr_tui::panorama::{self, PanoramaView};
 use sdr_tui::{App, Screen, SourceState, ui};
@@ -122,7 +122,8 @@ pub fn run(
     // The decoders' screen's wall clock, Unix seconds.
     let mut wall = None;
     if let Some(updates) = &decoded {
-        app.decoders = DecodersView::new(decoders::Link::Starting);
+        app.set_frequencies(frequencies);
+        app.begin_decoding(decoders::Link::Starting);
         app.decoders
             .set_utc_offset(chrono::Local::now().offset().local_minus_utc());
         app.decoders.set_stream_start(started);

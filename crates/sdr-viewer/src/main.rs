@@ -42,7 +42,7 @@ use sdr_mesh::update::MeshUpdate;
 use sdr_store::alerts::AlertsFile;
 use sdr_tui::alerts::AlertsView;
 use sdr_tui::channels::ChannelsView;
-use sdr_tui::decoders::{self, DecodersView};
+use sdr_tui::decoders;
 use sdr_tui::log::WallClock;
 use sdr_tui::{App, Command, Screen, SourceState, ui};
 
@@ -135,7 +135,7 @@ fn run(args: &cli::Args) -> Result<ExitCode, String> {
             app
         }
     };
-    app.frequencies = cli::frequencies(args);
+    app.set_frequencies(cli::frequencies(args));
     let reception = match source {
         Some(source) => {
             let files = UserFiles {
@@ -239,7 +239,7 @@ fn interface(
                             let _ = reception.tone.send(());
                         }
                     }
-                    Update::Source(info) => app.source = info,
+                    Update::Source(info) => app.set_source(info),
                     Update::Notice(notice) => app.notice = Some(notice),
                     Update::Done(done) => app.done = Some(done),
                     Update::Picture(event, fragment) => app.on_picture(&event, fragment),
@@ -377,11 +377,10 @@ impl Reception {
         let kept =
             db.map(|path| keep::keep_events(&path, &source.info(), started, updates_tx.clone()));
         // The decoders' screen: earlier runs' messages, kept with the events.
-        app.decoders = if args.no_rtl433 {
-            DecodersView::default()
-        } else {
-            DecodersView::new(decoders::Link::Starting)
-        };
+        app.begin_decoding(match args.no_rtl433 {
+            true => decoders::Link::Off,
+            false => decoders::Link::Starting,
+        });
         app.decoders.set_utc_offset(utc_offset_s);
         app.decoders.set_stream_start(started);
         let (store_tx, writer, judge) = match kept.transpose()? {

@@ -83,6 +83,7 @@ mod tests {
         Message {
             start: Duration::from_millis(start_ms),
             placed: true,
+            decoder: crate::bridge::Decoder::Rtl433,
             device: Device {
                 model: "Generic-Remote".into(),
                 channel: None,

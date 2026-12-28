@@ -16,6 +16,7 @@ use serde_json::{Map, Value};
 use sdr_core::{Iq, SourceInfo, SpectrumFrame};
 use sdr_dsp::analyzer::{Analyzer, AnalyzerConfig};
 
+use crate::bridge::Decoder;
 use crate::{Device, Message, rtl433};
 
 /// The program, found on the `PATH`.
@@ -330,7 +331,10 @@ impl Visit {
             }
         }
         said.insert("freq".into(), Value::from(freq_hz / 1e6));
-        rtl433::parse(&Value::Object(said).to_string()).map(|(_, message)| message)
+        rtl433::parse(&Value::Object(said).to_string()).map(|(_, message)| Message {
+            decoder: Decoder::Rds,
+            ..message
+        })
     }
 }
 
@@ -595,6 +599,7 @@ mod tests {
         );
         let message = visit.message(101.3e6).unwrap();
         assert_eq!(message.device.model, "RDS");
+        assert_eq!(message.decoder, Decoder::Rds);
         assert_eq!(message.device.channel.as_deref(), Some("101.3"));
         assert_eq!(message.device.id.as_deref(), Some("42E7"));
         assert_eq!(field(&message, "ps"), Some("REKA X"));

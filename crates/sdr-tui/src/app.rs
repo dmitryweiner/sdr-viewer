@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use sdr_core::units::{format_hz, parse_hz};
 use sdr_core::{GainChange, SourceInfo, SpectrumFrame};
-use sdr_decode::bridge::{DecoderUpdate, Frequencies};
+use sdr_decode::bridge::{Decoder, DecoderUpdate, Frequencies, decoder_of};
 use sdr_decode::listen::{Listen, Mode};
 use sdr_decode::window;
 use sdr_detect::alert::DEFAULT_MIN_ABOVE_DB;
@@ -154,9 +154,9 @@ pub enum Command {
     EraseEvents,
     /// Forget what the mesh told, in the database: the nodes were erased.
     EraseMesh,
-    /// Forget the decoders' messages, in the database: the devices were
+    /// Forget this decoder's messages, in the database: its devices were
     /// erased.
-    EraseDecoded,
+    EraseDecoded(Decoder),
     /// Hold the events going on against this rule too: one of the
     /// alerts file's, at the start, or one made with `!`.
     AddRule(Rule),
@@ -224,7 +224,7 @@ pub struct App {
     clock: Option<i64>,
     /// The region's frequencies of the decoders: where `[` and `]` on
     /// screen 8 tune to.
-    pub frequencies: Frequencies,
+    frequencies: Frequencies,
 }
 
 /// The channel listened to: where the spectrum's cursor was put, or where
@@ -259,7 +259,7 @@ const NOT_JUDGED: &str = "nothing is judged new without the event database (--db
 
 impl App {
     pub fn new(source: SourceInfo) -> Self {
-        App {
+        let mut app = App {
             screen: Screen::Spectrum,
             help: false,
             quit: false,
@@ -284,7 +284,15 @@ impl App {
             clock: None,
             frequencies: Frequencies::default(),
             source,
-        }
+        };
+        app.follow_band();
+        app
+    }
+
+    /// The decoders' screen of a run that begins, empty.
+    pub fn begin_decoding(&mut self, link: decoders::Link) {
+        self.decoders = DecodersView::new(link);
+        self.follow_band();
     }
 
     /// What is listened to, if anything is.
@@ -296,6 +304,29 @@ impl App {
     pub fn on_hops(&mut self, hops: Vec<sdr_core::Hop>) {
         for hop in &hops {
             self.panorama.on_hop(hop);
+        }
+    }
+
+    /// The source as it is now: after a retune, or a new gain.
+    pub fn set_source(&mut self, source: SourceInfo) {
+        self.source = source;
+        self.follow_band();
+    }
+
+    /// The region's frequencies of the decoders.
+    pub fn set_frequencies(&mut self, frequencies: Frequencies) {
+        self.frequencies = frequencies;
+        self.follow_band();
+    }
+
+    /// The decoders' screen shows the band's decoder's devices. What was
+    /// asked about another's is not to be answered for these.
+    fn follow_band(&mut self) {
+        let (center_hz, rate) = (self.source.center_hz, self.source.sample_rate);
+        let changed = (self.decoders).set_decoder(decoder_of(center_hz, rate, &self.frequencies));
+        if changed && matches!(self.armed, Some((Screen::Decoders, _))) {
+            self.armed = None;
+            self.notice = None;
         }
     }
 
@@ -560,7 +591,10 @@ impl App {
             KeyCode::Char(']') => self.tune_to_stop(true),
             // Not to be undone: asked twice.
             KeyCode::Char('X') => match (self.decoders.known(), self.decoders.heard()) {
-                (0, _) => self.notice = Some("nothing decoded: nothing to erase".into()),
+                (0, _) => {
+                    let decoder = self.decoders.decoder().name();
+                    self.notice = Some(format!("nothing decoded by {decoder}: nothing to erase"));
+                }
                 (known, heard) => {
                     self.armed = Some((Screen::Decoders, 'X'));
                     let (devices, their) = match known {
@@ -573,7 +607,8 @@ impl App {
                         ""
                     };
                     self.notice = Some(format!(
-                        "X again erases the {devices} and {their} {heard} message{}{kept}; what comes after is caught afresh",
+                        "X again erases the {devices} of {} and {their} {heard} message{}{kept}; what comes after is caught afresh",
+                        self.decoders.decoder().name(),
                         if heard == 1 { "" } else { "s" }
                     ));
                 }
@@ -981,10 +1016,12 @@ impl App {
             }
             Screen::Decoders => {
                 let gone = self.decoders.erase();
-                self.commands.push(Command::EraseDecoded);
+                let decoder = self.decoders.decoder();
+                self.commands.push(Command::EraseDecoded(decoder));
                 self.done = Some(format!(
-                    "{gone} device{} erased; caught afresh from now",
-                    if gone == 1 { "" } else { "s" }
+                    "{gone} device{} of {} erased; caught afresh from now",
+                    if gone == 1 { "" } else { "s" },
+                    decoder.name()
                 ));
             }
             Screen::Mesh => {
@@ -1572,14 +1609,14 @@ mod tests {
     }
 
     #[test]
-    fn x_twice_on_the_decoders_erases_every_device() {
+    fn x_twice_on_the_decoders_erases_the_current_decoder_s_devices() {
         use sdr_decode::bridge::DecoderUpdate;
         let mut app = app();
         app.screen = Screen::Decoders;
         press(&mut app, KeyCode::Char('X'));
         assert_eq!(
             app.notice.as_deref(),
-            Some("nothing decoded: nothing to erase")
+            Some("nothing decoded by rtl_433: nothing to erase")
         );
         app.decoders = crate::decoders::tests::view(200);
         for (id, start_s) in [("3821", 10.0), ("3821", 70.0), ("d7ee1819", 20.0)] {
@@ -1590,16 +1627,16 @@ mod tests {
         assert_eq!(
             app.notice.as_deref(),
             Some(
-                "X again erases the 2 devices and their 3 messages; what comes after is caught afresh"
+                "X again erases the 2 devices of rtl_433 and their 3 messages; what comes after is caught afresh"
             )
         );
         assert!(app.commands.is_empty());
         press(&mut app, KeyCode::Char('X'));
         assert_eq!(app.decoders.known(), 0);
-        assert_eq!(app.commands, [Command::EraseDecoded]);
+        assert_eq!(app.commands, [Command::EraseDecoded(Decoder::Rtl433)]);
         assert_eq!(
             app.done.as_deref(),
-            Some("2 devices erased; caught afresh from now")
+            Some("2 devices of rtl_433 erased; caught afresh from now")
         );
         // With a database it says so; another key disarms it.
         let message = crate::decoders::tests::message("Acurite-Tower", "3821", 200.0, &[]);
@@ -1609,12 +1646,61 @@ mod tests {
         assert_eq!(
             app.notice.as_deref(),
             Some(
-                "X again erases the 1 device and its 1 message, in the database too; what comes after is caught afresh"
+                "X again erases the 1 device of rtl_433 and its 1 message, in the database too; what comes after is caught afresh"
             )
         );
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Char('X'));
         assert_eq!(app.decoders.known(), 1);
+    }
+
+    #[test]
+    fn screen_8_shows_the_band_s_decoder_and_a_retune_takes_the_question_back() {
+        use crate::decoders::tests::message;
+        use sdr_decode::bridge::DecoderUpdate;
+        let mut app = app();
+        app.screen = Screen::Decoders;
+        app.decoders = crate::decoders::tests::view(200);
+        for model in ["Toyota", "AIS"] {
+            app.on_decoder(DecoderUpdate::Message(message(model, "1", 10.0, &[])));
+        }
+        let tuned = |app: &mut App, center_hz: f64| {
+            let source = SourceInfo {
+                center_hz,
+                sample_rate: 2_400_000,
+                ..app.source.clone()
+            };
+            app.set_source(source);
+        };
+        tuned(&mut app, 162e6);
+        assert_eq!(app.decoders.decoder(), Decoder::Ais);
+        press(&mut app, KeyCode::Char('X'));
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|asked| asked.contains("of AIS"))
+        );
+        // The band asked for before comes between the two presses: the
+        // tyre's rows are in sight now, and it was not asked about them.
+        tuned(&mut app, 433.92e6);
+        assert_eq!(
+            (app.decoders.decoder(), &app.notice),
+            (Decoder::Rtl433, &None)
+        );
+        press(&mut app, KeyCode::Char('X'));
+        assert_eq!(app.decoders.known(), 1);
+        assert!(app.commands.is_empty());
+        press(&mut app, KeyCode::Char('X'));
+        assert_eq!(app.commands, [Command::EraseDecoded(Decoder::Rtl433)]);
+        tuned(&mut app, 162e6);
+        assert_eq!(app.decoders.known(), 1);
+        // A channel the user names is that decoder's.
+        app.set_frequencies(Frequencies {
+            aprs_hz: 144.39e6,
+            ..Frequencies::default()
+        });
+        tuned(&mut app, 144.69e6);
+        assert_eq!(app.decoders.decoder(), Decoder::Aprs);
     }
 
     #[test]
@@ -2423,6 +2509,7 @@ mod tests {
             let message = message("APRS", id, start_s, &fields);
             app.decoders.on_update(DecoderUpdate::Message(message));
         }
+        app.decoders.set_decoder(Decoder::Aprs);
         press(&mut app, KeyCode::Char('v'));
         // Drawn once, as the screen does.
         let marker = Marker {

@@ -90,7 +90,7 @@ const DECODER_KEYS: [(&str, &str); 6] = [
         "+, -",
         "less, more time to a column; on the map, closer, further",
     ),
-    ("X, X", "erase every device: catch afresh from now"),
+    ("X, X", "erase these devices: catch afresh from now"),
 ];
 
 const PANORAMA_KEYS: [(&str, &str); 5] = [
@@ -727,7 +727,7 @@ mod tests {
             assert_eq!(has("shorter, longer delays"), screen == Screen::Periodicity);
             assert_eq!(has("sort by time"), screen == Screen::Log);
             assert_eq!(has("select a device"), screen == Screen::Decoders);
-            assert_eq!(has("erase every device"), screen == Screen::Decoders);
+            assert_eq!(has("erase these devices"), screen == Screen::Decoders);
             let decode = matches!(
                 screen,
                 Screen::Spectrum | Screen::Density | Screen::Channels
@@ -1547,6 +1547,8 @@ mod tests {
                     anything urgent and the caretaker for the rest";
         let page = message("POCSAG", "2000043", 3_550.0, &[("message", text)]);
         app.decoders.on_update(DecoderUpdate::Message(page));
+        app.decoders
+            .set_decoder(sdr_decode::bridge::Decoder::Pocsag);
         let shown = render(&app, 80, 24);
         let screen: String = (shown.backend().buffer().content.chunks(80))
             .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
@@ -1575,6 +1577,7 @@ mod tests {
         ];
         let ship = message("AIS", "636021575", 150.0, &fields);
         app.decoders.on_update(DecoderUpdate::Message(ship));
+        app.decoders.set_decoder(sdr_decode::bridge::Decoder::Ais);
         let row = |app: &App| {
             let text = render_text(app, 160, 24);
             let row = text.lines().find(|line| line.starts_with("AIS ")).unwrap();
@@ -1728,26 +1731,29 @@ mod tests {
         use crate::decoders::tests::message;
         use sdr_decode::bridge::DecoderUpdate;
         let mut app = decoders_app();
-        for (model, id, name, latitude, longitude) in [
-            ("ADS-B", "738de0", ("flight", "DEMO1"), "48.95", "2.45"),
-            (
-                "AIS",
-                "211000001",
-                ("shipname", "SEA STAR"),
-                "49.60",
-                "0.05",
-            ),
+        for (id, name, latitude, longitude) in [
+            ("738de0", "DEMO1", "48.95", "2.45"),
+            ("738de1", "DEMO2", "49.60", "0.05"),
         ] {
-            let fields = [("latitude", latitude), ("longitude", longitude), name];
-            let message = message(model, id, 3_590.0, &fields);
+            let fields = [
+                ("latitude", latitude),
+                ("longitude", longitude),
+                ("flight", name),
+            ];
+            let message = message("ADS-B", id, 3_590.0, &fields);
             app.decoders.on_update(DecoderUpdate::Message(message));
         }
+        for id in ["738de2", "738de3", "738de4"] {
+            let message = message("ADS-B", id, 3_580.0, &[("altitude_ft", "35000")]);
+            app.decoders.on_update(DecoderUpdate::Message(message));
+        }
+        app.decoders.set_decoder(sdr_decode::bridge::Decoder::Adsb);
         press_key(&mut app, 'v');
         let text = render_text(&app, 80, 24);
         // A source's name is a cell right of it: the map shows between.
         for shown in [
             "▲▀DEMO1",
-            "◆▀SEA STAR",
+            "▲▀DEMO2",
             "·Rouen",
             "50 km",
             "3 more tell no position",
@@ -1763,7 +1769,7 @@ mod tests {
         assert_eq!(app.decoders.seconds_per_column(), 60);
         insta::assert_snapshot!(render(&app, 80, 24).backend());
         press_key(&mut app, 'v');
-        assert!(render_text(&app, 80, 24).contains("Acurite-Tower"));
+        assert!(render_text(&app, 80, 24).contains("738de4"));
     }
 
     #[test]

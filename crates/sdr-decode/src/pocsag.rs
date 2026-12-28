@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 
 use sdr_core::Iq;
 
+use crate::bridge::Decoder;
 use crate::fm::Fm;
 use crate::{Message, rtl433};
 
@@ -171,7 +172,10 @@ pub fn parse(line: &str, freq_hz: f64) -> Option<Message> {
     said.insert("function".into(), Value::from(function));
     said.insert("baud".into(), Value::from(baud));
     said.insert("freq".into(), Value::from(freq_hz / 1e6));
-    rtl433::parse(&Value::Object(said).to_string()).map(|(_, message)| message)
+    rtl433::parse(&Value::Object(said).to_string()).map(|(_, message)| Message {
+        decoder: Decoder::Pocsag,
+        ..message
+    })
 }
 
 /// A page's text without the fill multimon-ng shows: the separator
@@ -221,6 +225,7 @@ mod tests {
             "POCSAG1200: Address: 2000043  Function: 1  Alpha:   test page 12<EOT><NUL><NUL>";
         let page = parse(line, FREQ_HZ).unwrap();
         assert_eq!(page.device.model, "POCSAG");
+        assert_eq!(page.decoder, Decoder::Pocsag);
         assert_eq!(page.device.id.as_deref(), Some("2000043"));
         assert_eq!(field(&page, "message"), Some("test page 12"));
         assert_eq!(field(&page, "function"), Some("1"));
