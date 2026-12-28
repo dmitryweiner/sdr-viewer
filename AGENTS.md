@@ -1526,7 +1526,7 @@ measure on the device, the Mac's numbers do not scale.
   two seconds, it was asked about once or twice, behind dozens of its own
   harmonics. Record the real thing (a minute with `rtl_sdr` while the user
   speaks) and judge every second of it before changing a threshold: two of
-  its nine transmissions had no word in them.
+  its eight transmissions had no word in them.
 - **An overloaded receiver makes harmonics in the band**: a signal at
   offset f is seen at −3f, 5f, −7f…, the third 16 dB below, and it speaks
   as the signal does. While samples clip only the strongest is judged.

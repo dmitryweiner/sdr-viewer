@@ -194,7 +194,7 @@ What the user's Mac has (its `events.db`, 2026-12-27 and 28, and its
 Their trial of PR #87: 445.962 MHz was received, 0.9 to 2.2 s at a time, and
 had no row. A minute of it recorded with them, every second judged:
 
-- A second with a word in it is told FM, always; two of the nine
+- A second with a word in it is told FM, always; two of the eight
   transmissions had none and are carriers, rightly.
 - The seconds at a transmission's edges were told AM, noise beside the
   signal taken for the voice's coming and going: only the time the signal is
