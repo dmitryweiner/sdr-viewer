@@ -4,9 +4,8 @@ The users' ask (2026-12-28): screen 2 makes too many channels and people do
 not know what to do with them. This is the third step of
 [2026-12-28-listening-and-channels.md](2026-12-28-listening-and-channels.md)
 (the first two, USB/LSB/CW and "Auto", are in `v1.1.0`), planned on its own.
-**Nothing of it is built. To begin: ask the user the open questions below,
-write the answers in as decisions, then the steps, each a branch from
-`main` and a pull request.**
+Begun the same day: every question is decided (below), the steps are each a
+branch from `main` and a pull request.
 
 ## Decided by the user (2026-12-28)
 
@@ -73,38 +72,44 @@ What the user's Mac has (its `events.db`, 2026-12-27 and 28, and its
   what `X` lets go (AGENTS.md, "Invariants"). The strip's `Change::Made`
   goes to the saver as soon as a channel is made.
 
-## Open: to ask the user first
+## Decided by the user when it began (2026-12-28)
 
-1. **After a restart**: are the channels told in earlier runs shown at once,
-   or only when heard and told again in this run? Proposed: at once, in the
-   band received; the file keeps the modulation (`mode = "NFM"`), and the
-   app writes that key into a table of its own making when it tells an old
-   unnamed channel. That is one more way the app changes the file.
-2. **Screen 3**: which channels does it walk through? Proposed: every
-   channel of the band, the hidden ones too — its sense is sensors and
-   remotes; a channel selected there that screen 2 hides is shown on screen
-   2 while it is selected.
-3. **`n` (only what is new)**: with the hidden ones or without? Proposed:
-   with them, marked by their kind; an unknown signal that is new is what
-   the novelty detector is for.
-4. **The FM band**: the stations as rows, one each, or nothing (screen 8
-   lists those with RDS by name)? Proposed: a row a station, found as the
-   RDS tour finds them.
-5. **What a listed channel's row tells**: the modulation as a word before
-   the bar is certain. Is "how to hear it" wanted in the header too
-   ("`l` listens")? Proposed: yes, that was the users' question.
+5. **After a restart the channels told in earlier runs are shown at once**,
+   in the band received: the file keeps the modulation (`mode = "NFM"`), and
+   the app writes that key into a table of its own making when it tells an
+   old unnamed channel — one more way it changes the file. Not taken: only
+   what is told again in this run.
+6. **Screen 3 walks through every channel of the band**, the hidden ones
+   too: its sense is sensors and remotes. A channel selected there that
+   screen 2 hides is shown on screen 2 while it is selected. Not taken: only
+   those with a period; only what screen 2 shows.
+7. **`n` is with the hidden ones**, marked by their kind, and "N with new"
+   counts them: an unknown signal that is new is what the novelty detector
+   is for. Not taken: only what can be heard.
+8. **The FM band: a row a station**, found by the spectrum as the RDS tour
+   finds them; the pieces the detector breaks a station into are no rows.
+   **The station's RDS name on its row once received**, for as long as the
+   app runs; the file gets the frequency and `mode = "WFM"`, no name. Not
+   taken: nothing in the FM band; the frequency alone.
+9. **`X` twice lets go of this band's channels alone**, shown and hidden,
+   and its question counts both: what is erased is what the screen tells of.
+   Not taken: the whole file, as before.
+10. **A hidden channel is always shown when a narrow alert rule watches
+    it** (made with `!`, or written for it: `App::rules_at`'s narrow ones);
+    a rule over a whole band shows none, or every row would be back. Not
+    taken: any rule; none.
+11. **The header says "`l` listens"**, the first to go on a narrow terminal.
 
 ## Proposed by the agent, for the user to change
 
 - `a` shows the hidden channels and hides them again, as on the pulse; the
   header: `5 channels · 3 data, 63 not told (a)`.
-- Always shown, in their band: a channel the user named, and one an alert
-  watches — the user has chosen them. `hide = true` hides as before.
+- Always shown, in its band: a channel the user named. `hide = true` hides
+  as before.
 - A modulation once told stays; another takes its place after two judgements
   that agree. A carrier — a voice's pause — changes nothing.
 - `l` tunes the receiver only when the band does not hold the channel whole;
   the mode told is where "Auto" starts, and it judges on.
-- `X` twice lets go of the hidden ones too, and its question counts them.
 - Without the ring (`--iq-buffer 0`) nothing can be told: the strip shows
   every channel of the band and says why.
 
@@ -134,8 +139,8 @@ What the user's Mac has (its `events.db`, 2026-12-27 and 28, and its
   change in a run" is to be written anew.
 - **The file** (`sdr_store::channels`): `mode` read and written; a mode set
   on a table of the app's own, byte for byte otherwise, as `set_record` does
-  for the alerts (question 1).
-- **Broadcast FM** (question 4): by the spectrum's stations, not by `tell`.
+  for the alerts (decision 5).
+- **Broadcast FM** (decision 8): by the spectrum's stations, not by `tell`.
 
 ## Steps
 
@@ -145,7 +150,7 @@ What the user's Mac has (its `events.db`, 2026-12-27 and 28, and its
       of 430–440 MHz are: the rest of the plan rests on it.
 - [ ] **2. The list**: the band, the kinds, `a`, the header, the places given
       up, the file.
-- [ ] **3. `l` on screen 2**, and screens 3 and `n` as the user decides.
+- [ ] **3. `l` on screen 2**, and screens 3 and `n` (decisions 6, 7).
 - [ ] README ("The channel strip"), its screenshot
       (`scripts/screenshots.sh main`), the help, AGENTS.md, the plan's
       section 12.
