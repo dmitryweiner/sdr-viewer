@@ -42,12 +42,13 @@ what a person would miss: the spectrum and waterfall, the channels' \
 occupancy over time, periodicity, a log of every signal kept in a \
 database, what is new at this time of day, a panorama wider than the \
 receiver's band, alerts and recordings. It decodes ISM devices, ADS-B, \
-AIS, APRS, pagers and RDS (through rtl_433, AIS-catcher, direwolf, \
-multimon-ng and redsea when installed), listens to a channel, shows a \
+AIS, APRS, pagers, RDS, radiosondes, ACARS and VDL Mode 2 (through \
+rtl_433, AIS-catcher, direwolf, multimon-ng, redsea, rs41mod, acarsdec \
+and dumpvdl2 when installed), listens to a channel, shows a \
 Meshtastic node's traffic and its position from gpsd. Without a receiver \
 it plays IQ recordings or its own signal generator."""
 recommends = "alsa-utils | sox, rtl-433, direwolf, multimon-ng"
-suggests = "gpsd, redsea, ais-catcher, meshtasticd"
+suggests = "gpsd, redsea, ais-catcher, acarsdec, dumpvdl2, meshtasticd"
 assets = [
     ["target/release/sdr-viewer", "usr/bin/", "755"],
     ["deb/60-sdr-viewer.rules", "usr/lib/udev/rules.d/", "644"],

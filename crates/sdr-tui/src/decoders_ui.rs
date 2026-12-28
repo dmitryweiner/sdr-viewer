@@ -217,7 +217,7 @@ fn empty_text(link: &Link) -> String {
                 to the APRS channel (--aprs, 144.8 MHz), direwolf hears APRS; to the pager's \
                 channel (--pocsag, 166.35 MHz), multimon-ng hears its pages; to the radiosonde's \
                 (--sonde, 405.3 MHz), rs41mod hears it; to 131.550 MHz, acarsdec hears \
-                airliners' messages; to 87.5–108 MHz, \
+                airliners' messages, to 136.975 MHz dumpvdl2; to 87.5–108 MHz, \
                 redsea hears the stations' RDS.";
     match link {
         Link::Off => format!("rtl_433 is off: started with --no-rtl433. {adsb}"),
@@ -255,6 +255,13 @@ fn empty_text(link: &Link) -> String {
              network's channel is local, and the panorama (7) shows what comes and goes.",
             format_hz(*center_hz)
         ),
+        Link::Listening {
+            decoder: Decoder::Vdl2,
+            ..
+        } => "No aircraft heard yet. dumpvdl2 hears VDL Mode 2 from 136.650 to 136.975 MHz: \
+              an airliner in sight of the antenna sends every minute or so, a ground \
+              station near by every two."
+            .into(),
         Link::Listening {
             decoder: Decoder::Acars,
             ..

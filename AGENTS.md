@@ -49,7 +49,13 @@ installing one on the device changes the system there
 DVB driver too): ask first.
 POCSAG (PR #58) wants
 `--center 166.35M --gain 30` (21 pages in 30 minutes to some seven
-addresses on 2026-12-06). RDS (PR #57) wants `--gain 1` in Haifa. `rtl_433` is installed on the
+addresses on 2026-12-06). RDS (PR #57) wants `--gain 1` in Haifa. **Being
+built** (2026-12-28, the user's word;
+[plans/2026-12-27-more-decoders.md](plans/2026-12-27-more-decoders.md)):
+screen 8 by the band's decoder (PR #74), radiosondes (#75), ACARS (#76) and
+VDL Mode 2, each on the one before; checked on the generator and on others'
+recordings, not on the air: a better antenna is coming. Their cost on the
+CM4 is not measured. `rtl_433` is installed on the
 device (25.02) and on the Mac (25.12); AIS-catcher on the device (0.70,
 its `.deb`) and on the Mac (built from source in
 `~/.local/src/AIS-catcher`, the binary in `~/.local/bin`, linked from
@@ -124,7 +130,9 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   166.35M`); with the radiosonde's (`--sonde FREQ`, 405.3M by default)
   rs41mod (the generator's `SDR00001`, a frame a second: `--center
   405.6M`); with 131.550 MHz in the band acarsdec ACARS (the generator's
-  `N738DE` at 131.725 MHz every 10 s from 2 s: `--center 130.94M`); at
+  `N738DE` at 131.725 MHz every 10 s from 2 s: `--center 130.94M`), with
+  136.650–136.975 MHz dumpvdl2 VDL Mode 2 (its `738de0` at 136.975 MHz
+  every 5 s from 1 s: `--center 137.1M`); at
   `--center 1090M` the app's own ADS-B. `--snapshot 160x45
   --screen 8 --secs 12` waits for it and lists what it decoded (the
   generator's remote: at 3.5 and 10.5 s).
@@ -134,7 +142,8 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   `testdata/ais162.cu8` through AIS-catcher, four ships, the
   generator's APRS station through direwolf, its two broadcast
   stations through redsea, its pager through multimon-ng, and its
-  radiosonde through rs41mod, its ACARS aircraft through acarsdec; `cargo test -p sdr-core -- --ignored
+  radiosonde through rs41mod, its ACARS aircraft through acarsdec
+  and its VDL2 one through dumpvdl2; `cargo test -p sdr-core -- --ignored
   live_` — the generator's RDS bits through `redsea -i bits`;
   `cargo test --release -p sdr-decode -- --ignored --nocapture bench_` —
   the bridge's cost a sample (`cat` in place of `rtl_433`), and the
@@ -220,7 +229,7 @@ the SigMF test did, and the raise to 0.1.1 broke it.
   the `PATH`. In the zip. No `pwsh` on the Mac: CI's jobs run it.
 - `scripts/version.sh` — the version of a package of this commit, for
   both of them.
-- `scripts/decoders.sh [--prefix DIR] [redsea|multimon-ng|AIS-catcher|rs41mod|acarsdec]…`
+- `scripts/decoders.sh [--prefix DIR] [redsea|multimon-ng|AIS-catcher|rs41mod|acarsdec|dumpvdl2]…`
   — builds the decoders Homebrew does not have, at commits pinned in it,
   into `~/.local/bin`; 30 s on this Mac. In the Mac's archive too, so it
   uses nothing else of the repository, and in the `.deb`
@@ -581,7 +590,10 @@ a crate is added in the phase that needs it):
   `Sonde` — header, two Reed-Solomon words, blocks with their CRC, proved on a
   frame heard — and `sound`, a frame a second), `acars` (the generator's ACARS
   `Block`: `bytes` with parity and CRC, `sound`, MSK; sent as a `Baseband`, a
-  carrier whose level and phase are given), `file` (raw IQ
+  carrier whose level and phase are given), `vdl2` (the generator's VDL Mode 2:
+  `baseband` of an ACARS block in an AVLC frame, stuffed, checked,
+  scrambled, D8PSK), `reed_solomon` (`Code::check`, the sonde's and
+  VDL2's), `file` (raw IQ
   formats, looping), `pace` (real-time playback, `Clock` trait), `platform` (`System`: Mac or
   Linux, `here()`), `rate`
   (`RateMeter`), `units` (parse/format Hz), `bands` (`band_at`: the name of the band a
@@ -595,7 +607,8 @@ a crate is added in the phase that needs it):
   factor of up to 4, each sum in eight lanes; `exactly` a decimation
   asked for (AIS-catcher's 96 kS/s, direwolf's and the pager's 24 kS/s,
   redsea's 171.4); `decimation_for` a width,
-  `decimation_to` and `to_rate` a least rate), `analyzer`: Hann window, FFT, power averaged over a number
+  `decimation_to` and `to_rate` a least rate), `resample` (`Resampler`: a
+  rate by a ratio, a windowed sinc in polyphase rows), `analyzer`: Hann window, FFT, power averaged over a number
   of blocks into one `SpectrumFrame` (2048 bins); `average`:
   `FrameAverager`, fast frames into slow ones (`clear`); the analyser's
   `skip` moves the time of the frames after samples not analysed; `period`:
@@ -766,7 +779,11 @@ a crate is added in the phase that needs it):
   `Downconverter`, every of `CHANNELS` it holds, `-i ""` so that it does not
   tell the machine's name; `parse`, `told`, the fields of `Parts`; `Loudest`:
   a near aircraft is read on several channels in the same moment, so a
-  message is told `SETTLES` after the last copy, on the loudest's), `listen` (the
+  message is told `SETTLES` after the last copy, on the loudest's), `vdl2`
+  (`hears`: the channels in the band at a multiple of 600 kS/s; narrowed to
+  that, then `resampler` to dumpvdl2's 420 kS/s; `args`; `parse`: a JSON
+  line a frame, told when it is ACARS, a controller's message or a link's
+  with something of the aircraft or the station), `listen` (the
   sound listened to: `Mode` — NFM, AM, WFM; `of` a frequency's band,
   `next`, `width_hz`, `squelched` — `Listen`, a channel and its mode
   (`band`, `heard_in` a band whole); `Listener`: the channel narrowed
@@ -1089,7 +1106,7 @@ a crate is added in the phase that needs it):
   holding 144.800 MHz, direwolf; holding the pager's channel
   (`--pocsag`, 166.35 MHz), multimon-ng; holding the radiosonde's
   (`--sonde`, 405.3 MHz), rs41mod; holding 131.550 MHz, acarsdec, which
-  is given the band as it is; centred in 87.5–108 MHz, redsea, a
+  is given the band as it is; holding 136.650–136.975 MHz, dumpvdl2; centred in 87.5–108 MHz, redsea, a
   process of its own for each station's visit, the stations in turn as
   the bridge's own spectrum of the band shows them (`rds::Tour`), the
   band looked at again after each round, no station heard meanwhile

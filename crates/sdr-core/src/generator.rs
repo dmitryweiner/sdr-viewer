@@ -7,7 +7,7 @@ use num_complex::Complex64;
 
 use crate::rng::SplitMix64;
 use crate::source::{Iq, Source, SourceError, SourceInfo};
-use crate::{acars, pocsag, rds, rs41};
+use crate::{acars, pocsag, rds, rs41, vdl2};
 
 /// A carrier at an absolute frequency, optionally switched on and off.
 #[derive(Debug, Clone, PartialEq)]
@@ -171,6 +171,33 @@ impl Baseband {
         }
     }
 }
+
+impl Baseband {
+    /// The demo's aircraft on a VDL Mode 2 channel: `DEMO_VDL2`.
+    pub fn vdl2_demo(freq_hz: f64, level_dbfs: f32, first_s: f64, period_s: f64) -> Self {
+        let (aircraft, ground, block) = DEMO_VDL2;
+        Baseband {
+            freq_hz,
+            level_dbfs,
+            first_s,
+            period_s,
+            samples: vdl2::baseband(aircraft, ground, &block),
+            sample_rate: vdl2::SAMPLE_RATE,
+        }
+    }
+}
+
+/// The demo's aircraft on VDL Mode 2, the ground station it speaks to, and
+/// what it tells: by ACARS too, as most of what goes there is.
+pub const DEMO_VDL2: (vdl2::Station, vdl2::Station, acars::Block) = (
+    vdl2::Station::Aircraft(0x738DE0),
+    vdl2::Station::Ground(0x104DE0),
+    acars::Block {
+        number: "M02A",
+        text: "SDR-VIEWER DEMO: GATE 7 PLEASE",
+        ..DEMO_ACARS
+    },
+);
 
 /// What the demo's aircraft tells by ACARS.
 pub const DEMO_ACARS: acars::Block = acars::Block {
@@ -354,7 +381,8 @@ impl GeneratorConfig {
     /// to 1090 MHz, an aircraft; tuned to 144.8 MHz, an APRS station
     /// beaconing every 10 s; tuned to 166.35 MHz, a pager paged every
     /// 10 s from 1.5 s; tuned to 405.3 MHz, a radiosonde; tuned to
-    /// 131.725 MHz, an aircraft's ACARS every 10 s from 2 s; tuned to 100 MHz, two broadcast stations sending
+    /// 131.725 MHz, an aircraft's ACARS every 10 s from 2 s; tuned to
+    /// 136.975 MHz, one's VDL Mode 2 every 5 s from 1 s; tuned to 100 MHz, two broadcast stations sending
     /// RDS.
     pub fn demo() -> Self {
         GeneratorConfig {
@@ -393,7 +421,10 @@ impl GeneratorConfig {
                     .map(|((freq_hz, _), mpx)| Fm::rds(*freq_hz, -30.0, mpx.clone())),
             )
             .collect(),
-            baseband: vec![Baseband::acars_demo(131.725e6, -40.0, 2.0, 10.0)],
+            baseband: vec![
+                Baseband::acars_demo(131.725e6, -40.0, 2.0, 10.0),
+                Baseband::vdl2_demo(136.975e6, -40.0, 1.0, 5.0),
+            ],
             seed: 1,
         }
     }

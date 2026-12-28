@@ -5,6 +5,8 @@
 //! sent its lowest bit first. The layout is as rs41mod of
 //! github.com/rs1729/RS reads it.
 
+use crate::reed_solomon::Code;
+
 /// The bit rate.
 pub const BAUD: u32 = 4_800;
 
@@ -58,50 +60,23 @@ fn crc16(bytes: &[u8]) -> u16 {
     })
 }
 
-/// A product in GF(256) by x^8 + x^4 + x^3 + x^2 + 1.
-fn product(a: u8, b: u8) -> u8 {
-    let (mut a, mut product) = (a, 0);
-    for bit in 0..8 {
-        if b & (1 << bit) != 0 {
-            product ^= a;
-        }
-        a = (a << 1) ^ if a & 0x80 != 0 { 0x1D } else { 0 };
-    }
-    product
-}
-
-/// The Reed-Solomon check of `data`, the lowest power first: what is left
-/// of it, `CHECK_LEN` powers up, by the product of (x - 2^i).
-fn check(data: &[u8]) -> [u8; CHECK_LEN] {
-    let mut generator = [0; CHECK_LEN + 1];
-    generator[0] = 1;
-    let mut root = 1;
-    for _ in 0..CHECK_LEN {
-        for power in (0..=CHECK_LEN).rev() {
-            let lower = if power > 0 { generator[power - 1] } else { 0 };
-            generator[power] = lower ^ product(generator[power], root);
-        }
-        root = product(root, 2);
-    }
-    let mut rest = [0; CHECK_LEN];
-    for &byte in data.iter().rev() {
-        let lead = byte ^ rest[CHECK_LEN - 1];
-        rest.rotate_right(1);
-        rest[0] = 0;
-        for (rest, &factor) in rest.iter_mut().zip(&generator) {
-            *rest ^= product(lead, factor);
-        }
-    }
-    rest
-}
+/// The check of the two words of a frame.
+const CODE: Code = Code {
+    field: 0x1D,
+    first_root: 0,
+    roots: CHECK_LEN,
+};
 
 /// Writes the check of a frame's bytes from `CHECKED` on: of the even
 /// ones and of the odd ones, each a word of its own.
 fn sign(frame: &mut [u8; FRAME]) {
     for half in 0..2 {
-        let data: Vec<u8> = (frame[CHECKED + half..].iter().step_by(2).copied()).collect();
+        // Its bytes are the lowest power first.
+        let bytes = frame[CHECKED + half..].iter().step_by(2).copied();
+        let mut check = CODE.check(bytes.collect::<Vec<u8>>().into_iter().rev());
+        check.reverse();
         let at = CHECK + half * CHECK_LEN;
-        frame[at..at + CHECK_LEN].copy_from_slice(&check(&data));
+        frame[at..at + CHECK_LEN].copy_from_slice(&check);
     }
 }
 

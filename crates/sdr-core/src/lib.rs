@@ -11,11 +11,13 @@ pub mod platform;
 pub mod pocsag;
 pub mod rate;
 pub mod rds;
+pub mod reed_solomon;
 pub mod ring;
 mod rng;
 pub mod rs41;
 pub mod source;
 pub mod units;
+pub mod vdl2;
 
 pub use frame::{Hop, SpectrumFrame};
 pub use platform::System;
