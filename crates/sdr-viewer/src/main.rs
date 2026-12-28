@@ -212,6 +212,8 @@ fn interface(
     mesh: bool,
     kept_mesh: Option<&Sender<Vec<MeshKept>>>,
 ) -> std::io::Result<()> {
+    let commands = reception.map(|reception| &reception.commands);
+    let tone = reception.map(|reception| &reception.tone);
     let mut terminal = ratatui::init();
     let result = (|| -> std::io::Result<()> {
         // Draw only when something changed: a terminal emulator pays for
@@ -219,53 +221,7 @@ fn interface(
         let mut dirty = true;
         let mut second = 0;
         while !app.quit {
-            let mut told = Vec::new();
-            for update in updates.try_iter() {
-                match update {
-                    Update::Status(status) => app.status = status,
-                    Update::Frame(frame, levels) => app.on_frame(frame, levels),
-                    // Events come many times a second; they are drawn
-                    // with the next frame or status, soon enough.
-                    Update::Events(events) => {
-                        app.on_events(events);
-                        continue;
-                    }
-                    Update::OpenEvents(open) => {
-                        app.on_open_events(open);
-                        continue;
-                    }
-                    Update::Alerts(alerts) => {
-                        if let (true, Some(reception)) = (app.on_alerts(&alerts), reception) {
-                            let _ = reception.tone.send(());
-                        }
-                    }
-                    Update::Source(info) => app.set_source(info),
-                    Update::Notice(notice) => app.on_notice(notice),
-                    Update::Done(done) => app.done = Some(done),
-                    Update::Better { heard, better } => app.on_better(heard, better),
-                    Update::Picture(event, fragment) => app.on_picture(&event, fragment),
-                    Update::Density(map) => app.on_density(map),
-                    Update::RecordingsFull => app.alerts.set_full(),
-                    Update::Hops(hops) => app.on_hops(hops),
-                    Update::Sweep(range) => app.on_sweep(range),
-                    Update::Decoder(update) => app.on_decoder(update),
-                    Update::Gps(update) => {
-                        if !app.on_gps(update, mesh::unix_now_ms()) {
-                            continue;
-                        }
-                    }
-                    Update::Mesh(update) => {
-                        if kept_mesh.is_some() {
-                            told.push(MeshKept::told(mesh::unix_now(), update.clone()));
-                        }
-                        app.on_mesh(update);
-                    }
-                }
-                dirty = true;
-            }
-            if let (Some(kept_mesh), false) = (kept_mesh, told.is_empty()) {
-                let _ = kept_mesh.send(told);
-            }
+            dirty |= take_updates(app, updates, (commands, tone), kept_mesh);
             if let Some(reception) = reception {
                 reception.save_channels(app);
                 reception.save_rules(app);
@@ -286,16 +242,7 @@ fn interface(
                 match event::read()? {
                     Event::Key(key) => {
                         app.on_key(key);
-                        for command in app.commands.drain(..) {
-                            if command == Command::EraseMesh {
-                                if let Some(kept_mesh) = kept_mesh {
-                                    let erase = MeshKept::EraseAll(mesh::unix_now());
-                                    let _ = kept_mesh.send(vec![erase]);
-                                }
-                            } else if let Some(reception) = reception {
-                                let _ = reception.commands.send(command);
-                            }
-                        }
+                        hand_commands(app, commands, kept_mesh);
                     }
                     Event::Resize(..) => {}
                     _ => continue,
@@ -307,6 +254,85 @@ fn interface(
     })();
     ratatui::restore();
     result
+}
+
+/// Hands the interface what has come for it; whether there is something to
+/// draw. The mesh's updates go on to `kept_mesh`, and what the interface
+/// answers with to `commands`: it must not wait for the next key.
+fn take_updates(
+    app: &mut App,
+    updates: &Receiver<Update>,
+    (commands, tone): (Option<&Sender<Command>>, Option<&Sender<()>>),
+    kept_mesh: Option<&Sender<Vec<MeshKept>>>,
+) -> bool {
+    let mut told = Vec::new();
+    let mut dirty = false;
+    for update in updates.try_iter() {
+        match update {
+            Update::Status(status) => app.status = status,
+            Update::Frame(frame, levels) => app.on_frame(frame, levels),
+            // Events come many times a second; they are drawn
+            // with the next frame or status, soon enough.
+            Update::Events(events) => {
+                app.on_events(events);
+                continue;
+            }
+            Update::OpenEvents(open) => {
+                app.on_open_events(open);
+                continue;
+            }
+            Update::Alerts(alerts) => {
+                if let (true, Some(tone)) = (app.on_alerts(&alerts), tone) {
+                    let _ = tone.send(());
+                }
+            }
+            Update::Source(info) => app.set_source(info),
+            Update::Notice(notice) => app.on_notice(notice),
+            Update::Done(done) => app.done = Some(done),
+            Update::Better { heard, better } => app.on_better(heard, better),
+            Update::Picture(event, fragment) => app.on_picture(&event, fragment),
+            Update::Density(map) => app.on_density(map),
+            Update::RecordingsFull => app.alerts.set_full(),
+            Update::Hops(hops) => app.on_hops(hops),
+            Update::Sweep(range) => app.on_sweep(range),
+            Update::Decoder(update) => app.on_decoder(update),
+            Update::Gps(update) => {
+                if !app.on_gps(update, mesh::unix_now_ms()) {
+                    continue;
+                }
+            }
+            Update::Mesh(update) => {
+                if kept_mesh.is_some() {
+                    told.push(MeshKept::told(mesh::unix_now(), update.clone()));
+                }
+                app.on_mesh(update);
+            }
+        }
+        dirty = true;
+    }
+    if let (Some(kept_mesh), false) = (kept_mesh, told.is_empty()) {
+        let _ = kept_mesh.send(told);
+    }
+    hand_commands(app, commands, kept_mesh);
+    dirty
+}
+
+/// Hands on what the interface asks of the reader and of the mesh's
+/// writer.
+fn hand_commands(
+    app: &mut App,
+    commands: Option<&Sender<Command>>,
+    kept_mesh: Option<&Sender<Vec<MeshKept>>>,
+) {
+    for command in app.commands.drain(..) {
+        if command == Command::EraseMesh {
+            if let Some(kept_mesh) = kept_mesh {
+                let _ = kept_mesh.send(vec![MeshKept::EraseAll(mesh::unix_now())]);
+            }
+        } else if let Some(commands) = commands {
+            let _ = commands.send(command);
+        }
+    }
 }
 
 /// What the user's files gave at the start, and where they are: the
@@ -504,5 +530,40 @@ impl Reception {
         if let Some(saver) = self.rules_saver {
             let _ = saver.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent};
+    use sdr_core::SourceInfo;
+    use sdr_decode::listen::{Listen, Mode};
+
+    #[test]
+    fn what_an_update_is_answered_with_does_not_wait_for_a_key() {
+        let mut app = App::new(SourceInfo {
+            sample_rate: 2_400_000,
+            center_hz: 433.92e6,
+            description: "test".into(),
+        });
+        let (updates_tx, updates) = std::sync::mpsc::channel();
+        let (commands_tx, commands) = channel();
+        app.on_key(KeyEvent::from(KeyCode::Char('l')));
+        hand_commands(&mut app, Some(&commands_tx), None);
+        let heard = app.listening().expect("listening");
+        assert_eq!(commands.try_recv(), Ok(Command::Listen(Some(heard))));
+        let better = Listen {
+            mode: Mode::Am,
+            ..heard
+        };
+        updates_tx.send(Update::Better { heard, better }).unwrap();
+        assert!(take_updates(
+            &mut app,
+            &updates,
+            (Some(&commands_tx), None),
+            None
+        ));
+        assert_eq!(commands.try_recv(), Ok(Command::Listen(Some(better))));
     }
 }

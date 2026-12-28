@@ -319,6 +319,17 @@ the SigMF test did, and the raise to 0.1.1 broke it.
   400,1100,2900,7300 -- --demo --center 99.6M` (WFM; 0.17, 0.13, 0.075, 0.022);
   its pager: `--secs 6 -- --demo --center 166.35M` (NFM: silence, 1.7 s of the
   page from 1.5 s, silence).
+- `scripts/make-air.py SPEECH.wav OUT.cu8 MODE:OFFSET[:SNR]…` — a band
+  with speech on it as nfm, am, usb, lsb, and cw or a carrier, noise
+  under it: what is not on the air when a check needs it (a Mac's `say`
+  makes the speech). Then `scripts/heard.py --speech SPEECH.wav --pause
+  0.05 --secs 13 --keys …` tells how like it the sound is: some 0.6 in the
+  right mode, 0.1 in a wrong one (Auto's check, 2026-12-28). The cursor's
+  first key only puts it in the middle: N steps are N + 1 arrows.
+- `scripts/cut-channel.py FILE --center F [--freq F [--out DIR]]` — a
+  channel's transmissions in a cu8 recording: level, overload, how far a
+  voice moves the frequency; cut out for the classifier's table
+  (`SDR_RECORDINGS`). Without `--freq`, the strongest signals.
 - `scripts/fake-gpsd.py [--port 2948] [--at LAT,LON] [--ahead SECS]
   [--no-fix]` — a stand-in `gpsd` for checks without a GPS: a TPV and a
   SKY a second to every client, a 3D fix of 7 satellites at the place
@@ -1172,6 +1183,10 @@ a crate is added in the phase that needs it):
   between the two `X` takes the question back. The log marks an
   event with a message by when and where both began (`decoded_in`); the
   marks are worked out as the log is drawn, never kept.
+- What the interface answers an update with (`Command::Listen` for a better
+  mode, `Command::Clock` for the first fix) goes out in the same pass of
+  the main loop (`take_updates`): until 2026-12-28 it waited for the next
+  key, and only a check through the running app showed it.
 - **The mode of the sound is the interface's too.** On auto the sound's
   thread only tells how a channel is better heard (`Update::Better`); the
   interface takes it when that channel is still listened to so, and answers
@@ -1430,6 +1445,10 @@ measure on the device, the Mac's numbers do not scale.
 - **PowerShell takes the first bare argument for the first parameter**:
   `decoders.ps1 direwolf` put everything into a folder `direwolf` until
   `PositionalBinding = $false`.
+- **`rtl_sdr -g 0` is the automatic gain**, not the lowest: `-g 1` is. A
+  recording of a radio in the next room was lost to it.
+- **`smoke.py` spreads its keys over the whole time**: a check of what
+  follows the last key wants `--pause`, or it looks at nothing.
 - **zsh**: `"$H:path"` applies a modifier to `$H`; write `"${H}:path"`.
   And `set -- $var` does not split `$var` (`${=var}` does); a loop over
   "FILE FREQ" pairs is a bash script.

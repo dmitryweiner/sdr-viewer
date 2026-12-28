@@ -13,6 +13,10 @@ const RATE: f64 = 24_000.0;
 /// How much of a transmission is judged at a time.
 const JUDGED_S: f64 = 1.0;
 
+/// How long a transmission judged is let be: one that never ends must not
+/// stay with a mistake of its first second.
+const REST_S: f64 = 4.0;
+
 /// The judge of one channel.
 pub struct Auto {
     input_rate: u32,
@@ -22,8 +26,9 @@ pub struct Auto {
     /// told when the next second says the same.
     told: Option<Mode>,
     doubted: Option<Mode>,
-    /// This transmission is judged: nothing to do until the next.
-    done: bool,
+    /// This transmission is judged: so many of the band's samples to let
+    /// by before it is looked at again. The next one is judged at once.
+    rest: usize,
 }
 
 /// A mode to listen in, and how far from the channel to tune for it: 0
@@ -44,7 +49,7 @@ impl Auto {
             gathered: Vec::new(),
             told: None,
             doubted: None,
-            done: false,
+            rest: 0,
         }
     }
 
@@ -59,10 +64,11 @@ impl Auto {
     pub fn push(&mut self, samples: &[Iq], open: bool) -> Option<Better> {
         if !open {
             self.gathered.clear();
-            self.done = false;
+            self.rest = 0;
             return None;
         }
-        if self.done {
+        if self.rest > 0 {
+            self.rest = self.rest.saturating_sub(samples.len());
             return None;
         }
         self.narrow.push(samples, &mut self.gathered);
@@ -83,15 +89,16 @@ impl Auto {
             // radio before its first word, and data is a rattle in any.
             Modulation::Carrier | Modulation::Fsk | Modulation::Ook => return None,
         };
+        let rest = (REST_S * f64::from(self.input_rate)) as usize;
         if self.told == Some(mode) {
-            (self.doubted, self.done) = (None, true);
+            (self.doubted, self.rest) = (None, rest);
             return None;
         }
         if self.told.is_some() && self.doubted != Some(mode) {
             self.doubted = Some(mode);
             return None;
         }
-        (self.told, self.doubted, self.done) = (Some(mode), None, true);
+        (self.told, self.doubted, self.rest) = (Some(mode), None, rest);
         Some(Better {
             mode,
             offset_hz: match mode.finely_tuned() {
@@ -180,6 +187,16 @@ mod tests {
         told(&mut auto, &am(0.1), false);
         assert_eq!(told(&mut auto, &usb(1.5), true), []);
         assert_eq!(modes(&told(&mut auto, &usb(1.0), true)), [Mode::Usb]);
+    }
+
+    #[test]
+    fn a_transmission_that_goes_on_is_judged_again() {
+        let mut auto = Auto::new(INPUT, 20e3);
+        assert_eq!(modes(&told(&mut auto, &am(1.5), true)), [Mode::Am]);
+        // Without a pause it is another by now: 4 s of rest from the first,
+        // then two that agree.
+        assert_eq!(told(&mut auto, &usb(4.5), true), []);
+        assert_eq!(modes(&told(&mut auto, &usb(2.5), true)), [Mode::Usb]);
     }
 
     #[test]
