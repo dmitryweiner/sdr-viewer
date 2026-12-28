@@ -7,6 +7,7 @@ pub mod acars;
 pub mod adsb;
 pub mod ais;
 pub mod aprs;
+pub mod auto;
 pub mod bridge;
 pub mod fm;
 pub mod listen;

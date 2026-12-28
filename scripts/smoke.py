@@ -10,6 +10,8 @@
 #   scripts/smoke.py --keys $'5\x1b[Br' --words -- --demo --iq-dir /tmp/iq | grep IQ
 #
 # An escape sequence in --keys is one key: $'\x1b[B' is the down arrow.
+# The keys are spread over the whole time; with --pause 0.2 they come that
+# many seconds apart and the rest of the time follows the last.
 #
 # Prints e.g. "ok: exit 0, 3.0 s, cpu 41% of one core (user 1.10 s, sys 0.13 s)".
 # Arguments after `--` go to sdr-viewer; none at all is --demo. Any others
@@ -49,6 +51,7 @@ def main():
     parser.add_argument("--size", default="160x45", help="COLSxROWS")
     parser.add_argument("--secs", type=float, default=3.0, help="run time before q")
     parser.add_argument("--keys", default="12345678?\t", help="keys pressed one by one")
+    parser.add_argument("--pause", type=float, help="seconds between the keys")
     parser.add_argument("--no-build", action="store_true")
     parser.add_argument("--bin", help="run this binary instead of building one")
     parser.add_argument("--words", action="store_true",
@@ -82,13 +85,13 @@ def main():
     started = time.monotonic()
     drain(0.5)
     keys = re.findall(r"\x1b\[[0-9;]*[A-Za-z~]|.", args.keys, re.S)
-    pause = max(args.secs - 0.5, 0) / max(len(keys), 1)
+    held = max(args.secs - 0.5, 0)
+    pause = held / max(len(keys), 1) if args.pause is None else args.pause
     try:
         for key in keys:
             os.write(fd, key.encode())
             drain(pause)
-        if not keys:
-            drain(max(args.secs - 0.5, 0))
+        drain(max(held - pause * len(keys), 0))
         os.write(fd, b"q")
     except OSError:
         pass  # the app has already exited; its status says how

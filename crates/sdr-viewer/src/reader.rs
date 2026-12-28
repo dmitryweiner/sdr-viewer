@@ -52,6 +52,11 @@ pub enum Update {
     Notice(String),
     /// What was asked for and took a while is done.
     Done(String),
+    /// From the sound's thread: `heard` is better heard as `better`.
+    Better {
+        heard: Listen,
+        better: Listen,
+    },
     /// The picture of this event, or none: its samples are not held.
     Picture(Event, Option<Fragment>),
     /// How often each frequency was at each level, with every frame
@@ -348,8 +353,7 @@ pub fn run(
                 }
                 Command::Listen(listen) => {
                     listening = listen;
-                    let squelched = listen.filter(|listen| listen.mode.squelched());
-                    pipeline.listen(squelched.map(|listen| listen.band()));
+                    pipeline.listen(listen.and_then(|listen| listen.squelch()));
                     Ok(None)
                 }
                 Command::Sweep(Some((low_hz, high_hz))) => {
@@ -967,7 +971,11 @@ mod tests {
     }
 
     fn listen(hz: f64, mode: sdr_decode::listen::Mode) -> Command {
-        Command::Listen(Some(sdr_decode::listen::Listen { hz, mode }))
+        Command::Listen(Some(sdr_decode::listen::Listen {
+            hz,
+            mode,
+            auto: false,
+        }))
     }
 
     #[test]

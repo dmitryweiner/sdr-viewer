@@ -294,7 +294,7 @@ The spectrum of the band received, with its max hold, over the waterfall.
 | `+` `-` | zoom in, out (up to ×16) around the cursor |
 | `g` `G` `a` | gain up, down a step of the tuner; automatic |
 | `l` | listen at the cursor (see [Listening](#listening)); again: silence |
-| `M` | the sound's modulation: NFM, AM, WFM, USB, LSB, CW |
+| `M` | the sound's modulation: chosen by itself (auto), NFM, AM, WFM, USB, LSB, CW |
 | `,` `.` | tune the sound by 50 Hz down, up, the cursor with it |
 | `Space` | pause |
 | `m` | reset max hold |
@@ -814,9 +814,14 @@ screens) it is where the cursor goes, the middle. `l` again is silence.
 The channel listened to is marked under the spectrum (`━▲━`) and named
 on the status line of every screen: `♪ NFM 433.920 MHz`.
 
-The mode is the band's — broadcast FM (WFM) in 87.5–108 MHz, AM in the
-airband (118–137 MHz), narrow FM (NFM) elsewhere — until `M` steps it:
-NFM → AM → WFM → USB → LSB → CW. Listening afresh takes the band's again.
+The mode is chosen by itself (`♪ auto NFM …`): at first it is the band's —
+broadcast FM (WFM) in 87.5–108 MHz, AM in the airband (118–137 MHz), narrow
+FM (NFM) elsewhere — and after a second of a transmission the one it is
+sent in: NFM, AM, USB, LSB or CW, a sideband and Morse tuned to as well.
+A transmission shorter than a second, a carrier without a voice and data
+change nothing, nor is anything judged in the broadcast band. `M` chooses
+by hand: auto → NFM → AM → WFM → USB → LSB → CW → auto. Listening afresh,
+or at another frequency, begins with the band's again.
 
 A single sideband (USB, LSB) has no carrier to find it by: put the cursor
 beside the voice — below it for USB, above for LSB — and bring it to its
@@ -837,7 +842,8 @@ NFM and AM have a squelch, the detector's: the sound is on while the
 channel has a bin over the detector's threshold — the dotted line — that
 is neither the splash of a stronger signal keyed beside it nor the
 receiver's own spike on the centre, and a quarter of a second after.
-Nothing to set: what the spectrum shows over the line is heard. USB, LSB
+Nothing to set: what the spectrum shows over the line is heard. On auto
+every mode but WFM has it; chosen by hand, USB, LSB
 and CW have none, like WFM: between the voices is the noise. The
 receiver's own spike on the band's centre is a tone in CW there: listen
 beside the middle. The

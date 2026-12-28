@@ -108,6 +108,10 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   row), `--screen 4` the density screen instead. `--alerts FILE` lists
   the alerts of its rules after the events, and the strip marks the
   channels of their bands (`!`, `!R`).
+- `SDR_SPEECH=x.wav SDR_RECORDINGS=DIR cargo test --release -p sdr-dsp
+  table_ -- --ignored --nocapture` — how often each modulation is told for
+  what, at 8 to 30 dB; without the variables, on a made-up voice (the
+  test's comment has the formats and how a Mac makes `x.wav`).
 - `cargo test --release -p sdr-core -p sdr-dsp -- --ignored --nocapture
   bench_` — cost of the generator, of the IQ ring and of the
   downconverter of an alert's recording per sample.
@@ -315,6 +319,17 @@ the SigMF test did, and the raise to 0.1.1 broke it.
   400,1100,2900,7300 -- --demo --center 99.6M` (WFM; 0.17, 0.13, 0.075, 0.022);
   its pager: `--secs 6 -- --demo --center 166.35M` (NFM: silence, 1.7 s of the
   page from 1.5 s, silence).
+- `scripts/make-air.py SPEECH.wav OUT.cu8 MODE:OFFSET[:SNR]…` — a band
+  with speech on it as nfm, am, usb, lsb, and cw or a carrier, noise
+  under it: what is not on the air when a check needs it (a Mac's `say`
+  makes the speech). Then `scripts/heard.py --speech SPEECH.wav --pause
+  0.05 --secs 13 --keys …` tells how like it the sound is: some 0.6 in the
+  right mode, 0.1 in a wrong one (Auto's check, 2026-12-28). The cursor's
+  first key only puts it in the middle: N steps are N + 1 arrows.
+- `scripts/cut-channel.py FILE --center F [--freq F [--out DIR]]` — a
+  channel's transmissions in a cu8 recording: level, overload, how far a
+  voice moves the frequency; cut out for the classifier's table
+  (`SDR_RECORDINGS`). Without `--freq`, the strongest signals.
 - `scripts/fake-gpsd.py [--port 2948] [--at LAT,LON] [--ahead SECS]
   [--no-fix]` — a stand-in `gpsd` for checks without a GPS: a TPV and a
   SKY a second to every client, a 3D fix of 7 satellites at the place
@@ -627,7 +642,11 @@ a crate is added in the phase that needs it):
   rate by a ratio, a windowed sinc in polyphase rows), `analyzer`: Hann window, FFT, power averaged over a number
   of blocks into one `SpectrumFrame` (2048 bins); `average`:
   `FrameAverager`, fast frames into slow ones (`clear`); the analyser's
-  `skip` moves the time of the frames after samples not analysed; `period`:
+  `skip` moves the time of the frames after samples not analysed; `modulation`:
+  `tell`, the modulation of 0.9 s of a signal and where to tune for it — a
+  carrier, AM, FM, FSK, OOK, Morse, USB, LSB — by its envelope, its
+  strongest line and its frequencies, over the whole 12.5 kHz channel (cut
+  narrower, FM looks like AM); `period`:
   `autocorrelation` of an envelope (by FFT) and its `peaks` (the main
   period first, no multiples).
 - `sdr-detect` — `floor` (`NoiseFloor`: per-segment medians followed over
@@ -799,7 +818,9 @@ a crate is added in the phase that needs it):
   (`hears`: the channels in the band at a multiple of 600 kS/s; narrowed to
   that, then `resampler` to dumpvdl2's 420 kS/s; `args`; `parse`: a JSON
   line a frame, told when it is ACARS, a controller's message or a link's
-  with something of the aircraft or the station), `listen` (the
+  with something of the aircraft or the station), `auto` (`Auto`:
+  a channel's first second of a transmission judged, the mode to hear it in
+  told; another mode after it wants two seconds that agree), `listen` (the
   sound listened to: `Mode` — NFM, AM, WFM, USB, LSB, CW; `of` a frequency's band,
   `next`, `width_hz`, `squelched` (NFM and AM alone), `finely_tuned` — `Listen`, a channel and its mode
   (`band`, `heard_in` a band whole); `Listener`: the channel narrowed
@@ -1162,6 +1183,15 @@ a crate is added in the phase that needs it):
   between the two `X` takes the question back. The log marks an
   event with a message by when and where both began (`decoded_in`); the
   marks are worked out as the log is drawn, never kept.
+- What the interface answers an update with (`Command::Listen` for a better
+  mode, `Command::Clock` for the first fix) goes out in the same pass of
+  the main loop (`take_updates`): until 2026-12-28 it waited for the next
+  key, and only a check through the running app showed it.
+- **The mode of the sound is the interface's too.** On auto the sound's
+  thread only tells how a channel is better heard (`Update::Better`); the
+  interface takes it when that channel is still listened to so, and answers
+  with a `Command::Listen`. What is not sure is not told: the band's mode
+  stays.
 - **The sound never holds reception up.** While a channel is listened
   to and the band holds it whole, the reader hands the sound's thread a
   copy of each read with `try_send` — what it has no room for is left
@@ -1415,6 +1445,10 @@ measure on the device, the Mac's numbers do not scale.
 - **PowerShell takes the first bare argument for the first parameter**:
   `decoders.ps1 direwolf` put everything into a folder `direwolf` until
   `PositionalBinding = $false`.
+- **`rtl_sdr -g 0` is the automatic gain**, not the lowest: `-g 1` is. A
+  recording of a radio in the next room was lost to it.
+- **`smoke.py` spreads its keys over the whole time**: a check of what
+  follows the last key wants `--pause`, or it looks at nothing.
 - **zsh**: `"$H:path"` applies a modifier to `$H`; write `"${H}:path"`.
   And `set -- $var` does not split `$var` (`${=var}` does); a loop over
   "FILE FREQ" pairs is a bash script.

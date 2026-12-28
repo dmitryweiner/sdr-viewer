@@ -159,6 +159,8 @@ impl Mode {
 pub struct Listen {
     pub hz: f64,
     pub mode: Mode,
+    /// The mode is to be chosen by what is heard; this one until it is.
+    pub auto: bool,
 }
 
 impl Listen {
@@ -167,6 +169,21 @@ impl Listen {
         let half = self.mode.width_hz() / 2.0;
         let middle = self.hz + self.mode.middle_hz();
         (middle - half, middle + half)
+    }
+
+    /// The band whose signals open the squelch, when the sound has one.
+    /// While the mode is chosen by what is heard it is a channel's around
+    /// it, whatever the mode is by now: without a signal there is nothing
+    /// to choose by, and between two the noise is not worth hearing.
+    pub fn squelch(&self) -> Option<(f64, f64)> {
+        match self.auto && self.mode != Mode::Wfm {
+            true => {
+                let middle = self.hz + self.mode.middle_hz();
+                let half = Mode::Nfm.width_hz() / 2.0;
+                Some((middle - half, middle + half))
+            }
+            false => self.mode.squelched().then(|| self.band()),
+        }
     }
 
     /// Whether a band received at `rate` around `center_hz` holds the
@@ -607,10 +624,24 @@ mod tests {
 
     #[test]
     fn a_sideband_is_on_its_side_of_the_frequency() {
-        let band = |mode| Listen { hz: 144.3e6, mode }.band();
+        let listen = |mode| Listen {
+            hz: 144.3e6,
+            mode,
+            auto: false,
+        };
+        let band = |mode| listen(mode).band();
         assert_eq!(band(Mode::Usb), (144.3e6, 144.303e6));
         assert_eq!(band(Mode::Lsb), (144.297e6, 144.3e6));
         assert_eq!(band(Mode::Cw), (144.2995e6, 144.3005e6));
+        // Chosen by hand it has no squelch; by what is heard, a channel's.
+        assert_eq!(listen(Mode::Usb).squelch(), None);
+        let auto = |mode| Listen {
+            auto: true,
+            ..listen(mode)
+        };
+        assert_eq!(auto(Mode::Usb).squelch(), Some((144.29525e6, 144.30775e6)));
+        assert_eq!(auto(Mode::Nfm).squelch(), listen(Mode::Nfm).squelch());
+        assert_eq!(auto(Mode::Wfm).squelch(), None);
     }
 
     /// `seconds` of bare carriers, (Hz from the centre, amplitude).
@@ -716,6 +747,7 @@ mod tests {
         let nfm = Listen {
             hz: 433.92e6,
             mode: Mode::Nfm,
+            auto: false,
         };
         assert_eq!(nfm.band(), (433.91375e6, 433.92625e6));
         assert!(nfm.heard_in(433.92e6, RATE));
