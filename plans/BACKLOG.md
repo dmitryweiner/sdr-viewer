@@ -1,6 +1,6 @@
 # Backlog
 
-What is not done, as of 2026-12-27, after `v1.0.0`: every phase of the
+What is not done, as of 2026-12-28, after `v1.1.0`: every phase of the
 plan is done.
 Gathered from the plan ([PLAN.md](PLAN.md): the ideas of section 6, the
 phases of 8, the open questions of 13 and the known limits of 14),

@@ -35,7 +35,12 @@ and merged the same day. **On Windows** (2026-12-28, the user's ask;
 [plans/2026-12-28-windows.md](plans/2026-12-28-windows.md)): PR #73,
 checked on GitHub's Windows — the interface in its console, the four
 decoders, the sound through a virtual card — and not yet with a receiver:
-the user will try it on their Windows computer before the merge. **`v1.0.0` released** at the user's word
+the user will try it on their Windows computer before the merge. **`v1.1.0` released** at the user's
+word (2026-12-28; <https://github.com/dmitryweiner/sdr-viewer/releases/tag/v1.1.0>):
+Windows, radiosondes, ACARS, VDL2, the map that stands still, USB, LSB and
+CW, the sound's mode chosen by itself (PR #81, #82). Next, as the user
+decided: screen 2 with only what can be heard
+([plans/2026-12-28-listening-and-channels.md](plans/2026-12-28-listening-and-channels.md)). **`v1.0.0` released** at the user's word
 (2026-12-27; <https://github.com/dmitryweiner/sdr-viewer/releases/tag/v1.0.0>),
 with everything above, both `.deb`s and the Mac's archive. `v0.1.2` was released the
 same day at the user's word, with both `.deb`s and no archive for a Mac:
