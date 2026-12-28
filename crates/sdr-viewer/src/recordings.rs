@@ -470,11 +470,13 @@ mod tests {
 
     #[test]
     fn a_directory_that_cannot_be_made_is_told() {
-        let mut recordings = Recordings::new("/dev/null/alerts".into(), None, 1_000_000);
+        // Below a file there is no directory.
+        let nowhere = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml/alerts");
+        let mut recordings = Recordings::new(nowhere.into(), None, 1_000_000);
         match recordings.start((0, 0), (434.2e6, 10e3), &alert(), &source()) {
             Some(Told::Notice(why)) => {
                 assert!(
-                    why.starts_with("alert not recorded in /dev/null/alerts: "),
+                    why.starts_with(&format!("alert not recorded in {nowhere}: ")),
                     "{why}"
                 )
             }

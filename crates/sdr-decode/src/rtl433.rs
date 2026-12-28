@@ -46,6 +46,28 @@ pub fn args(center_hz: f64, rate: f64) -> Vec<String> {
     args.map(String::from).into()
 }
 
+/// Moves the 16-bit samples of `bytes` that hold a byte Windows' text mode
+/// eats to the nearest that holds none: `rtl_433` leaves its standard
+/// input in that mode there, in which 0x1A is the end of the file and a
+/// 0x0D before a 0x0A is dropped. A sample moves by 1/256 of full scale
+/// at most, and only those whose upper byte is one of the two do by more
+/// than a step.
+pub fn keep_clear_of_text_mode(bytes: &mut [u8]) {
+    const EATEN: [u8; 2] = [0x0D, 0x1A];
+    for sample in bytes.as_chunks_mut::<2>().0 {
+        let [low, high] = *sample;
+        if EATEN.contains(&high) {
+            *sample = if low < 0x80 {
+                [0xFF, high - 1]
+            } else {
+                [0x00, high + 1]
+            };
+        } else if EATEN.contains(&low) {
+            sample[0] = low - 1;
+        }
+    }
+}
+
 /// A message of a line, and its position in the samples, seconds, when
 /// the line has one; not a message without a model.
 pub fn parse(line: &str) -> Option<(Option<f64>, Message)> {
@@ -103,6 +125,24 @@ fn text(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_sample_holds_a_byte_that_windows_text_mode_eats_and_none_moves_far() {
+        for value in i16::MIN..=i16::MAX {
+            let mut bytes = value.to_le_bytes();
+            keep_clear_of_text_mode(&mut bytes);
+            assert!(!bytes.contains(&0x0D) && !bytes.contains(&0x1A), "{value}");
+            let moved = i16::from_le_bytes(bytes).abs_diff(value);
+            let eaten = |byte: u8| byte == 0x0D || byte == 0x1A;
+            let [low, high] = value.to_le_bytes();
+            let most = match (eaten(low), eaten(high)) {
+                (_, true) => 128,
+                (true, false) => 1,
+                (false, false) => 0,
+            };
+            assert!(moved <= most, "{value} moved by {moved}");
+        }
+    }
 
     /// What `rtl_433` 25.12 wrote for the generator's remote.
     const REMOTE: &str = r#"{"time" : "@0.050007s", "model" : "Generic-Remote", "id" : 42435, "cmd" : 182, "tristate" : "XXZZ1001X1ZX", "mod" : "ASK", "freq" : 433.945, "rssi" : -6.302, "snr" : 25.337, "noise" : -31.639}"#;

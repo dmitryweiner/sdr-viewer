@@ -4,7 +4,9 @@
 //! writes the sound to direwolf's standard input as 16-bit samples;
 //! direwolf writes each packet, as monitored and as a line of its log,
 //! decoded, to its standard output at once (`Lines`). It tells no place
-//! in the samples: a packet's time is when it came.
+//! in the samples: a packet's time is when it came. On Windows, which has
+//! no `/dev/stdout` and where direwolf holds its output back in a pipe,
+//! its log is a file, read as it grows.
 
 use serde_json::{Map, Number, Value};
 
@@ -48,9 +50,14 @@ pub fn decimation(rate: u32) -> usize {
 }
 
 /// Its configuration: sound from its standard input and none out, no
-/// network ports, and its log — each packet decoded, as CSV — on its
-/// standard output.
-pub const CONFIG: &str = "ADEVICE - null\nAGWPORT 0\nKISSPORT 0\nLOGFILE /dev/stdout\n";
+/// network ports, and its log — each packet decoded, as CSV — in `log`:
+/// [`STDOUT`], or a file's name.
+pub fn config(log: &str) -> String {
+    format!("ADEVICE - null\nAGWPORT 0\nKISSPORT 0\nLOGFILE {log}\n")
+}
+
+/// Its standard output as a file's name, where the system has one.
+pub const STDOUT: &str = "/dev/stdout";
 
 /// Its arguments, its configuration in the file `config`: the sound's
 /// rate, no colours, no lines of audio levels or of descriptions, no
@@ -244,9 +251,10 @@ mod tests {
             args("/tmp/dw.conf").join(" "),
             "-c /tmp/dw.conf -r 24000 -t 0 -q hd -a 0"
         );
-        assert!(CONFIG.contains("ADEVICE - null\n"));
-        assert!(CONFIG.contains("LOGFILE /dev/stdout\n"));
-        assert!(CONFIG.contains("AGWPORT 0\nKISSPORT 0\n"));
+        let config = config(STDOUT);
+        assert!(config.contains("ADEVICE - null\n"));
+        assert!(config.contains("LOGFILE /dev/stdout\n"));
+        assert!(config.contains("AGWPORT 0\nKISSPORT 0\n"));
     }
 
     #[test]

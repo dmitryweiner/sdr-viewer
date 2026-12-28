@@ -13,8 +13,12 @@ pub fn no_receiver(system: System, why: &OpenError) -> String {
         (OpenError::Absent, System::Linux) => {
             "is it powered and on the bus? `lsusb` lists it as 0bda:2838"
         }
+        (OpenError::Absent, System::Windows) => {
+            "is it plugged in? The Device Manager lists it as RTL2838 or Bulk-In, Interface"
+        }
         (OpenError::Busy, _) => "is another program receiving with it? One at a time can",
-        (OpenError::Slow, System::Mac) => "try another port, or without the hub",
+        (OpenError::Driver, _) => "Zadig gives it that driver, once: see the README's Install",
+        (OpenError::Slow, System::Mac | System::Windows) => "try another port, or without the hub",
         (OpenError::Slow, System::Linux) => {
             "try another port, or without the hub; on the uConsole \
              scripts/sdr-viewer-rx.sh switches its hub"
@@ -22,7 +26,7 @@ pub fn no_receiver(system: System, why: &OpenError) -> String {
         (OpenError::Denied, System::Linux) => {
             "a udev rule lets a user open it: see the README's Install"
         }
-        (OpenError::Denied, System::Mac) | (OpenError::Other(_), _) => {
+        (OpenError::Denied, System::Mac | System::Windows) | (OpenError::Other(_), _) => {
             return format!("cannot open the RTL-SDR: {why}");
         }
     };
@@ -33,11 +37,13 @@ pub fn no_receiver(system: System, why: &OpenError) -> String {
     format!("cannot open the RTL-SDR: {why} ({hint}){demo}")
 }
 
-/// How to get a player of sound.
+/// How to get a player of sound; Windows needs none.
+#[cfg(any(not(windows), test))]
 pub fn player_hint(system: System) -> &'static str {
     match system {
         System::Mac => "`brew install sox` brings one",
         System::Linux => "alsa-utils has aplay, sox has play",
+        System::Windows => "Windows plays by itself",
     }
 }
 
@@ -45,7 +51,7 @@ pub fn player_hint(system: System) -> &'static str {
 /// is one: it runs on Linux.
 pub fn start_meshtasticd(system: System) -> Option<&'static str> {
     match system {
-        System::Mac => None,
+        System::Mac | System::Windows => None,
         System::Linux => Some("sudo systemctl start meshtasticd"),
     }
 }
@@ -70,6 +76,22 @@ mod tests {
     }
 
     #[test]
+    fn on_windows_a_receiver_without_winusb_is_told_of_zadig() {
+        let told = no_receiver(System::Windows, &OpenError::Driver);
+        assert!(told.contains("WinUSB") && told.contains("Zadig"), "{told}");
+        let absent = no_receiver(System::Windows, &OpenError::Absent);
+        assert!(absent.contains("Device Manager"), "{absent}");
+        for why in [OpenError::Absent, OpenError::Slow, OpenError::Denied] {
+            let told = no_receiver(System::Windows, &why);
+            for other in ["lsusb", "ioreg", "udev", "uConsole"] {
+                assert!(!told.contains(other), "{told}");
+            }
+        }
+        assert_eq!(start_meshtasticd(System::Windows), None);
+        assert!(!player_hint(System::Windows).contains("brew"));
+    }
+
+    #[test]
     fn a_receiver_on_a_slow_port_is_told_what_to_do_where_it_is() {
         let mac = no_receiver(System::Mac, &OpenError::Slow);
         assert!(
@@ -83,7 +105,7 @@ mod tests {
 
     #[test]
     fn without_a_receiver_the_demo_is_offered() {
-        for system in [System::Mac, System::Linux] {
+        for system in [System::Mac, System::Linux, System::Windows] {
             let told = no_receiver(system, &OpenError::Absent);
             assert!(told.ends_with("; --demo runs without one"), "{told}");
         }
@@ -105,7 +127,7 @@ mod tests {
     #[test]
     fn another_reason_is_told_without_a_guess() {
         let why = OpenError::Other(SourceError::Unsupported("that"));
-        for system in [System::Mac, System::Linux] {
+        for system in [System::Mac, System::Linux, System::Windows] {
             assert_eq!(
                 no_receiver(system, &why),
                 "cannot open the RTL-SDR: not supported: that"

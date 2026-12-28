@@ -270,6 +270,8 @@ mod tests {
     #[test]
     fn a_directory_that_cannot_be_made_is_an_error() {
         let recording = recording(&[], &[]);
-        assert!(write(Path::new("/dev/null/iq"), "burst", &recording).is_err());
+        // Below a file there is no directory.
+        let nowhere = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml/iq");
+        assert!(write(Path::new(nowhere), "burst", &recording).is_err());
     }
 }

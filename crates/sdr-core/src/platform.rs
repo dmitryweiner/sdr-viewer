@@ -6,6 +6,7 @@
 pub enum System {
     Mac,
     Linux,
+    Windows,
 }
 
 impl System {
@@ -13,6 +14,8 @@ impl System {
     pub fn here() -> System {
         if cfg!(target_os = "macos") {
             System::Mac
+        } else if cfg!(windows) {
+            System::Windows
         } else {
             System::Linux
         }

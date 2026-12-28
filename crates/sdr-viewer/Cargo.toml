@@ -20,6 +20,11 @@ ratatui = { workspace = true }
 clap = { workspace = true }
 chrono = { workspace = true }
 
+# The sound card. On Windows alone: elsewhere a program plays, and on Linux
+# this would need ALSA's shared library, which the static binary has not.
+[target.'cfg(windows)'.dependencies]
+cpal = "0.18"
+
 [lints]
 workspace = true
 

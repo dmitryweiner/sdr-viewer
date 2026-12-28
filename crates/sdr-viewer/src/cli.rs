@@ -80,8 +80,9 @@ pub struct Args {
 
     /// Keep the detected events in this SQLite file, and the mesh's
     /// packets. With a receiver and with --mesh they are kept anyway, in
-    /// sdr-viewer/events.db under $XDG_DATA_HOME or ~/.local/share; a
-    /// recording or the generator is kept only when this names a file.
+    /// sdr-viewer/events.db under $XDG_DATA_HOME or ~/.local/share
+    /// (Windows: %LOCALAPPDATA%); a recording or the generator is kept
+    /// only when this names a file.
     #[arg(long, value_name = "FILE", conflicts_with = "snapshot")]
     pub db: Option<PathBuf>,
 
@@ -92,8 +93,9 @@ pub struct Args {
     /// The channels of the channel strip: a TOML file read at the start,
     /// to which the channels made for new signals are added. With
     /// a receiver it is sdr-viewer/channels.toml under $XDG_CONFIG_HOME or
-    /// ~/.config anyway; a recording or the generator has a file only
-    /// when this names one. A snapshot reads it and adds nothing.
+    /// ~/.config (Windows: %APPDATA%) anyway; a recording or the generator
+    /// has a file only when this names one. A snapshot reads it and adds
+    /// nothing.
     #[arg(long, value_name = "FILE")]
     pub channels: Option<PathBuf>,
 
@@ -103,9 +105,9 @@ pub struct Args {
 
     /// The alerts' rules: a TOML file read at the start, made with an
     /// example if it is not there. With a receiver it is
-    /// sdr-viewer/alerts.toml under $XDG_CONFIG_HOME or ~/.config anyway;
-    /// a recording or the generator has rules only when this names a
-    /// file. A snapshot reads it and makes nothing.
+    /// sdr-viewer/alerts.toml under $XDG_CONFIG_HOME or ~/.config
+    /// (Windows: %APPDATA%) anyway; a recording or the generator has rules
+    /// only when this names a file. A snapshot reads it and makes nothing.
     #[arg(long, value_name = "FILE")]
     pub alerts: Option<PathBuf>,
 
@@ -121,7 +123,7 @@ pub struct Args {
 
     /// Where the log's `r` saves an event's samples, as a SigMF pair of
     /// files. Without it: sdr-viewer/iq under $XDG_DATA_HOME or
-    /// ~/.local/share.
+    /// ~/.local/share (Windows: %LOCALAPPDATA%).
     #[arg(long, value_name = "DIR")]
     pub iq_dir: Option<PathBuf>,
 
@@ -292,7 +294,10 @@ fn config_file(
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
     };
-    let config = set("XDG_CONFIG_HOME").or_else(|| Some(set("HOME")?.join(".config")))?;
+    // Windows' own is set there alone, and there a HOME is some tool's.
+    let config = set("XDG_CONFIG_HOME")
+        .or_else(|| set("APPDATA"))
+        .or_else(|| Some(set("HOME")?.join(".config")))?;
     Some(config.join("sdr-viewer").join(name))
 }
 
@@ -310,7 +315,9 @@ fn data_dir(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
     };
-    let data = set("XDG_DATA_HOME").or_else(|| Some(set("HOME")?.join(".local/share")))?;
+    let data = set("XDG_DATA_HOME")
+        .or_else(|| set("LOCALAPPDATA"))
+        .or_else(|| Some(set("HOME")?.join(".local/share")))?;
     Some(data.join("sdr-viewer"))
 }
 
@@ -499,6 +506,26 @@ mod tests {
             Some("/home/dmw/.local/share/sdr-viewer/events.db".into())
         );
         assert_eq!(db_path(&args(&["--rtlsdr"]), env(&[])), None);
+    }
+
+    #[test]
+    fn on_windows_the_files_are_where_it_keeps_a_users() {
+        let windows = [
+            ("APPDATA", "C:/Users/u/Roaming"),
+            ("LOCALAPPDATA", "C:/Users/u/Local"),
+            // Git Bash sets one.
+            ("HOME", "/c/Users/u"),
+        ];
+        let live = args(&["--rtlsdr"]);
+        let local = |name: &str| Some(format!("C:/Users/u/Local/sdr-viewer/{name}").into());
+        let roaming = |name: &str| Some(format!("C:/Users/u/Roaming/sdr-viewer/{name}").into());
+        assert_eq!(db_path(&live, env(&windows)), local("events.db"));
+        assert_eq!(iq_dir(&live, env(&windows)), local("iq"));
+        assert_eq!(
+            channels_path(&live, env(&windows)),
+            roaming("channels.toml")
+        );
+        assert_eq!(alerts_path(&live, env(&windows)), roaming("alerts.toml"));
     }
 
     #[test]
