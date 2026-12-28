@@ -186,6 +186,7 @@ fn look(kind: Kind) -> (&'static str, Color) {
         Kind::Aircraft => ("▲", Color::Rgb(110, 210, 230)),
         Kind::Ship => ("◆", Color::Rgb(100, 160, 255)),
         Kind::Station => ("■", Color::Rgb(220, 130, 220)),
+        Kind::Balloon => ("○", Color::Rgb(250, 200, 90)),
         Kind::Other => ("●", Color::White),
     }
 }

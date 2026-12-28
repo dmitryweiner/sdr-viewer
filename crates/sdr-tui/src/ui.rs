@@ -77,10 +77,7 @@ const MESH_KEYS: [(&str, &str); 8] = [
 
 const DECODER_KEYS: [(&str, &str); 6] = [
     ("↑, ↓", "select a device (PgUp, PgDn, Home, End)"),
-    (
-        "[, ]",
-        "tune to the decoders' next band: RDS, APRS, AIS, POCSAG, rtl_433, ADS-B",
-    ),
+    ("[, ]", "tune to the decoders' next band, from RDS to ADS-B"),
     ("v", "the devices on a map, or the list"),
     (
         "map: ←→↑↓",

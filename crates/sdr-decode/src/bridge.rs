@@ -33,6 +33,7 @@ use crate::pocsag;
 use crate::rds::{self, Heard, Told, Tour, Visit};
 use crate::repeats::Repeats;
 use crate::rtl433;
+use crate::sonde;
 use crate::timeline::Timeline;
 use crate::window;
 
@@ -45,16 +46,18 @@ pub enum Decoder {
     Aprs,
     Pocsag,
     Rds,
+    Sonde,
 }
 
 impl Decoder {
-    pub const ALL: [Decoder; 6] = [
+    pub const ALL: [Decoder; 7] = [
         Decoder::Rtl433,
         Decoder::Adsb,
         Decoder::Ais,
         Decoder::Aprs,
         Decoder::Pocsag,
         Decoder::Rds,
+        Decoder::Sonde,
     ];
 
     /// The decoder of a `name`, as its messages are kept.
@@ -73,6 +76,7 @@ impl Decoder {
             Decoder::Aprs => "APRS",
             Decoder::Pocsag => "POCSAG",
             Decoder::Rds => "RDS",
+            Decoder::Sonde => "Radiosonde",
         }
     }
 
@@ -85,6 +89,7 @@ impl Decoder {
             Decoder::Aprs => Some(2),
             Decoder::Rds => Some(3),
             Decoder::Pocsag => Some(4),
+            Decoder::Sonde => Some(5),
             Decoder::Adsb => None,
         }
     }
@@ -96,6 +101,7 @@ impl Decoder {
             Decoder::Aprs => aprs::PROGRAM,
             Decoder::Rds => rds::PROGRAM,
             Decoder::Pocsag => pocsag::PROGRAM,
+            Decoder::Sonde => sonde::PROGRAM,
             _ => self.name(),
         }
     }
@@ -133,6 +139,10 @@ impl Decoder {
             (Decoder::Rds, System::Windows) => {
                 "redsea is not installed: it has no build for Windows"
             }
+            (Decoder::Sonde, System::Windows) => {
+                "rs41mod is not installed: it has no build for Windows"
+            }
+            (Decoder::Sonde, _) => "rs41mod is not installed: the app's decoders.sh builds it",
             (Decoder::Rds, _) => "redsea is not installed: the app's decoders.sh builds it",
             (Decoder::Ais, _) => "AIS-catcher is not installed: the app's decoders.sh builds it",
             (Decoder::Adsb, _) => "ADS-B is decoded by the app",
@@ -185,8 +195,8 @@ pub struct Feed {
     /// And those of pieces there was no room for.
     kept: Vec<Vec<Iq>>,
     dropped: u64,
-    /// Whether `rtl_433`, AIS-catcher, direwolf, redsea and multimon-ng
-    /// hear: a band of a decoder that does not is not handed over.
+    /// Whether `rtl_433`, AIS-catcher, direwolf, redsea, multimon-ng and
+    /// rs41mod hear: a band of a decoder that does not is not handed over.
     heard: Arc<[AtomicBool; DECODERS]>,
     /// The decoder of the last piece's band: coming to a band nobody
     /// hears is told with an empty piece, so the screen learns why.
@@ -203,15 +213,16 @@ pub struct Inlet {
 }
 
 /// The decoders run as processes, which may be missing.
-const DECODERS: usize = 5;
+const DECODERS: usize = 6;
 
 /// Where the decoders of one channel hear, and where `rtl_433`'s window
 /// is while the band holds it: their region's, or what the user named
-/// (`--aprs`, `--pocsag`, `--rtl433`).
+/// (`--aprs`, `--pocsag`, `--sonde`, `--rtl433`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Frequencies {
     pub aprs_hz: f64,
     pub pager_hz: f64,
+    pub sonde_hz: f64,
     pub window_hz: f64,
 }
 
@@ -220,6 +231,7 @@ impl Default for Frequencies {
         Frequencies {
             aprs_hz: aprs::FREQ_HZ,
             pager_hz: pocsag::FREQ_HZ,
+            sonde_hz: sonde::FREQ_HZ,
             window_hz: window::DEFAULT_HZ,
         }
     }
@@ -341,7 +353,8 @@ impl Feed {
 }
 
 /// Which decoder a band is for: ADS-B while it is centred on 1090 MHz,
-/// AIS on 162 MHz, APRS and POCSAG on their channels at `frequencies`,
+/// AIS on 162 MHz, APRS, POCSAG and radiosondes on their channels at
+/// `frequencies`,
 /// RDS in the FM broadcast band, otherwise `rtl_433`'s window.
 pub fn decoder_of(center_hz: f64, rate: u32, frequencies: &Frequencies) -> Decoder {
     if adsb::hears(center_hz, rate) {
@@ -352,6 +365,8 @@ pub fn decoder_of(center_hz: f64, rate: u32, frequencies: &Frequencies) -> Decod
         Decoder::Aprs
     } else if pocsag::hears(center_hz, rate, frequencies.pager_hz) {
         Decoder::Pocsag
+    } else if sonde::hears(center_hz, rate, frequencies.sonde_hz) {
+        Decoder::Sonde
     } else if rds::hears(center_hz, rate) {
         Decoder::Rds
     } else {
@@ -380,6 +395,7 @@ impl Setup {
                 Decoder::Ais => ais::CENTER_HZ,
                 Decoder::Aprs => frequencies.aprs_hz,
                 Decoder::Pocsag => frequencies.pager_hz,
+                Decoder::Sonde => frequencies.sonde_hz,
                 _ => piece.window_hz,
             },
         }
@@ -395,6 +411,9 @@ impl Setup {
             Decoder::Rds => Downconverter::exactly(self.rate, offset, rds::decimation(self.rate)),
             Decoder::Pocsag => {
                 Downconverter::exactly(self.rate, offset, pocsag::decimation(self.rate))
+            }
+            Decoder::Sonde => {
+                Downconverter::exactly(self.rate, offset, sonde::decimation(self.rate))
             }
             _ => Downconverter::to_rate(self.rate, offset, window::WIDTH_HZ),
         }
@@ -440,8 +459,7 @@ fn command(program: &str) -> std::process::Command {
     std::process::Command::new(program)
 }
 
-/// Starts `rtl_433` (unless not `rtl433`), AIS-catcher, direwolf and
-/// redsea.
+/// Starts `rtl_433` (unless not `rtl433`) and the others.
 pub fn spawn_decoders(rtl433: bool) -> Spawn {
     Box::new(move |launch| {
         use std::process::Stdio;
@@ -452,6 +470,7 @@ pub fn spawn_decoders(rtl433: bool) -> Spawn {
             Decoder::Aprs => (aprs::PROGRAM, true),
             Decoder::Rds => (rds::PROGRAM, true),
             Decoder::Pocsag => (pocsag::PROGRAM, true),
+            Decoder::Sonde => (sonde::PROGRAM, true),
             Decoder::Rtl433 | Decoder::Adsb => return None,
         };
         let pipe = || if piped { Stdio::piped() } else { Stdio::null() };
@@ -714,6 +733,7 @@ impl Session {
             }
             None if setup.decoder == Decoder::Rds => rds::args(rate),
             None if setup.decoder == Decoder::Pocsag => pocsag::args(),
+            None if setup.decoder == Decoder::Sonde => sonde::args(),
             None => rtl433::args(setup.window_hz, rate),
         };
         let launch = Launch {
@@ -981,6 +1001,7 @@ fn read<T>(
     let last_error = std::thread::spawn(move || last_line(errors));
     let mut repeats = Repeats::default();
     let mut packets = aprs::Lines::default();
+    let mut frames = sonde::Frames::default();
     let mut said = |line: &str| {
         if let Some(station) = &station {
             lock(&station.visit).read(line);
@@ -990,6 +1011,7 @@ fn read<T>(
             Decoder::Ais => ais::parse(line).map(|message| (None, message)),
             Decoder::Aprs => packets.read(line, freq_hz).map(|message| (None, message)),
             Decoder::Pocsag => pocsag::parse(line, freq_hz).map(|message| (None, message)),
+            Decoder::Sonde => frames.read(line, freq_hz).map(|message| (None, message)),
             _ => rtl433::parse(line),
         };
         let Some((position_s, mut message)) = parsed else {
@@ -1313,8 +1335,13 @@ mod tests {
         let named = Frequencies {
             aprs_hz: 144.39e6,
             pager_hz: 153e6,
+            sonde_hz: 402e6,
             window_hz: 315e6,
         };
+        assert_eq!(decoder_of(402.3e6, RATE, &named), Decoder::Sonde);
+        assert_eq!(decoder_of(405.6e6, RATE, &named), Decoder::Rtl433);
+        let usual = Frequencies::default();
+        assert_eq!(decoder_of(405.6e6, RATE, &usual), Decoder::Sonde);
         assert_eq!(decoder_of(166.35e6, RATE, &named), Decoder::Rtl433);
         assert_eq!(decoder_of(153e6, RATE, &named), Decoder::Pocsag);
         assert_eq!(decoder_of(144.39e6, RATE, &named), Decoder::Aprs);
@@ -1985,6 +2012,53 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
         assert_eq!(page.device.id, Some(DEMO_PAGER.0.to_string()));
         let text = page.fields.iter().find(|(name, _)| name == "message");
         assert_eq!(text.map(|(_, said)| said.as_str()), Some(DEMO_PAGER.1));
+    }
+
+    /// The demo's radiosonde through the bridge to the rs41mod
+    /// installed, a receiver's error off its frequency too.
+    #[test]
+    #[ignore = "needs rs41mod installed"]
+    fn live_rs41mod_reads_the_demo_s_sonde() {
+        use sdr_core::Source;
+        use sdr_core::generator::{DEMO_SONDE, Generator, GeneratorConfig};
+
+        for off_hz in [0.0, 2_000.0] {
+            let mut generator = Generator::new(GeneratorConfig::demo());
+            generator.tune(405.6e6).unwrap();
+            let info = generator.info();
+            let named = Frequencies {
+                sonde_hz: 405.3e6 + off_hz,
+                ..Frequencies::default()
+            };
+            let (mut feed, inlet) = channel(4_000, named);
+            let mut buf = vec![Iq::new(0.0, 0.0); 16 * 1024];
+            let mut first = 0;
+            while first < 14 * u64::from(info.sample_rate) {
+                let n = generator.read(&mut buf).unwrap();
+                assert!(feed.hand(&buf[..n], first, &info, 433.92e6));
+                first += n as u64;
+            }
+            drop(feed);
+            let (told, updates) = mpsc::channel();
+            run(inlet, spawn_decoders(false), move |update| {
+                let _ = told.send(update);
+            });
+            let updates: Vec<DecoderUpdate> = updates.try_iter().collect();
+            let messages = messages(&updates);
+            // The first frame read and the tenth after it.
+            assert_eq!(messages.len(), 2, "{off_hz} Hz off: {updates:?}");
+            let sonde = messages[0];
+            assert_eq!(sonde.decoder, Decoder::Sonde);
+            assert_eq!(sonde.device.id.as_deref(), Some(DEMO_SONDE.serial));
+            let field = |name: &str| {
+                let found = sonde.fields.iter().find(|(field, _)| field == name);
+                found.map(|(_, said)| said.as_str())
+            };
+            assert_eq!(field("latitude"), Some("40.78"));
+            assert_eq!(field("drift_km_h"), Some("72"));
+            assert_eq!(field("climb_m_s"), Some("5"));
+            assert_eq!(field("drift_deg"), Some("90"));
+        }
     }
 
     /// The demo's two broadcast stations through the bridge to the

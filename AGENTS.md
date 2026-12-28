@@ -121,7 +121,9 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   NEWS` at 100.4: `--center 100M`); with the pager's channel in the
   band (`--pocsag FREQ`, 166.35M by default) multimon-ng POCSAG (the
   generator pages `1234567` every 10 s from 1.5 s: `--center
-  166.35M`); at `--center 1090M` the app's own ADS-B. `--snapshot 160x45
+  166.35M`); with the radiosonde's (`--sonde FREQ`, 405.3M by default)
+  rs41mod (the generator's `SDR00001`, a frame a second: `--center
+  405.6M`); at `--center 1090M` the app's own ADS-B. `--snapshot 160x45
   --screen 8 --secs 12` waits for it and lists what it decoded (the
   generator's remote: at 3.5 and 10.5 s).
 - `cargo test -p sdr-decode -- --ignored --nocapture live_` — the demo
@@ -129,7 +131,8 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   and `testdata/tpms433.cu8`, a tyre's sensor from the air, and
   `testdata/ais162.cu8` through AIS-catcher, four ships, the
   generator's APRS station through direwolf, its two broadcast
-  stations through redsea, and its pager through multimon-ng; `cargo test -p sdr-core -- --ignored
+  stations through redsea, its pager through multimon-ng, and its
+  radiosonde through rs41mod; `cargo test -p sdr-core -- --ignored
   live_` — the generator's RDS bits through `redsea -i bits`;
   `cargo test --release -p sdr-decode -- --ignored --nocapture bench_` —
   the bridge's cost a sample (`cat` in place of `rtl_433`), and the
@@ -215,11 +218,11 @@ the SigMF test did, and the raise to 0.1.1 broke it.
   the `PATH`. In the zip. No `pwsh` on the Mac: CI's jobs run it.
 - `scripts/version.sh` — the version of a package of this commit, for
   both of them.
-- `scripts/decoders.sh [--prefix DIR] [redsea|multimon-ng|AIS-catcher]…`
+- `scripts/decoders.sh [--prefix DIR] [redsea|multimon-ng|AIS-catcher|rs41mod]…`
   — builds the decoders Homebrew does not have, at commits pinned in it,
   into `~/.local/bin`; 30 s on this Mac. In the Mac's archive too, so it
   uses nothing else of the repository, and in the `.deb`
-  (`/usr/share/sdr-viewer/`); on Debian it builds the first and the last
+  (`/usr/share/sdr-viewer/`); on Debian it builds all but multimon-ng
   with apt's packages (sudo asks). A new version: raise the tag and
   the commit there, then `PATH=DIR/bin:$PATH cargo test -p sdr-decode --
   --ignored live_`, which CI's job `decoders` does on Ubuntu.
@@ -572,7 +575,9 @@ A Cargo workspace under `crates/` (the plan's section 4 lists them all;
 a crate is added in the phase that needs it):
 
 - `sdr-core` — `Source` trait (`read`, `tune`, `set_gain`,
-  `lost_samples`) and `Iq` samples; `clip` (samples at full scale); `generator` (seeded tones, gated bursts, noise; `Code`s: carriers keyed pulse by pulse with 20 µs edges, `Code::ev1527` a remote — the demo presses one at 433.95 MHz every 7 s from 3.5 s; `Code::mode_s` Mode S frames, keyed hard — the demo's aircraft at 1090 MHz, 738DE0 `DEMO1` over New York (40.75 N 73.98 W), four frames a second; a code's pulses come round its period; `Fm`: a carrier frequency-modulated by a sound, `Fm::aprs_demo` the demo's APRS station `N0CALL-9` at 144.8 MHz, at 40.725 N 74.0 W, every 10 s from 2.5 s — `aprs-demo.s16`, a packet's sound from direwolf's `gen_packets` (the WAV of a file with the packet's line, its 44-byte header cut); `Fm::pocsag_demo` the demo's pager at 166.35 MHz, `DEMO_PAGER` (`1234567`, "sdr-viewer demo page") every 10 s from 1.5 s, ±4.5 kHz, a sample of sound a bit; `Fm::rds` a broadcast station, ±75 kHz, its MPX looped — `DEMO_STATIONS`, `SDR DEMO` at 99.6 MHz with a RadioText and `SDR NEWS` at 100.4 MHz without, their MPX worked out once a process (`DEMO_MPX`); a tone beyond its band is not heard, as a receiver's filters keep it out), `rds` (the generator's RDS: `block` with its checkword and offset, `groups` — a cycle of 19, so it loops whole at 2.4 MS/s: the name in 0A, 60 characters of RadioText in 2A — `bits`, `mpx`: programme tones, the pilot and the data, differential biphase on 57 kHz), `pocsag` (the generator's pager: `codeword`, BCH(31,21) and parity; `page`: idle up to the address's frame, the address, the 7-bit text, sync words a batch; `bits` after the 576-bit preamble; `sound`, a 1 the lower frequency), `file` (raw IQ
+  `lost_samples`) and `Iq` samples; `clip` (samples at full scale); `generator` (seeded tones, gated bursts, noise; `Code`s: carriers keyed pulse by pulse with 20 µs edges, `Code::ev1527` a remote — the demo presses one at 433.95 MHz every 7 s from 3.5 s; `Code::mode_s` Mode S frames, keyed hard — the demo's aircraft at 1090 MHz, 738DE0 `DEMO1` over New York (40.75 N 73.98 W), four frames a second; a code's pulses come round its period; `Fm`: a carrier frequency-modulated by a sound, `Fm::aprs_demo` the demo's APRS station `N0CALL-9` at 144.8 MHz, at 40.725 N 74.0 W, every 10 s from 2.5 s — `aprs-demo.s16`, a packet's sound from direwolf's `gen_packets` (the WAV of a file with the packet's line, its 44-byte header cut); `Fm::pocsag_demo` the demo's pager at 166.35 MHz, `DEMO_PAGER` (`1234567`, "sdr-viewer demo page") every 10 s from 1.5 s, ±4.5 kHz, a sample of sound a bit; `Fm::rds` a broadcast station, ±75 kHz, its MPX looped — `DEMO_STATIONS`, `SDR DEMO` at 99.6 MHz with a RadioText and `SDR NEWS` at 100.4 MHz without, their MPX worked out once a process (`DEMO_MPX`); a tone beyond its band is not heard, as a receiver's filters keep it out), `rds` (the generator's RDS: `block` with its checkword and offset, `groups` — a cycle of 19, so it loops whole at 2.4 MS/s: the name in 0A, 60 characters of RadioText in 2A — `bits`, `mpx`: programme tones, the pilot and the data, differential biphase on 57 kHz), `pocsag` (the generator's pager: `codeword`, BCH(31,21) and parity; `page`: idle up to the address's frame, the address, the 7-bit text, sync words a batch; `bits` after the 576-bit preamble; `sound`, a 1 the lower frequency), `rs41` (the generator's radiosonde: `frame` of a
+  `Sonde` — header, two Reed-Solomon words, blocks with their CRC, proved on a
+  frame heard — and `sound`, a frame a second), `file` (raw IQ
   formats, looping), `pace` (real-time playback, `Clock` trait), `platform` (`System`: Mac or
   Linux, `here()`), `rate`
   (`RateMeter`), `units` (parse/format Hz), `bands` (`band_at`: the name of the band a
@@ -704,7 +709,7 @@ a crate is added in the phase that needs it):
   reader's end, `hand` without waiting, counting what is left out,
   `hand_waiting` for snapshots, nothing handed that no decoder hears;
   `decoder_of` a band; `Frequencies`: the APRS and the pager's
-  channels and `rtl_433`'s window, the region's or the user's
+  channels, the radiosonde's and `rtl_433`'s window, the region's or the user's
   (`channel(depth, frequencies)`, `Feed::window`); `run`: ADS-B in the thread itself for the band
   of 1090 MHz, else narrows each `Piece` to its window — AIS-catcher's
   around 162 MHz (`Downconverter::exactly`, to 96 kS/s), in the FM
@@ -748,7 +753,11 @@ a crate is added in the phase that needs it):
   and 2400; `Sound`: FM, the channel's offset let go over 0.1 s, to
   22 050 S/s by straight lines; `parse`: a page of `MODEL` "POCSAG",
   its address the id, `message` or `kind` "tone", `function`, `baud`;
-  an address under 8 is a codeword of zeros, no page), `listen` (the
+  an address under 8 is a codeword of zeros, no page), `sonde`
+  (`hears`: the radiosonde's channel in the band at a multiple of 48 kS/s;
+  `args`: 16-bit pairs from stdin, `--dc` follows the receiver's error,
+  some 5 kHz; `Frames::read`: rs41mod's JSON a frame, one of ten told, a
+  `Message` of `MODEL` "RS41", its place only with satellites), `listen` (the
   sound listened to: `Mode` — NFM, AM, WFM; `of` a frequency's band,
   `next`, `width_hz`, `squelched` — `Listen`, a channel and its mode
   (`band`, `heard_in` a band whole); `Listener`: the channel narrowed
@@ -1069,7 +1078,8 @@ a crate is added in the phase that needs it):
   decoder: centred on 1090 MHz, ADS-B in the bridge's thread, and
   `rtl_433` is ended; holding 162 MHz's two channels, AIS-catcher;
   holding 144.800 MHz, direwolf; holding the pager's channel
-  (`--pocsag`, 166.35 MHz), multimon-ng; centred in 87.5–108 MHz, redsea, a
+  (`--pocsag`, 166.35 MHz), multimon-ng; holding the radiosonde's
+  (`--sonde`, 405.3 MHz), rs41mod; centred in 87.5–108 MHz, redsea, a
   process of its own for each station's visit, the stations in turn as
   the bridge's own spectrum of the band shows them (`rds::Tour`), the
   band looked at again after each round, no station heard meanwhile

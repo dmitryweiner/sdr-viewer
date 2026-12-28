@@ -13,6 +13,7 @@ pub mod pocsag;
 pub mod rds;
 pub mod repeats;
 pub mod rtl433;
+pub mod sonde;
 pub mod timeline;
 pub mod window;
 

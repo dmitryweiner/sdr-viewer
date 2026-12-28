@@ -183,7 +183,7 @@ fn header_line(view: &DecodersView) -> Line<'static> {
             )));
         }
         Link::Listening {
-            decoder: Decoder::Adsb | Decoder::Ais | Decoder::Aprs | Decoder::Pocsag | Decoder::Rds,
+            decoder: _,
             center_hz,
             rate,
         } => {
@@ -215,7 +215,8 @@ fn empty_text(link: &Link) -> String {
                  moves its window.";
     let adsb = "Tuned to 1090 MHz, ADS-B hears aircraft; to 162 MHz, AIS-catcher hears ships; \
                 to the APRS channel (--aprs, 144.8 MHz), direwolf hears APRS; to the pager's \
-                channel (--pocsag, 166.35 MHz), multimon-ng hears its pages; to 87.5–108 MHz, \
+                channel (--pocsag, 166.35 MHz), multimon-ng hears its pages; to the radiosonde's \
+                (--sonde, 405.3 MHz), rs41mod hears it; to 87.5–108 MHz, \
                 redsea hears the stations' RDS.";
     match link {
         Link::Off => format!("rtl_433 is off: started with --no-rtl433. {adsb}"),
@@ -251,6 +252,16 @@ fn empty_text(link: &Link) -> String {
         } => format!(
             "No page heard yet. multimon-ng hears {}; --pocsag names another channel: a \
              network's channel is local, and the panorama (7) shows what comes and goes.",
+            format_hz(*center_hz)
+        ),
+        Link::Listening {
+            decoder: Decoder::Sonde,
+            center_hz,
+            ..
+        } => format!(
+            "No radiosonde heard yet. rs41mod hears {}; --sonde names another frequency: a \
+             weather station's balloons fly some two hours, most twice a day, from about \
+             an hour before 00 and 12 UTC.",
             format_hz(*center_hz)
         ),
         Link::Listening {

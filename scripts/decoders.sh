@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the decoders the system's own archive does not have — redsea
-# (RDS) and AIS-catcher (AIS), and for a Mac multimon-ng (POCSAG) — and
-# puts the programs in ~/.local/bin, each at the version the app was tried
+# (RDS), AIS-catcher (AIS) and rs41mod (radiosondes), and for a Mac
+# multimon-ng (POCSAG) — and puts the programs in ~/.local/bin, each at the version the app was tried
 # with, checked by its commit. The rest are packages: `brew install
 # rtl_433 direwolf sox`; on Debian and Ubuntu the app's .deb brings them.
 #
@@ -22,12 +22,12 @@ wanted=()
 while (($#)); do
   case $1 in
     --prefix) prefix=${2:?--prefix wants a directory}; shift 2 ;;
-    redsea | multimon-ng | AIS-catcher) wanted+=("$1"); shift ;;
-    *) echo "usage: decoders.sh [--prefix DIR] [redsea|multimon-ng|AIS-catcher]..." >&2; exit 2 ;;
+    redsea | multimon-ng | AIS-catcher | rs41mod) wanted+=("$1"); shift ;;
+    *) echo "usage: decoders.sh [--prefix DIR] [redsea|multimon-ng|AIS-catcher|rs41mod]..." >&2; exit 2 ;;
   esac
 done
 if ((${#wanted[@]} == 0)); then
-  wanted=(redsea AIS-catcher)
+  wanted=(redsea AIS-catcher rs41mod)
   # Debian has multimon-ng.
   command -v apt-get > /dev/null || wanted+=(multimon-ng)
 fi
@@ -63,6 +63,14 @@ fetch() {
   local got
   got=$(git -C "$work/src" rev-parse HEAD)
   [[ $got == "$3" ]] || { echo "$1: $2 is $got, not $3" >&2; exit 1; }
+}
+
+# fetch_commit URL COMMIT: the same of a project that tags no versions.
+fetch_commit() {
+  rm -rf "$work/src" "$work/build"
+  git init --quiet "$work/src"
+  git -C "$work/src" fetch --quiet --depth 1 "$1" "$2"
+  git -C "$work/src" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
 }
 
 put() {
@@ -104,6 +112,13 @@ build_AIS-catcher() {
   cmake -S "$work/src" -B "$work/build" -DCMAKE_BUILD_TYPE=Release "${off[@]}"
   cmake --build "$work/build" --parallel
   put "$work/build/AIS-catcher" AIS-catcher
+}
+
+build_rs41mod() {
+  need "" "git gcc make libc6-dev"
+  fetch_commit https://github.com/rs1729/RS.git a69621005be4ffc174ca7ae172c9183661097f2a
+  make -C "$work/src/demod/mod" rs41mod
+  put "$work/src/demod/mod/rs41mod" rs41mod
 }
 
 for decoder in "${wanted[@]}"; do

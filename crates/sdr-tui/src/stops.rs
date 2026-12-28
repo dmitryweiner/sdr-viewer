@@ -38,6 +38,7 @@ pub fn stops(frequencies: &Frequencies) -> Vec<Stop> {
         stop(Decoder::Aprs, frequencies.aprs_hz + BESIDE_HZ),
         stop(Decoder::Ais, ais::CENTER_HZ),
         stop(Decoder::Pocsag, frequencies.pager_hz + BESIDE_HZ),
+        stop(Decoder::Sonde, frequencies.sonde_hz + BESIDE_HZ),
         Stop {
             window_hz: Some(frequencies.window_hz),
             ..stop(Decoder::Rtl433, frequencies.window_hz + BESIDE_HZ)
@@ -82,10 +83,10 @@ mod tests {
         let stops = stops(&Frequencies::default());
         assert_eq!(
             centres(&stops),
-            [100e6, 145.1e6, 162e6, 166.65e6, 434.22e6, 1090e6]
+            [100e6, 145.1e6, 162e6, 166.65e6, 405.6e6, 434.22e6, 1090e6]
         );
         let window: Vec<_> = stops.iter().map(|stop| stop.window_hz).collect();
-        assert_eq!(window, [None, None, None, None, Some(433.92e6), None]);
+        assert_eq!(window, [None, None, None, None, None, Some(433.92e6), None]);
     }
 
     #[test]
@@ -95,6 +96,7 @@ mod tests {
             Frequencies {
                 aprs_hz: 144.39e6,
                 pager_hz: 152.48e6,
+                sonde_hz: 402.7e6,
                 window_hz: 315e6,
             },
         ] {
@@ -126,7 +128,7 @@ mod tests {
         let at = |hz, up| next(&frequencies, hz, up).center_hz;
         // Off every stop: the nearest above or below.
         assert_eq!(at(433.92e6, true), 434.22e6);
-        assert_eq!(at(433.92e6, false), 166.65e6);
+        assert_eq!(at(433.92e6, false), 405.6e6);
         // On a stop: its neighbours.
         assert_eq!(at(162e6, true), 166.65e6);
         assert_eq!(at(162e6, false), 145.1e6);

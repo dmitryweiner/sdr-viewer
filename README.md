@@ -16,7 +16,8 @@ HackerGadgets AIO V2 board.
   signal; a mark on what was not there before at that time of day.
 - **Read it**: sensors, remotes and car tyres (`rtl_433`), aircraft
   (ADS-B, the app's own decoder), ships (AIS), radio amateurs' packets
-  (APRS), pagers (POCSAG), the broadcast stations' names and texts (RDS).
+  (APRS), pagers (POCSAG), weather balloons (radiosondes), the broadcast
+  stations' names and texts (RDS).
 - **Hear it**: AM, narrow FM and broadcast FM, with a squelch.
 - **Know where it is**: aircraft, ships, stations and Meshtastic nodes on
   an offline map of the world, with their distances when there is a GPS.
@@ -85,7 +86,7 @@ The app itself needs nothing more. What it runs when it is there:
 | listening, the alerts' tone | sox | `brew install sox` |
 | ISM sensors, remotes, tyres | rtl_433 | `brew install rtl_433` |
 | APRS | direwolf | `brew install direwolf` |
-| RDS, pagers, ships | redsea, multimon-ng, AIS-catcher | `./decoders.sh` (in the sources `scripts/decoders.sh`): not in Homebrew, it builds them into `~/.local/bin`, with what the build needs from Homebrew |
+| RDS, pagers, ships, radiosondes | redsea, multimon-ng, AIS-catcher, rs41mod | `./decoders.sh` (in the sources `scripts/decoders.sh`): not in Homebrew, it builds them into `~/.local/bin`, with what the build needs from Homebrew |
 | aircraft (ADS-B) | — | the app's own |
 | distances, with a USB GPS | gpsd | `brew install gpsd`; without a GPS no distances are told |
 
@@ -113,11 +114,11 @@ recommends — `rtl-433`, `direwolf` and `multimon-ng` for the decoders,
 `alsa-utils` for the sound: some 60 MB on a fresh Ubuntu, as `rtl-433`
 brings other receivers' libraries (`--no-install-recommends`: none of
 them). `gpsd` and `meshtasticd` are yours to add. For the broadcast
-stations' names (RDS) and the ships (AIS), which Debian has no decoders
-for:
+stations' names (RDS), the ships (AIS) and the radiosondes, which Debian
+has no decoders for:
 
 ```sh
-/usr/share/sdr-viewer/decoders.sh      # builds redsea and AIS-catcher into ~/.local/bin
+/usr/share/sdr-viewer/decoders.sh      # builds redsea, AIS-catcher and rs41mod into ~/.local/bin
 ```
 
 It asks for the password to install what the build needs. If it made
@@ -163,7 +164,8 @@ into the folder `decoders` beside the app; one on the `PATH` does too.
 Aircraft (ADS-B) are decoded by the app itself. What Windows does not
 have:
 
-- **RDS**, the broadcast stations' names: redsea has no build for it;
+- **RDS**, the broadcast stations' names, and the **radiosondes**: redsea
+  and rs41mod have no build for it;
 - **APRS without a sound output**: direwolf does not start where there is
   none, though it plays nothing;
 - the LoRa radio: the Meshtastic pulse (screen 6) shows a node on the
@@ -550,7 +552,7 @@ band is (`[` `]`).
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a device (`Esc` lets go) |
 | `v` | the devices on a map, or the list (see [The map](#the-map)): on the map the arrows move it (Shift: a view), `PgUp` `PgDn` select, `c` fits all again |
-| `[` `]` | tune to the decoders' next band down or up, round: RDS (100 MHz), APRS (300 kHz above `--aprs`), AIS (162 MHz), POCSAG (300 kHz above `--pocsag`), `rtl_433` (300 kHz above `--rtl433`, its window put back there), ADS-B (1090 MHz) — beside a channel, so the receiver's spike is not on it |
+| `[` `]` | tune to the decoders' next band down or up, round: RDS (100 MHz), APRS (300 kHz above `--aprs`), AIS (162 MHz), POCSAG (300 kHz above `--pocsag`), a radiosonde (300 kHz above `--sonde`), `rtl_433` (300 kHz above `--rtl433`, its window put back there), ADS-B (1090 MHz) — beside a channel, so the receiver's spike is not on it |
 | `+` `-` | less, more time to a column: 10 s, 30 s, 1 m, 5 m, 15 m, 1 h; on the map, closer and further |
 | `X` `X` | erase the devices of the decoder on the screen (it asks once): the rows, the feed, and with a database its messages there too; the other decoders' stay. What is decoded from then on is caught afresh. The log's events stay |
 
@@ -641,6 +643,29 @@ generator pages `1234567` every 10 s from 1.5 s:
 
 ```sh
 sdr-viewer --demo --center 166.35M --snapshot 160x45 --screen 8 --secs 12
+```
+
+#### Weather balloons: radiosondes
+
+With a radiosonde's channel in the band — 405.300 MHz, or another named
+with `--sonde FREQ`: every weather station's balloons have a frequency of
+their own in 400.15–406 MHz, which [SondeHub](https://sondehub.org) knows
+— at a multiple of 48 kS/s, as 2.4 MS/s is, the screen hears Vaisala's
+RS41, the sonde most of the world's stations fly, through rs41mod of
+[rs1729/RS](https://github.com/rs1729/RS) (see [Install](#install)). A row
+a sonde, by its serial number: its height, climb, the speed and direction
+it drifts with the wind, the temperature and the humidity — from up to a
+minute after it is first heard: the sensors' settings come in pieces — and
+its position, on the map too (`v`), and how far it is while the GPS has a
+fix. A sonde sends a frame a second for some two hours, up to 30 km and
+back; one of each ten is told and kept, at the moment it came. They fly
+twice a day, begun about an hour before 00 and 12 UTC. A receiver up to 5
+kHz off is followed (12 parts per million); one further off wants the
+frequency where the spectrum shows the sonde in `--sonde`. The generator
+has a sonde at 405.3 MHz, `SDR00001`:
+
+```sh
+sdr-viewer --demo --center 405.6M --snapshot 160x45 --screen 8 --secs 12
 ```
 
 #### Broadcast stations: RDS
@@ -970,7 +995,7 @@ listens); `heard` the judged events as the detector keeps them: the
 
 `decoded` has what the decoders read: the session, the wall-clock start
 (the session's start plus the time in the stream) and the stream's time,
-the device (`model`, `channel`, `device_id`), where and how strong
+the decoder (`decoder`: `rtl_433`, `ADS-B`, `AIS`, `Radiosonde`…), the device (`model`, `channel`, `device_id`), where and how strong
 (`freq_hz`, `rssi_db`, `snr_db`), and the decoder's line as `rtl_433`
 writes one (`json`, every field; ADS-B's, AIS-catcher's, direwolf's and
 redsea's are written so). They go after 7 days, or with `X` `X` on screen 8:
