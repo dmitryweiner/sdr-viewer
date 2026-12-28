@@ -253,6 +253,17 @@ mod tests {
         assert_eq!(taken(&queue, 4), [5, 6, 7, 8]);
     }
 
+    /// `cargo test -p sdr-viewer -- --ignored live_`: two beeps.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs a sound output"]
+    fn live_the_sound_card_plays_the_tone_to_its_end() {
+        let began = std::time::Instant::now();
+        crate::alerts::play_tone(&crate::alerts::wav()).unwrap();
+        let took = began.elapsed().as_secs_f64();
+        assert!((0.32..3.0).contains(&took), "{took}");
+    }
+
     #[test]
     fn a_sample_may_come_in_two_writes() {
         let queue = Queue::new(2);

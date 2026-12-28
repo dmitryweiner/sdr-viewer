@@ -1,4 +1,5 @@
-# Temporary: what the decoders do on Windows. Removed before the merge.
+# Temporary: what the decoders and the sound do on Windows. Removed before
+# the merge.
 name: Windows probe
 on: pull_request
 jobs:
@@ -9,29 +10,13 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: LABSN/sound-ci-helpers@v1
+        continue-on-error: true
       - run: powershell -ExecutionPolicy Bypass -File scripts/decoders.ps1
-      - run: |
-          cat > probe.py <<'PY'
-          import os, subprocess, time
-          raw = os.urandom(4_000_000)
-          clean = raw.replace(b"\x1a", b"\x1b").replace(b"\x0d", b"\x0c")
-          for name, data in (("raw", raw), ("clean", clean)):
-              p = subprocess.Popen(["scripts/decoders/rtl_433.exe", "-r", "cs16:433.92M:250k:-", "-F", "json"],
-                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-              wrote = 0
-              try:
-                  for at in range(0, len(data), 65536):
-                      p.stdin.write(data[at:at + 65536]); p.stdin.flush(); wrote = at + 65536
-                      time.sleep(0.02)
-              except OSError as err:
-                  print(name, "input closed after", wrote, err)
-              print(name, "wrote", wrote, "ended before its input:", p.poll())
-              try: p.stdin.close()
-              except OSError: pass
-              p.wait(20)
-          PY
-          python probe.py
+      - run: cargo test --workspace --no-fail-fast
       - if: always()
-        run: |
-          printf 'ADEVICE - null\nAGWPORT 0\nKISSPORT 0\nLOGFILE log.csv\n' > dw.conf
-          head -c 2000000 /dev/zero | scripts/decoders/direwolf.exe -c dw.conf -r 24000 -t 0 -q hd -a 0; echo "exit $?"
+        run: PATH="$PWD/scripts/decoders:$PATH" cargo test --no-fail-fast -p sdr-decode -- --ignored live_ --skip redsea
+      - if: always()
+        run: cargo test -p sdr-viewer -- --ignored --nocapture live_

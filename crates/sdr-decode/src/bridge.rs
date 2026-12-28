@@ -1003,9 +1003,12 @@ fn read<T>(
             Some(child.wait())
         }
         Output::Log(path, rest) => {
-            // Read, or it would stand still with a full pipe; its errors
-            // are there too.
-            let rest = std::thread::spawn(move || last_line(rest));
+            // Read, or it would stand still with a full pipe; why it
+            // fails is there too, with its whole usage after it.
+            let rest = std::thread::spawn(move || {
+                let lines = BufReader::new(rest).lines().map_while(Result::ok);
+                lines.filter(|line| line.starts_with("Could not")).last()
+            });
             follow(&path, || !matches!(child.try_wait(), Ok(None)), &mut said);
             last_said = rest.join().ok().flatten();
             Some(child.wait())
@@ -1072,6 +1075,13 @@ mod tests {
     use std::sync::mpsc;
 
     const RATE: u32 = 2_400_000;
+
+    /// A failed process's status, as the system's library tells it.
+    const EXIT_1: &str = if cfg!(windows) {
+        "exit code: 1"
+    } else {
+        "exit status: 1"
+    };
 
     fn band(center_hz: f64) -> SourceInfo {
         SourceInfo {
@@ -1215,8 +1225,7 @@ mod tests {
             .iter()
             .filter(|update| matches!(update, DecoderUpdate::Stopped(_)))
             .collect();
-        let why =
-            DecoderUpdate::Stopped("rtl_433 ended (exit status: 1): Unknown option -x".into());
+        let why = DecoderUpdate::Stopped(format!("rtl_433 ended ({EXIT_1}): Unknown option -x"));
         assert_eq!(stopped, [&why]);
     }
 
@@ -1514,7 +1523,7 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
         };
         let (mut feed, updates, thread) = running(quits);
         assert!(feed.hand(&samples(100), 0, &band(162e6), 433.92e6));
-        let why = "AIS-catcher ended (exit status: 1): RTLTCP: cannot open connection";
+        let why = format!("AIS-catcher ended ({EXIT_1}): RTLTCP: cannot open connection");
         assert_eq!(next(&updates), DecoderUpdate::Stopped(why.into()));
         drop(feed);
         thread.join().unwrap();
