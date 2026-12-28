@@ -1524,7 +1524,7 @@ echo "POCSAG1200: Address: 1234567  Function: 3  Alpha:   bytes $n<EOT>""#;
         let (mut feed, updates, thread) = running(quits);
         assert!(feed.hand(&samples(100), 0, &band(162e6), 433.92e6));
         let why = format!("AIS-catcher ended ({EXIT_1}): RTLTCP: cannot open connection");
-        assert_eq!(next(&updates), DecoderUpdate::Stopped(why.into()));
+        assert_eq!(next(&updates), DecoderUpdate::Stopped(why));
         drop(feed);
         thread.join().unwrap();
     }

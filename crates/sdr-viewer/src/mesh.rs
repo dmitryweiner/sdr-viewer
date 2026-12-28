@@ -390,10 +390,11 @@ mod tests {
     #[test]
     fn the_command_that_starts_meshtasticd_is_the_lora_script_beside_the_app() {
         let exe = Path::new("/home/dmw/sdr-viewer-check/sdr-viewer");
-        let beside = |path: &Path| path == Path::new("/home/dmw/sdr-viewer-check/lora.sh");
+        let script = exe.with_file_name("lora.sh");
+        let beside = |path: &Path| path == script;
         assert_eq!(
             starter("localhost:4403", Some(exe), beside, System::Linux).as_deref(),
-            Some("sudo /home/dmw/sdr-viewer-check/lora.sh on")
+            Some(format!("sudo {} on", script.display()).as_str())
         );
         assert_eq!(
             starter("127.0.0.1:4403", Some(exe), |_| false, System::Linux).as_deref(),
