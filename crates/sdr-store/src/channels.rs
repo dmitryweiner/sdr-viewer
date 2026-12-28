@@ -180,7 +180,7 @@ pub(crate) fn with_key(table: &[&str], key: &str, value: &str) -> String {
         let of = line.split_once('=').map(|(of, _)| of.trim());
         !blank_or_comment(line) && of == Some(key)
     };
-    if let Some(at) = table.iter().position(|line| is_it(line)) {
+    if let Some(at) = table.iter().position(is_it) {
         let (of, old) = table[at].split_once('=').expect("a key's line");
         let rest = old.trim_start();
         let spaces = &old[..old.len() - rest.len()];

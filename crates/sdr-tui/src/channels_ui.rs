@@ -143,7 +143,8 @@ fn draw_row(
     area: Rect,
 ) {
     let width = usize::from(NAME) - 1;
-    let label = match &row.channel.name {
+    let name = (row.channel.name.as_deref()).or(view.station_name(row.index));
+    let label = match name {
         Some(name) => name.chars().take(width).collect(),
         None => format_hz(row.channel.center_hz),
     };

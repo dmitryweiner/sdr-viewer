@@ -6,7 +6,9 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::time::Duration;
 
+use sdr_core::SpectrumFrame;
 use sdr_decode::listen::Mode;
+use sdr_decode::rds;
 use sdr_detect::{Channel, Channels, Event};
 
 use crate::kind::{Answer, Carried, Kind, Question};
@@ -29,6 +31,19 @@ pub const OPEN_LONG_ENOUGH: Duration = Duration::from_secs(1);
 /// worker the narrowing of a whole second of the band.
 const JUDGED_AT_ONCE: usize = 4;
 const JUDGED_EVERY: Duration = Duration::from_secs(1);
+
+/// The band's spectrum is looked at for broadcast stations so often, and a
+/// station not found for so long is off.
+const STATIONS_EVERY: Duration = Duration::from_secs(1);
+const STATION_GONE: Duration = Duration::from_millis(3_500);
+
+/// A station has a channel once it was found by so many looks in a row: an
+/// overloaded receiver shows one for a second or two that is none.
+const STATION_LOOKS: u32 = 3;
+
+/// A station this near a channel is that channel's: they stand 100 kHz
+/// apart at least, and are found on a raster of 50.
+const STATION_HZ: f64 = 75_000.0;
 
 /// How busy one channel was, second by second.
 #[derive(Debug, Clone, Default)]
@@ -53,6 +68,17 @@ struct Occupancy {
     /// Its centre in the file, when it is there: here it moves to where it
     /// is heard.
     filed_hz: Option<f64>,
+    /// The name its station told by RDS in this run.
+    station: Option<String>,
+}
+
+/// A broadcast station on the air: they are found by the spectrum, not by
+/// the detector, which breaks one into pieces.
+#[derive(Debug, Clone, Copy)]
+struct OnAir {
+    index: usize,
+    since: Duration,
+    seen: Duration,
 }
 
 impl Occupancy {
@@ -162,6 +188,11 @@ pub struct ChannelsView {
     history: Vec<Occupancy>,
     /// The events going on now: the channel and when it began.
     open: Vec<(usize, Duration)>,
+    /// The broadcast stations on; what the last look found and how many in
+    /// a row did, and when it was.
+    on_air: Vec<OnAir>,
+    found: Vec<(f64, u32)>,
+    looked: Option<Duration>,
     /// The stream time of the latest frame: the right edge of the strip.
     now: Duration,
     scale: usize,
@@ -311,6 +342,8 @@ impl ChannelsView {
                 sample_rate,
                 since: time,
             });
+            self.end_stations(|_| true);
+            self.found.clear();
             // A channel of the band before is none of this one's.
             self.selected = self.selected.filter(|&index| self.in_band(index));
         }
@@ -322,6 +355,97 @@ impl ChannelsView {
             self.period_next = next;
             self.refresh_period(next);
         }
+    }
+
+    /// Looks for broadcast stations in a frame of the broadcast band, once
+    /// a second: one found by three in a row has a channel, and a row.
+    pub fn on_spectrum(&mut self, frame: &SpectrumFrame) {
+        let due = (self.looked).is_none_or(|looked| frame.time >= looked + STATIONS_EVERY);
+        if !due || !rds::hears(frame.center_hz, frame.sample_rate) {
+            return;
+        }
+        self.looked = Some(frame.time);
+        let looks = |hz: f64| {
+            let before = (self.found.iter()).find(|(before, _)| (before - hz).abs() < STATION_HZ);
+            before.map_or(1, |(_, looks)| looks + 1)
+        };
+        let found: Vec<(f64, u32)> = rds::stations(frame)
+            .into_iter()
+            .map(|hz| (hz, looks(hz)))
+            .collect();
+        for &(hz, looks) in &found {
+            let index = match self.station_at(hz) {
+                Some(index) => index,
+                None if looks >= STATION_LOOKS => self.channels.add_station(hz),
+                None => continue,
+            };
+            if index == self.history.len() {
+                self.history.push(Occupancy::default());
+            }
+            if self.channels.list()[index].hidden {
+                continue;
+            }
+            if self.kind(index) != Some(Kind::Heard(Mode::Wfm)) {
+                self.history[index].carried = Carried::known(Kind::Heard(Mode::Wfm), hz);
+                self.settle(index, Mode::Wfm);
+            }
+            match self.on_air.iter_mut().find(|on| on.index == index) {
+                Some(on) => on.seen = frame.time,
+                None => self.on_air.push(OnAir {
+                    index,
+                    since: frame.time,
+                    seen: frame.time,
+                }),
+            }
+        }
+        self.found = found;
+        self.end_stations(|on| frame.time > on.seen + STATION_GONE);
+    }
+
+    /// The channel of the station at `hz`: one told so, or the user's.
+    fn station_at(&self, hz: f64) -> Option<usize> {
+        let list = self.channels.list().iter().enumerate();
+        let near = list.filter(|(_, channel)| {
+            let own = channel.name.is_some() || channel.hidden;
+            (own || channel.mode == Some(Mode::Wfm)) && (channel.center_hz - hz).abs() < STATION_HZ
+        });
+        let far = |channel: &Channel| (channel.center_hz - hz).abs();
+        near.min_by(|(_, a), (_, b)| far(a).total_cmp(&far(b)))
+            .map(|(index, _)| index)
+    }
+
+    /// Those of the stations on that `ended` says are off, counted.
+    fn end_stations(&mut self, ended: impl Fn(&OnAir) -> bool) {
+        let (off, on) = self.on_air.drain(..).partition(|on| ended(on));
+        self.on_air = on;
+        for OnAir { index, since, seen } in off {
+            self.history[index].add(since, seen, false);
+        }
+    }
+
+    /// The station at `hz` told its name by RDS.
+    pub fn name_station(&mut self, hz: f64, name: &str) {
+        let name = name.trim();
+        if let (Some(index), false) = (self.station_at(hz), name.is_empty()) {
+            self.history[index].station = Some(name.to_string());
+        }
+    }
+
+    /// The name channel `index` told of itself by RDS in this run.
+    pub fn station_name(&self, index: usize) -> Option<&str> {
+        self.history[index].station.as_deref()
+    }
+
+    /// The signals going on: each one's channel, and when it began.
+    fn going_on(&self) -> impl Iterator<Item = (usize, Duration)> {
+        let stations = self.on_air.iter().map(|on| (on.index, on.since));
+        self.open.iter().copied().chain(stations)
+    }
+
+    /// Whether the detector's events are not what channel `index` is told
+    /// by: a station's pieces.
+    fn is_station(&self, index: usize) -> bool {
+        self.channels.list()[index].mode == Some(Mode::Wfm)
     }
 
     /// The edges of the band received; before a frame has come, of all.
@@ -339,8 +463,8 @@ impl ChannelsView {
 
     /// The starts, in milliseconds, of the events going on in a channel.
     fn going(&self, index: usize) -> Vec<u64> {
-        let open = self.open.iter().filter(|(of, _)| *of == index);
-        open.map(|(_, start)| start.as_millis() as u64).collect()
+        let going = self.going_on().filter(|(of, _)| *of == index);
+        going.map(|(_, start)| start.as_millis() as u64).collect()
     }
 
     fn refresh_period(&mut self, index: usize) {
@@ -435,6 +559,13 @@ impl ChannelsView {
         self.open = open
             .filter_map(|(index, start)| Some((moved[index]?, start)))
             .collect();
+        let on_air = std::mem::take(&mut self.on_air).into_iter();
+        self.on_air = on_air
+            .filter_map(|on| {
+                let index = moved[on.index]?;
+                Some(OnAir { index, ..on })
+            })
+            .collect();
         self.selected = None;
         let band = self.edges();
         self.changes.push(Change::ForgetMade { band, keep });
@@ -453,6 +584,9 @@ impl ChannelsView {
             let Some(index) = self.admit(event) else {
                 continue;
             };
+            if self.is_station(index) {
+                continue;
+            }
             let end = event.start + event.duration;
             self.history[index].add(event.start, end, is_new(event));
             self.history[index].carried.on_signal(event);
@@ -473,7 +607,9 @@ impl ChannelsView {
             } else {
                 self.channels.find(event.center_hz())
             };
-            if let Some(index) = index {
+            if let Some(index) = index
+                && !self.is_station(index)
+            {
                 self.open.push((index, event.start));
                 self.history[index].carried.on_signal(event);
             }
@@ -702,8 +838,8 @@ impl ChannelsView {
     fn busy_ms(&self, index: usize, from_s: u64, to: Duration) -> u64 {
         let to_ms = to.as_millis() as u64;
         let ended = self.history[index].busy_ms(from_s..to_ms.div_ceil(1000));
-        let open = self.open.iter().filter(|(of, _)| *of == index);
-        let going: u64 = open
+        let going = self.going_on().filter(|(of, _)| *of == index);
+        let going: u64 = going
             .map(|(_, start)| to_ms.saturating_sub((start.as_millis() as u64).max(from_s * 1000)))
             .sum();
         ended + going
@@ -781,7 +917,7 @@ impl ChannelsView {
 
     /// Whether a signal is on the channel now.
     pub fn active(&self, index: usize) -> bool {
-        self.open.iter().any(|(of, _)| *of == index)
+        self.going_on().any(|(of, _)| of == index)
     }
 
     /// How long ago the channel's latest signal ended; nothing if it
@@ -1540,6 +1676,73 @@ mod tests {
         assert_eq!(view.list()[1].center_hz, 435.03e6);
         assert_eq!(view.quiet_for(1), Some(Duration::ZERO));
         assert_eq!(view.list()[0].mode, Some(Mode::Nfm));
+    }
+
+    /// A frame of the broadcast band around 101 MHz at `at_s`, stations of
+    /// 100 kHz 30 dB over the noise at these frequencies.
+    fn broadcast(at_s: u64, stations: &[f64]) -> SpectrumFrame {
+        let (bins, rate) = (2048usize, 2_400_000u32);
+        let hz =
+            |bin: usize| 101e6 + (bin as f64 - bins as f64 / 2.0) * f64::from(rate) / bins as f64;
+        let near = |bin: usize| stations.iter().any(|at| (hz(bin) - at).abs() < 50e3);
+        SpectrumFrame {
+            time: secs(at_s),
+            center_hz: 101e6,
+            sample_rate: rate,
+            power_db: (0..bins)
+                .map(|bin| if near(bin) { -50.0 } else { -80.0 })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_broadcast_station_is_one_channel_on_while_the_spectrum_has_it() {
+        let mut view = ChannelsView::new(vec![of(Some("mine"), 101.7e6, None)]);
+        view.set_telling(true);
+        let frame = |view: &mut ChannelsView, at_s: u64, stations: &[f64]| {
+            view.on_frame(secs(at_s), 101e6, 2_400_000);
+            view.on_spectrum(&broadcast(at_s, stations));
+        };
+        let both = [100.3e6, 101.7e6];
+        frame(&mut view, 1, &both);
+        // The user's is known; another is found three times first.
+        frame(&mut view, 2, &both);
+        assert_eq!(centers(&view.rows()), [101.7e6]);
+        frame(&mut view, 3, &both);
+        assert_eq!(centers(&view.rows()), [100.3e6, 101.7e6]);
+        let made = Channel {
+            width_hz: 180e3,
+            ..of(None, 100.3e6, Some(Mode::Wfm))
+        };
+        assert_eq!(view.take_changes(), [Change::Made(made)]);
+        // The pieces the detector breaks it into are neither channels nor
+        // time of their own.
+        view.on_events(&[event(2_000, 40, 100.26e6), event(2_100, 40, 100.33e6)]);
+        assert_eq!(view.list().len(), 2);
+        for at_s in 4..=10 {
+            frame(&mut view, at_s, &both);
+        }
+        let index = view.rows()[0].index;
+        assert!(view.active(index));
+        assert_eq!(shares(&view, index, 3), [Some(1.0); 3]);
+        // Its name, by RDS; the file has none.
+        view.name_station(100.3e6, "SDR DEMO ");
+        assert_eq!(view.station_name(index), Some("SDR DEMO"));
+        assert!(view.take_changes().is_empty());
+        // Off the air, and then another band.
+        for at_s in 11..=20 {
+            frame(&mut view, at_s, &both[1..]);
+        }
+        assert!(!view.active(index));
+        assert_eq!(view.quiet_for(index), Some(secs(10)));
+        assert!(view.active(0));
+        view.on_frame(secs(21), 433.92e6, 2_400_000);
+        assert!(!view.active(0));
+        // Another comes on.
+        for at_s in 22..=24 {
+            frame(&mut view, at_s, &[100.3e6, 100.5e6]);
+        }
+        assert_eq!(centers(&view.rows()), [100.3e6, 100.5e6, 101.7e6]);
     }
 
     #[test]

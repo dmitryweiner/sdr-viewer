@@ -39,7 +39,7 @@ and the built-in generator for the rest
 | | |
 |---|---|
 | ![The channel strip](docs/screenshots/channels.png) | ![The periodicity of a channel](docs/screenshots/periodicity.png) |
-| **2 Channels** — every channel found, how busy it was each second, its period | **3 Periodicity** — how a channel repeats: here every 801 ms |
+| **2 Channels** — the channels one can listen to, how busy each was every second, its period | **3 Periodicity** — how a channel repeats: here every 801 ms |
 | ![The spectral density](docs/screenshots/density.png) | ![The signal log with the picture of an event](docs/screenshots/log.png) |
 | **4 Density** — how often each frequency was at each level | **5 Log** — every signal detected, and the picture of the one selected |
 | ![The panorama sweeping 430–440 MHz](docs/screenshots/panorama.png) | ![The decoders: a remote, broadcast stations, a pager, an APRS station and an aircraft](docs/screenshots/decoders.png) |
@@ -313,15 +313,20 @@ The header says how far above that floor the peak, or the cursor, is.
 
 ### 2 Channels
 
-The channel strip (`2`) answers "what happened while I wasn't looking?":
-one row per channel, the lowest frequency at the top, and all rows on one
+The channel strip (`2`) answers "what is there to listen to here, and what
+happened while I wasn't looking?". It lists the channels of the band
+received that can be listened to: AM, narrow FM, a sideband, Morse, and
+broadcast stations. The rest is found and counted all the same — the header
+says how much of it carries data and how much is not told —, and `a` shows
+it. A channel you named, or one with an alert of its own, is always there.
+
+One row per channel, the lowest frequency at the top, and all rows on one
 time axis with now at the right. A column is a second; the bar in it is
 the share of that second the channel was busy, and the shortest burst
 still leaves the lowest bar. On the right: the channel's period when it
 repeats for sure (see [Periodicity](#3-periodicity)), the share of the
 shown time the channel was busy, and how long it has been quiet (`now`
-while a signal is on). A channel outside the band being received is
-dimmed. Before the name, `!` marks a channel with an alert on its band,
+while a signal is on). Before the name, `!` marks a channel with an alert on its band,
 `!R` one whose alert records (see [Alerts](#alerts)), and a yellow `✦` one that
 had something new in the 4 hours the strip keeps; the columns it was new
 in are yellow (see [What is new](#what-is-new)).
@@ -330,12 +335,16 @@ After the name is what the channel carries: `NFM`, `AM`, `USB`, `LSB` or
 `CW` when it can be listened to in that mode, `data` when it cannot, and
 `?` until that is told. It is told of the samples of a signal that lasts a
 second or more, a voice by two seconds that agree; short bursts, bare
-carriers, signals wider than a voice's channel and broadcast stations stay
-`?`, and with `--iq-buffer 0` every channel does.
+carriers and signals wider than a voice's channel stay `?`. With
+`--iq-buffer 0` nothing can be told, and every channel is shown. Broadcast
+stations (`WFM`) are found by the spectrum, a row each, and go by the name
+they tell by RDS once it is received (it takes `redsea`, see
+[RDS](#broadcast-stations-rds)).
 
 ```
+ 3 channels · 4 data, 63 not told (a) · 1 with new · 1 s a column · the last 34 s
 !R  LPD 17       ?    ····▂····▂····▂····▂····▂····▂····  5.00 s  6.0%   4 s
-  ✦ 433.700 MHz  data ····████████████████████··········           59%  10 s
+  ✦ 433.700 MHz  AM   ····████████████████████··········           59%  10 s
     434.100 MHz  NFM  ······················▄███████████           34%   now
 ```
 
@@ -343,18 +352,20 @@ carriers, signals wider than a voice's channel and broadcast stations stay
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a channel (`Esc` lets go) |
 | `+` `-` | fewer, more seconds to a column: 1, 10, 60, 300 |
-| `n` | only the channels with something new (`✦`), or all again |
+| `a` | every channel of the band, or only those to listen to again |
+| `n` | only the channels with something new (`✦`), whatever they carry, or not |
 | `Enter` | tune to the selected channel and show the spectrum |
 | `d` | `rtl_433` hears around the selected channel (see [Decoders](#8-decoders)) |
 | `!` | an alert on the selected channel; again, none (see [Alerts](#alerts)) |
 | `R` `R` | its alert records (it asks once); `R` once, it records no more |
-| `X` `X` | let go of the channels the app made (it asks once): from the strip and from the file; those with a name or `hide` stay, and so do those with a signal on at that moment |
+| `X` `X` | let go of the channels the app made in this band, shown or not (it asks once): from the strip and from the file; those with a name or `hide` stay, and so do those with a signal on at that moment, and other bands' |
 
 The last 4 hours of this run are remembered.
 
 A transmitter in the same room overloads the receiver, and its harmonics
 fill the band with rows of their own. While that lasts only the strongest
-signal is told what it carries; a fixed lower gain (`--gain 10`) helps.
+signal is told what it carries, so the harmonics are among what is not
+shown; a fixed lower gain (`--gain 10`) helps.
 
 The receiver's own spike — a few bins wide, exactly on the centre
 frequency — is not counted: it is not on the air, and after `Enter` it
@@ -366,7 +377,8 @@ little aside to watch it.
 
 The periodicity screen (`3`) answers "does this signal repeat, and with
 what period?" for the channel selected on the strip (the selection is one
-for both screens). At the top is the channel's envelope — when it was on,
+for both screens, but here `↑` `↓` go through every channel of the band:
+sensors and remotes are what repeats). At the top is the channel's envelope — when it was on,
 now at the right, like its row of the strip. Under it is how like itself
 that envelope is after a delay (its autocorrelation): delay runs across,
 and a peak at 2.04 s says that what was on is on again 2.04 s later. The
@@ -1041,9 +1053,11 @@ sdr-viewer --demo --center 1090M --snapshot 160x45 --screen 8 --secs 5 --gps loc
 ### The channels file
 
 A channel is made by itself where a signal is found that is in none: for
-an event at least 10 dB above the noise, as wide as the event and at least
-10 kHz (at most 500 are made in a run). With a receiver the channels are
-kept in `sdr-viewer/channels.toml` under `$XDG_CONFIG_HOME` or `~/.config`,
+an event at least 10 dB above the noise, as wide as the event, at least
+10 kHz and at most 600 (500 are made in a run at most; then a new one takes
+the place of one with nothing to hear, silent for the longest). Once it is
+told how it can be listened to, it is that wide, where it is heard, and
+with a receiver it is kept in `sdr-viewer/channels.toml` under `$XDG_CONFIG_HOME` or `~/.config`,
 on Windows `%APPDATA%` (`--channels FILE` elsewhere — and for a recording or the generator, which
 keep none otherwise; `--no-channels` reads and writes no file). The file
 is yours to edit:
@@ -1053,15 +1067,18 @@ is yours to edit:
 name = "LPD 17"      # optional; without it the row shows the frequency
 freq_mhz = 433.475   # the centre
 width_khz = 12.5
+mode = "NFM"         # optional: NFM, AM, WFM, USB, LSB or CW, as told
 hide = true          # optional: no row, and no new channel made there
 ```
 
-The app reads the file when it starts and only ever adds new channels to
-its end: your names, order and comments stay as they are. Edit it while
+The app reads the file when it starts, adds new channels to its end, and
+writes `mode` into those it made itself: your channels, names, order and
+comments stay as they are. A channel with a `mode` is on the strip at once
+at the next start. Edit it while
 the app is not running, or your changes show only at the next start. To
 get rid of a row — the receiver's own spike at the centre frequency, say —
 hide the channel instead of removing it, or it is made again. `X` pressed
-twice on the strip removes the channels that have neither a name nor
+twice on the strip removes the band's channels that have neither a name nor
 `hide` and no signal on at that moment — after a transmitter beside the
 receiver has left dozens of them; give a name to what is to stay. A file that
 does not read as TOML stops the app at the start with the line that is

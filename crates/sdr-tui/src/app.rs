@@ -391,6 +391,7 @@ impl App {
     pub fn on_frame(&mut self, frame: SpectrumFrame, levels: Levels) {
         self.channels
             .on_frame(frame.time, frame.center_hz, frame.sample_rate);
+        self.channels.on_spectrum(&frame);
         let rules = self.alerts.rules().iter();
         self.channels
             .watch(rules.map(|rule| (rule.low_hz, rule.high_hz)).collect());
@@ -451,6 +452,13 @@ impl App {
     pub fn on_decoder(&mut self, update: DecoderUpdate) {
         if let DecoderUpdate::Message(message) = &update {
             self.log.on_decoded(message);
+            // A station's name goes to its row of the strip.
+            let name = message.fields.iter().find(|(field, _)| field == "ps");
+            if let (Decoder::Rds, Some(hz), Some((_, name))) =
+                (message.decoder, message.freq_hz, name)
+            {
+                self.channels.name_station(hz, name);
+            }
         }
         self.decoders.on_update(update);
     }

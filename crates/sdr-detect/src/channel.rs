@@ -55,6 +55,10 @@ pub const MIN_WIDTH_HZ: f64 = 10_000.0;
 /// LoRa's, are 500 kHz.
 pub const MAX_WIDTH_HZ: f64 = 600_000.0;
 
+/// A broadcast station's: they stand 100 kHz apart at the least, and none is
+/// in another's.
+pub const STATION_WIDTH_HZ: f64 = 180_000.0;
+
 /// Channels made for events, at most: a band of noise bursts must not
 /// grow the list for ever.
 pub const MAX_MADE: usize = 500;
@@ -119,8 +123,24 @@ impl Channels {
         if channel.name.is_none() {
             let step = if mode.finely_tuned() { 10.0 } else { 1e3 };
             channel.center_hz = (hz / step).round() * step;
-            channel.width_hz = mode.width_hz().max(MIN_WIDTH_HZ);
+            channel.width_hz = match mode {
+                Mode::Wfm => STATION_WIDTH_HZ,
+                _ => mode.width_hz().max(MIN_WIDTH_HZ),
+            };
         }
+    }
+
+    /// A broadcast station's channel, at `hz`; its number. Stations are
+    /// few, and not counted among those made for events.
+    pub fn add_station(&mut self, hz: f64) -> usize {
+        self.list.push(Channel {
+            name: None,
+            center_hz: hz.round(),
+            width_hz: STATION_WIDTH_HZ,
+            hidden: false,
+            mode: None,
+        });
+        self.list.len() - 1
     }
 
     fn made_of(event: &Event) -> Option<Channel> {
@@ -302,6 +322,20 @@ mod tests {
         let mine = &channels.list()[0];
         assert_eq!((mine.center_hz, mine.width_hz), (433.475e6, 25e3));
         assert_eq!(mine.mode, Some(Mode::Nfm));
+    }
+
+    #[test]
+    fn stations_on_neighbouring_channels_are_not_in_one_another() {
+        let mut channels = Channels::default();
+        for hz in [100.3e6, 100.4e6] {
+            let index = channels.add_station(hz);
+            channels.settle(index, Mode::Wfm, hz);
+        }
+        let list = channels.list();
+        assert!(!list[0].contains(100.4e6) && !list[1].contains(100.3e6));
+        // A piece of the first, and one of the second.
+        assert_eq!(channels.find(100.33e6), Some(0));
+        assert_eq!(channels.find(100.36e6), Some(1));
     }
 
     #[test]
