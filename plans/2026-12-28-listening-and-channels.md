@@ -78,4 +78,5 @@ Chosen by the agent, for the user to change:
       envelope lost): the silence is always a carrier, a plain voice always
       FM, a soft one FM at 25 dB and half the time a carrier at 12 — which
       changes nothing for the ear. Not yet: AM and a sideband from the air.
-- [ ] Screen 2: decisions 1 to 4.
+- [ ] Screen 2: decisions 1 to 4, planned in
+      [2026-12-28-channels-screen.md](2026-12-28-channels-screen.md).
