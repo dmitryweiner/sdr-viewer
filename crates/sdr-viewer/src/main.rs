@@ -240,7 +240,7 @@ fn interface(
                         }
                     }
                     Update::Source(info) => app.set_source(info),
-                    Update::Notice(notice) => app.notice = Some(notice),
+                    Update::Notice(notice) => app.on_notice(notice),
                     Update::Done(done) => app.done = Some(done),
                     Update::Picture(event, fragment) => app.on_picture(&event, fragment),
                     Update::Density(map) => app.on_density(map),

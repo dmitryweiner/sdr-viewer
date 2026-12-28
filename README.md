@@ -286,7 +286,7 @@ The spectrum of the band received, with its max hold, over the waterfall.
 
 | Key | What |
 |---|---|
-| `←` `→` | move a frequency cursor (`Shift` — faster, `Esc` puts it away) |
+| `←` `→` | move a frequency cursor (`Shift` — faster, `Esc` puts it away); from the edge it goes on: zoomed in, in the next part of the band, and from the band's own edge in the band beside, on the same frequency |
 | `Enter` | tune to the cursor |
 | `d` | `rtl_433` hears around the cursor (see [Decoders](#8-decoders)) |
 | `f` | type a frequency: `433.92M`, `144800k`, `1.09G` |
@@ -482,7 +482,7 @@ last.
 | Key | What |
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a node (`Esc` lets go) |
-| `v` | the nodes on a map, or the list (see [The map](#the-map)): on the map the arrows move it (Shift: a view), `PgUp` `PgDn` select, `c` fits all again |
+| `v` | the nodes on a map, or the list (see [The map](#the-map)): on the map the arrows move it (Shift: a view), `PgUp` `PgDn` select, `c` fits every source once, `F` always (again: no more) |
 | `+` `-` | less, more time to a column: 10 s, 30 s, 1 m, 5 m, 15 m, 1 h; on the map, closer and further |
 | `s` | sort by the last heard, or by hops: the fewest first (0 is heard directly), the unknown last |
 | `a` | only the nodes heard in the last 15 minutes, or all |
@@ -583,7 +583,7 @@ band is (`[` `]`).
 | Key | What |
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a device (`Esc` lets go) |
-| `v` | the devices on a map, or the list (see [The map](#the-map)): on the map the arrows move it (Shift: a view), `PgUp` `PgDn` select, `c` fits all again |
+| `v` | the devices on a map, or the list (see [The map](#the-map)): on the map the arrows move it (Shift: a view), `PgUp` `PgDn` select, `c` fits every source once, `F` always (again: no more) |
 | `[` `]` | tune to the decoders' next band down or up, round: RDS (100 MHz), ACARS (130.94 MHz), VDL Mode 2 (137.1125 MHz), APRS (300 kHz above `--aprs`), AIS (162 MHz), POCSAG (300 kHz above `--pocsag`), a radiosonde (300 kHz above `--sonde`), `rtl_433` (300 kHz above `--rtl433`, its window put back there), ADS-B (1090 MHz) — beside a channel, so the receiver's spike is not on it |
 | `+` `-` | less, more time to a column: 10 s, 30 s, 1 m, 5 m, 15 m, 1 h; on the map, closer and further |
 | `X` `X` | erase the devices of the decoder on the screen (it asks once): the rows, the feed, and with a database its messages there too; the other decoders' stay. What is decoded from then on is caught afresh. The log's events stay |
@@ -782,17 +782,22 @@ are, and our GPS fix (`⊕ here`): a node `●` (the one the app talks to
 beside it, dimmed when its position is old (15 minutes for a node, 5
 for the decoders). The land is filled and the sea dark, with the cities:
 the larger, the further out they show (at the closest every one of some
-50 000 people), no name over another. The map opens fitted to every
-source and the fix; `+` and `-` go closer and further around the
-selected source, or around the fix. On the map the arrows move it, a
-tenth of the view (with Shift a whole view); from then on it stays
-where it was put — the sources move on it, `+` and `-` are around its
-middle — until `c` fits every source again. `PgUp` and `PgDn` select
+50 000 people), no name over another. The map is fitted to every source
+and the fix once, the first time there is a source (at least 200 km across
+when one of them flies), and stands still from then on: the sources move on it, and `v` twice opens it where it was
+left (on screen 8 every decoder has a map of its own). `c` fits it once
+more. `F` turns the automatic scale on — `auto` beside the map's scale —
+and it is fitted all the time, until `F` again, an arrow, `+` or `-`.
+`+` and `-` go closer and further around the selected source, or around
+the fix. The arrows move the map, a tenth of the view (with Shift a whole
+view); from then on `+` and `-` are around its middle. `PgUp` and `PgDn`
+select
 the source before or after, in the list's order, `Esc` lets go; `v`
 again is the list. Under the map the latest messages keep a size of
 their own — a quarter of the screen on screen 8, between 3 and 10
 lines — so the map does not jump as they come. The scale is at the bottom
-left, with how many of the list told no position. The map is compiled in — the whole world, offline,
+left, with how many sources are out of sight and how many of the list
+told no position. The map is compiled in — the whole world, offline,
 1.7 MB of the binary: Natural Earth's 1:10m land, minor islands and
 populated places (public domain, <https://www.naturalearthdata.com>),
 packed by `scripts/make-map.py`. The generator's aircraft (`--demo --center

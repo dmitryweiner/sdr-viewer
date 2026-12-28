@@ -196,6 +196,34 @@ impl SpectrumView {
         }
     }
 
+    /// The next part of the band in view, up or down, as far as the band
+    /// goes, the cursor on its frequency. False at the band's edge.
+    pub fn slide(&mut self, up: bool) -> bool {
+        let width = self.width();
+        let last = 1.0 - width;
+        if (up && self.start >= last) || (!up && self.start <= 0.0) {
+            return false;
+        }
+        let at = self.cursor.map(|cursor| self.across_band(cursor));
+        let by = if up { width } else { -width };
+        self.start = (self.start + by).clamp(0.0, last);
+        self.cursor = at.map(|at| ((at - self.start) / width).clamp(0.0, 1.0));
+        true
+    }
+
+    /// The band of the latest frame entered from its lower edge (`up`) or
+    /// its upper one, the cursor, if there is one, at `hz`.
+    pub fn enter(&mut self, up: bool, hz: Option<f64>) {
+        self.start = if up { 0.0 } else { 1.0 - self.width() };
+        let across = self
+            .latest()
+            .zip(hz)
+            .map(|(latest, hz)| self.across_view(latest, hz).clamp(0.0, 1.0));
+        if self.cursor.is_some() && across.is_some() {
+            self.cursor = across;
+        }
+    }
+
     /// Moves the cursor by a share of the width; it appears in the middle.
     pub fn move_cursor(&mut self, by: f64) {
         self.cursor = Some(self.cursor.map_or(0.5, |at| (at + by).clamp(0.0, 1.0)));
@@ -452,6 +480,44 @@ mod tests {
             view.zoom_in();
         }
         assert_eq!(view.magnification(), 1 << MAX_ZOOM);
+    }
+
+    #[test]
+    fn a_zoomed_view_slides_across_the_band_with_the_cursor_on_its_frequency() {
+        let mut view = SpectrumView::default();
+        let frame = frame(vec![0.0; 1000]);
+        assert!(!view.slide(true), "the whole band is in view");
+        view.zoom_in();
+        view.cursor = Some(1.0);
+        // A quarter of the band is left on the right: half a view.
+        assert!(view.slide(true));
+        assert_eq!(view.hz(&frame, 1.0), 100.5e6);
+        assert_eq!(view.cursor, Some(0.5));
+        assert!(!view.slide(true));
+        view.cursor = Some(0.0);
+        assert!(view.slide(false));
+        assert_eq!(view.hz(&frame, 0.0), 99.5e6);
+        assert_eq!(view.cursor, Some(1.0));
+        assert!(!view.slide(false));
+    }
+
+    #[test]
+    fn a_band_is_entered_from_its_near_edge() {
+        let mut view = SpectrumView::default();
+        let frame = frame(vec![0.0; 1000]);
+        view.on_frame(frame.clone(), Levels::default());
+        view.zoom_in();
+        view.enter(true, None);
+        assert_eq!((view.hz(&frame, 0.0), view.cursor), (99.5e6, None));
+        view.cursor = Some(1.0);
+        view.enter(true, Some(99.5e6));
+        assert_eq!(view.cursor, Some(0.0));
+        view.enter(false, Some(100.5e6));
+        assert_eq!(view.hz(&frame, 1.0), 100.5e6);
+        assert_eq!(view.cursor, Some(1.0));
+        // A frequency the band does not have is its edge.
+        view.enter(false, Some(101e6));
+        assert_eq!(view.cursor, Some(1.0));
     }
 
     #[test]
