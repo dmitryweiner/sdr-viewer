@@ -41,7 +41,8 @@ Windows, radiosondes, ACARS, VDL2, the map that stands still, USB, LSB and
 CW, the sound's mode chosen by itself (PR #81, #82). Next, as the user
 decided: screen 2 with only what can be heard
 ([plans/2026-12-28-channels-screen.md](plans/2026-12-28-channels-screen.md),
-its questions decided, step 1 next). **`v1.0.0` released** at the user's word
+its questions decided, step 1 — each channel told what it carries — in a
+pull request, step 2, the list, next). **`v1.0.0` released** at the user's word
 (2026-12-27; <https://github.com/dmitryweiner/sdr-viewer/releases/tag/v1.0.0>),
 with everything above, both `.deb`s and the Mac's archive. `v0.1.2` was released the
 same day at the user's word, with both `.deb`s and no archive for a Mac:
@@ -653,7 +654,8 @@ a crate is added in the phase that needs it):
   `tell`, the modulation of 0.9 s of a signal and where to tune for it — a
   carrier, AM, FM, FSK, OOK, Morse, USB, LSB — by its envelope, its
   strongest line and its frequencies, over the whole 12.5 kHz channel (cut
-  narrower, FM looks like AM); `period`:
+  narrower, FM looks like AM), a voice's sound by its coming and going (a
+  spur's hum is a carrier); `period`:
   `autocorrelation` of an envelope (by FFT) and its `peaks` (the main
   period first, no multiples).
 - `sdr-detect` — `floor` (`NoiseFloor`: per-segment medians followed over
@@ -879,7 +881,10 @@ a crate is added in the phase that needs it):
   busy milliseconds per second of the last 4 h and which of those
   seconds a new event was on in (`has_new`, `news`), the selection, the
   time scale, `only_new`; each channel's `Bursts` and its period),
-  `channels_ui` (the marks four columns wide: `!R✦ `), `period`
+  `channels_ui` (the marks four columns wide: `!R✦ `), `kind` (`Kind`:
+  what a channel carries, heard in a mode or data; `Carried`: its latest
+  transmission — signals with gaps up to 0.25 s —, the second of it worth
+  judging (`Question`), what the `Answer`s come to), `period`
   (`Bursts`: when a channel was on; the envelope of a range of `DELAYS`,
   its `Analysis`, the channel's `Period`), `period_ui`, `mesh`
   (`MeshView`: the link, what the node told, a `NodeRow` per node with
@@ -925,7 +930,9 @@ a crate is added in the phase that needs it):
   right, this run's listening with it), `jobs` (the worker
   thread: saves a cut, or makes its picture; of pictures that piled up
   only the last), `save` (a `Cut` to a SigMF pair), `fragment` (a `Cut`
-  to a `Fragment`), `keep` (open the database, read the
+  to a `Fragment`), `classify` (what the channels carry: `cut`, the seconds
+  asked about out of the ring; `answers`, each narrowed and told — one that
+  looks wide, a strong signal's skirts, where its power is), `keep` (open the database, read the
   week's history and what is usual, start the writer thread, which first deletes what is
   older; `keep_mesh`: the same for the mesh, the last day read and the
   week's texts before it, the writer told `MeshKept`: the client's
@@ -1194,6 +1201,15 @@ a crate is added in the phase that needs it):
   mode, `Command::Clock` for the first fix) goes out in the same pass of
   the main loop (`take_updates`): until 2026-12-28 it waited for the next
   key, and only a check through the running app showed it.
+- **What a channel carries is asked by the interface, told by the worker.**
+  `ChannelsView::questions` (once a second at most, four channels at most,
+  none while an answer is on its way) becomes `Command::Classify`; the
+  reader cuts the seconds asked about out of its ring in one piece
+  (`Job::Classify`) or says at once that nothing can be told — an answer
+  always comes, or no more is asked. A question and its answer go by
+  frequency, not by the channel's number, which `X` changes. What can be
+  heard takes two judgements that agree, data one: a second of data may
+  pass for a voice.
 - **The mode of the sound is the interface's too.** On auto the sound's
   thread only tells how a channel is better heard (`Update::Better`); the
   interface takes it when that channel is still listened to so, and answers
@@ -1305,6 +1321,12 @@ at 434.2 MHz): the spectrum 19% of a core, 10 s of samples in 11.5 s of
 run with none lost, a panorama pass of 430–440 MHz 0.8 s. The archive is
 4.1 MB, the binary in it 7.2 MB, macOS 11 or later, system libraries
 alone.
+
+Telling what channels carry (2026-12-28, the Mac, 160×45, 12 s, `smoke.py
+--keys 2`, a synthetic band of nine signals on all the time, twice): 13 and
+18% of a core before, 19 and 22% with it. On the CM4 not measured: a
+channel's second is the narrowing of 2.4 M samples, some 60 to 85 ms there,
+four a second at most.
 
 On the Atom N450 (2026-12-27, the receiver at 2.4 MS/s, 160×45, 15 s, no
 decoder installed): spectrum 83% of a core of its two threads (0.12 s of
@@ -1456,6 +1478,12 @@ measure on the device, the Mac's numbers do not scale.
   recording of a radio in the next room was lost to it.
 - **`smoke.py` spreads its keys over the whole time**: a check of what
   follows the last key wants `--pause`, or it looks at nothing.
+- **What a computer sends out looks like stations.** Beside the Mac: a
+  carrier with steady tones at 124.800 and 124.987 MHz (told AM at first),
+  a power supply's comb of 67 kHz near 445 MHz (told OOK). A voice is told
+  by its loudness changing over 50 ms pieces, which no hum's does. And a
+  strong signal's event is wide — 33 kHz for a pager of ±4.5 at 50 dB over
+  the floor: judge its width by where its power is.
 - **zsh**: `"$H:path"` applies a modifier to `$H`; write `"${H}:path"`.
   And `set -- $var` does not split `$var` (`${=var}` does); a loop over
   "FILE FREQ" pairs is a bash script.

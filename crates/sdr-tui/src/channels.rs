@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use sdr_detect::{Channel, Channels, Event};
 
+use crate::kind::{Answer, Carried, Kind, Question};
 use crate::log::is_new;
 use crate::period::{Analysis, Bursts, Period};
 
@@ -22,6 +23,11 @@ pub const SCALES: [u64; 4] = [1, 10, 60, 300];
 /// by then its band is what it will be. A carrier that never ends would
 /// otherwise never get one.
 pub const OPEN_LONG_ENOUGH: Duration = Duration::from_secs(1);
+
+/// Channels judged at a time, and how often at most: each costs the
+/// worker the narrowing of a whole second of the band.
+const JUDGED_AT_ONCE: usize = 4;
+const JUDGED_EVERY: Duration = Duration::from_secs(1);
 
 /// How busy one channel was, second by second.
 #[derive(Debug, Clone, Default)]
@@ -41,6 +47,8 @@ struct Occupancy {
     bursts: Bursts,
     /// Its period as last worked out.
     period: Option<Period>,
+    /// What it carries, as far as it is told.
+    carried: Carried,
 }
 
 impl Occupancy {
@@ -145,6 +153,9 @@ pub struct ChannelsView {
     period_next: usize,
     /// Only the channels with something new have rows.
     only_new: bool,
+    /// Questions are on their way to the worker, and when they went.
+    asking: bool,
+    asked: Option<Duration>,
 }
 
 impl ChannelsView {
@@ -308,6 +319,7 @@ impl ChannelsView {
             };
             let end = event.start + event.duration;
             self.history[index].add(event.start, end, is_new(event));
+            self.history[index].carried.on_signal(event);
             // It is no longer going on, whatever the last word was.
             self.open.retain(|&open| open != (index, event.start));
         }
@@ -327,8 +339,66 @@ impl ChannelsView {
             };
             if let Some(index) = index {
                 self.open.push((index, event.start));
+                self.history[index].carried.on_signal(event);
             }
         }
+    }
+
+    /// The seconds of the channels' signals to be judged now, if any:
+    /// what each carries is told of them. No more are asked for before
+    /// they are answered.
+    pub fn questions(&mut self) -> Vec<Question> {
+        let now = self.now;
+        if self.asking || self.asked.is_some_and(|asked| now < asked + JUDGED_EVERY) {
+            return Vec::new();
+        }
+        let list = self.channels.list().iter().zip(&mut self.history);
+        let mut asked: Vec<(&mut Carried, Question)> = list
+            .filter(|(channel, _)| !channel.hidden)
+            .filter_map(|(_, history)| {
+                let question = history.carried.question(now)?;
+                Some((&mut history.carried, question))
+            })
+            .collect();
+        // The most urgent first.
+        asked.sort_by(|(a, _), (b, _)| {
+            let ((tries_a, level_a), (tries_b, level_b)) = (a.urgency(), b.urgency());
+            tries_b.cmp(&tries_a).then(level_b.total_cmp(&level_a))
+        });
+        asked.truncate(JUDGED_AT_ONCE);
+        for (carried, question) in &mut asked {
+            carried.ask(question);
+        }
+        let questions: Vec<Question> = asked.into_iter().map(|(_, question)| question).collect();
+        if !questions.is_empty() {
+            (self.asking, self.asked) = (true, Some(now));
+        }
+        questions
+    }
+
+    /// What was told of the seconds asked about.
+    pub fn on_answers(&mut self, answers: &[Answer]) {
+        self.asking = false;
+        for answer in answers {
+            if let Some(index) = self.channels.find(answer.question.hz) {
+                self.history[index].carried.on_answer(answer);
+            }
+        }
+    }
+
+    /// What channel `index` carries, once it is told.
+    pub fn kind(&self, index: usize) -> Option<Kind> {
+        self.history[index].carried.told()
+    }
+
+    /// Whether channel `index` was judged, told or not.
+    pub fn judged(&self, index: usize) -> bool {
+        self.history[index].carried.judged()
+    }
+
+    /// Where to tune to hear channel `index`, once it is told.
+    pub fn heard_hz(&self, index: usize) -> Option<f64> {
+        self.history[index].carried.hz()
     }
 
     /// The stream time the strip ends at: of the latest frame, or later
@@ -554,6 +624,8 @@ pub fn format_ago(time: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sdr_decode::listen::Mode;
+    use sdr_dsp::modulation::{Modulation, Told};
 
     fn event(start_ms: u64, duration_ms: u64, center_hz: f64) -> Event {
         Event {
@@ -994,6 +1066,95 @@ mod tests {
         // Letting the made channels go takes their periods with them.
         view.forget_made();
         assert_eq!(view.rows().len(), 0);
+    }
+
+    fn answer(question: Question, modulation: Modulation) -> Answer {
+        let told = Told {
+            modulation,
+            offset_hz: 0.0,
+        };
+        Answer {
+            question,
+            told: Some(told),
+        }
+    }
+
+    #[test]
+    fn a_channel_that_sends_long_enough_is_judged_and_told() {
+        let mut view = ChannelsView::new(Vec::new());
+        view.on_events(&[event(0, 40, 433.1e6)]);
+        assert!(view.questions().is_empty());
+        view.set_now(secs(2));
+        view.set_open(&[event(500, 1_500, 433.5e6)]);
+        let questions = view.questions();
+        assert_eq!(questions.len(), 1);
+        assert_eq!((questions[0].hz, questions[0].to), (433.5e6, secs(2)));
+        assert_eq!(view.kind(1), None);
+        view.on_answers(&[answer(questions[0], Modulation::Fm)]);
+        view.on_answers(&[answer(questions[0], Modulation::Fm)]);
+        assert_eq!(view.kind(1), Some(Kind::Heard(Mode::Nfm)));
+        assert_eq!(view.heard_hz(1), Some(433.5e6));
+        assert_eq!(view.kind(0), None);
+    }
+
+    #[test]
+    fn four_are_judged_at_a_time_the_strongest_first_and_then_the_others() {
+        let mut view = ChannelsView::new(Vec::new());
+        let on = |until_s: u64| -> Vec<Event> {
+            (0..6)
+                .map(|n| Event {
+                    above_floor_db: 20.0 + n as f32,
+                    ..event(0, until_s * 1_000, 433.0e6 + 100e3 * n as f64)
+                })
+                .collect()
+        };
+        let asked = |questions: &[Question]| -> Vec<u64> {
+            let place = |question: &Question| ((question.hz - 433.0e6) / 100e3).round() as u64;
+            questions.iter().map(place).collect()
+        };
+        view.set_now(secs(2));
+        view.set_open(&on(2));
+        let first = view.questions();
+        assert_eq!(asked(&first), [5, 4, 3, 2]);
+        // None until those are answered, nor within a second.
+        view.set_now(secs(3));
+        view.set_open(&on(3));
+        assert!(view.questions().is_empty());
+        let answers: Vec<Answer> = (first.iter())
+            .map(|&question| answer(question, Modulation::Carrier))
+            .collect();
+        view.on_answers(&answers);
+        // The two never judged, before those judged in vain.
+        assert_eq!(asked(&view.questions()), [1, 0]);
+        view.on_answers(&[]);
+        view.set_open(&on(4));
+        assert!(view.questions().is_empty());
+        view.set_now(secs(4));
+        assert_eq!(asked(&view.questions()), [1, 0, 5, 4]);
+    }
+
+    #[test]
+    fn a_channel_the_user_hid_is_not_judged() {
+        let mut view = ChannelsView::new(vec![Channel {
+            name: None,
+            center_hz: 433.5e6,
+            width_hz: 10e3,
+            hidden: true,
+        }]);
+        view.on_events(&[event(0, 3_000, 433.5e6)]);
+        assert!(view.questions().is_empty());
+    }
+
+    #[test]
+    fn what_a_channel_carries_goes_with_it_when_others_are_let_go() {
+        let mut view = ChannelsView::new(Vec::new());
+        view.on_events(&[event(0, 40, 433.1e6)]);
+        view.set_now(secs(2));
+        view.set_open(&[event(0, 2_000, 433.5e6)]);
+        let questions = view.questions();
+        assert_eq!(view.forget_made(), 1);
+        view.on_answers(&[answer(questions[0], Modulation::Fsk)]);
+        assert_eq!(view.kind(0), Some(Kind::Data));
     }
 
     #[test]

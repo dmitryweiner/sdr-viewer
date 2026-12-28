@@ -1,5 +1,5 @@
 //! The thread that works on the samples cut for an event — writes them to
-//! the disk, makes the event's picture, narrows and writes an alert's
+//! the disk, makes the event's picture, tells what channels carry, narrows and writes an alert's
 //! recording — so that reception never waits for any of it.
 
 use std::path::Path;
@@ -8,7 +8,7 @@ use std::time::SystemTime;
 
 use crate::reader::{Job, Record, Update};
 use crate::recordings::{Recordings, Told};
-use crate::{fragment, save};
+use crate::{classify, fragment, save};
 
 /// Does every job that comes and tells the interface what came of it.
 /// Saved samples go to `dir`, the alerts' recordings to `alerts` in it,
@@ -46,6 +46,7 @@ pub fn run(
                     tell(Update::Picture(cut.event, Some(fragment)));
                 }
                 Job::Picture(_) => {}
+                Job::Classify(seconds) => tell(Update::Classified(classify::answers(&seconds))),
                 Job::Clock(delta_ms) => {
                     started = started.map(|started| sdr_gps::clock::shifted(started, delta_ms));
                     if let Some(recordings) = recordings.as_mut() {

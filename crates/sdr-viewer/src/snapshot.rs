@@ -2,6 +2,7 @@
 //! comes, print the spectrum screen (or the density) as text and list the strongest
 //! signals and the detector's events. For looking at a recording from a script or over SSH.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,7 +11,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sdr_core::units::format_hz;
-use sdr_core::{Iq, Source, SourceInfo, SpectrumFrame};
+use sdr_core::{Iq, IqRing, Source, SourceInfo, SpectrumFrame};
 use sdr_decode::Message;
 use sdr_decode::bridge::{self, DecoderUpdate, Feed, Frequencies, Spawn};
 use sdr_detect::{Alert, Channel, Event, Rule};
@@ -19,10 +20,12 @@ use sdr_gps::client::{self as gps_client, Timing};
 use sdr_tui::alerts::AlertsView;
 use sdr_tui::channels::ChannelsView;
 use sdr_tui::decoders;
+use sdr_tui::kind::{Answer, Kind};
 use sdr_tui::log::{decoded_in, format_duration};
 use sdr_tui::panorama::{self, PanoramaView};
 use sdr_tui::{App, Screen, SourceState, ui};
 
+use crate::classify;
 use crate::pipeline::{FFT_SIZE, Output, Pipeline};
 use crate::sweep::{Sweep, SweepClock};
 
@@ -33,6 +36,8 @@ const MAX_PEAKS: usize = 8;
 const MAX_PANORAMA_PEAKS: usize = 40;
 const PANORAMA_APART: usize = 8;
 const MAX_EVENTS: usize = 40;
+/// Seconds of samples kept for judging the channels.
+const JUDGED_S: f64 = 3.0;
 const MAX_MESSAGES: usize = 40;
 
 /// Pieces of samples between the snapshot and the decoders' bridge.
@@ -80,6 +85,11 @@ pub fn run(
     let mut seen = 0u64;
     let mut clipped = 0u64;
     let mut frames = 0;
+    // The strip's channels are judged as they come, twice a second.
+    let judges = screen == Screen::Channels;
+    let mut ring = IqRing::for_seconds(if judges { JUDGED_S } else { 0.0 }, info.sample_rate);
+    let mut judged = 0u64;
+    let mut answers: Vec<Answer> = Vec::new();
     while seen < wanted {
         let n = source.read(&mut buf).map_err(|err| err.to_string())?;
         if n == 0 {
@@ -105,6 +115,17 @@ pub fn run(
                 alerts.push(alert);
             }
         });
+        ring.push(&buf[..n]);
+        if judges && seen - judged >= u64::from(info.sample_rate / 2) {
+            judged = seen;
+            app.channels.set_open(&pipeline.open_events());
+            let questions = app.channels.questions();
+            if let Some(seconds) = classify::cut(&ring, info.clone(), &questions) {
+                let told = classify::answers(&seconds);
+                app.channels.on_answers(&told);
+                answers.extend(told);
+            }
+        }
     }
     // The stream's time to the sample, not to the last frame's start.
     app.channels.set_now(Duration::from_secs_f64(
@@ -187,6 +208,9 @@ pub fn run(
     write_events(&mut text, &events, &open);
     if ruled {
         write_alerts(&mut text, &alerts);
+    }
+    if judges {
+        write_kinds(&mut text, &app.channels, &answers);
     }
     if let Some(updates) = &decoded {
         let all: Vec<&Event> = events.iter().chain(&open).collect();
@@ -463,6 +487,53 @@ fn select_most_periodic(channels: &mut ChannelsView) {
 
 /// The detector's events in the order they began; those still going on at
 /// the end have a `+` after their duration.
+/// How many channels carry what, and those that were judged, with what
+/// was told of each and how many times.
+fn write_kinds(text: &mut String, view: &ChannelsView, answers: &[Answer]) {
+    let rows = view.rows();
+    let word = |index: usize| view.kind(index).map_or("not told", Kind::word);
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for row in &rows {
+        *counts.entry(word(row.index)).or_default() += 1;
+    }
+    let counts: Vec<String> = (counts.iter())
+        .map(|(word, count)| format!("{count} {word}"))
+        .collect();
+    let judged: Vec<_> = rows.iter().filter(|row| view.judged(row.index)).collect();
+    let _ = writeln!(
+        text,
+        "Channels: {}; {} judged{}",
+        if counts.is_empty() {
+            "none".to_string()
+        } else {
+            counts.join(", ")
+        },
+        judged.len(),
+        if judged.is_empty() { "." } else { ":" }
+    );
+    for row in judged {
+        let hear = view.heard_hz(row.index);
+        let mut tally: BTreeMap<String, usize> = BTreeMap::new();
+        for answer in answers {
+            if row.channel.contains(answer.question.hz) {
+                let told = (answer.told).map(|told| format!("{:?}", told.modulation));
+                *tally.entry(told.unwrap_or("nothing".into())).or_default() += 1;
+            }
+        }
+        let tally: Vec<String> = (tally.iter())
+            .map(|(told, times)| format!("{told} ×{times}"))
+            .collect();
+        let _ = writeln!(
+            text,
+            "  {:>13}  {:<8}  {:<16}  {}",
+            format_hz(row.channel.center_hz),
+            word(row.index),
+            hear.map_or(String::new(), |hz| format!("at {:.5} MHz", hz / 1e6)),
+            tally.join(", ").to_lowercase()
+        );
+    }
+}
+
 fn write_events(text: &mut String, ended: &[Event], open: &[Event]) {
     let _ = writeln!(
         text,
@@ -779,6 +850,34 @@ mod tests {
         // 0.3 s of every 2.04: at 0, 2.04 and 4.08 s.
         assert!(screen[4].starts_with("    434.200 MHz"), "{text}");
         assert!(screen[4].contains("▂·▂·▂"), "{text}");
+        // The carrier alone is on long enough to be judged, and a carrier
+        // is nothing to hear.
+        assert!(screen[2].contains("the carrier  ?  "), "{text}");
+        assert!(text.contains("Channels: 3 not told; 1 judged:\n"), "{text}");
+        assert!(text.contains("433.500 MHz  not told  "), "{text}");
+        assert!(text.contains("carrier ×"), "{text}");
+    }
+
+    #[test]
+    fn a_snapshot_of_the_strip_tells_what_a_long_signal_carries() {
+        // The pager's page: 1.7 s of data from 1.5 s.
+        let generator = Generator::new(GeneratorConfig {
+            center_hz: 166.5e6,
+            ..GeneratorConfig::demo()
+        });
+        let text = run(
+            generator,
+            (100, 30),
+            4.0,
+            Screen::Channels,
+            (Vec::new(), Vec::new()),
+            None,
+            no_decoders(),
+        )
+        .unwrap();
+        assert!(text.contains("Channels: 1 data; 1 judged:\n"), "{text}");
+        assert!(text.contains("166.350 MHz  data      at 166.35"), "{text}");
+        assert!(text.contains("    166.350 MHz  data   "), "{text}");
     }
 
     #[test]

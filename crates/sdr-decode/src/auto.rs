@@ -3,7 +3,7 @@
 
 use sdr_core::Iq;
 use sdr_dsp::ddc::Downconverter;
-use sdr_dsp::modulation::{Modulation, tell};
+use sdr_dsp::modulation::tell;
 
 use crate::listen::Mode;
 
@@ -79,16 +79,7 @@ impl Auto {
         let told = tell(&self.gathered, rate);
         self.gathered.clear();
         let told = told?;
-        let mode = match told.modulation {
-            Modulation::Am => Mode::Am,
-            Modulation::Fm => Mode::Nfm,
-            Modulation::Usb => Mode::Usb,
-            Modulation::Lsb => Mode::Lsb,
-            Modulation::Morse => Mode::Cw,
-            // Nothing to hear better in another mode: a carrier may be a
-            // radio before its first word, and data is a rattle in any.
-            Modulation::Carrier | Modulation::Fsk | Modulation::Ook => return None,
-        };
+        let mode = Mode::for_modulation(told.modulation)?;
         let rest = (REST_S * f64::from(self.input_rate)) as usize;
         if self.told == Some(mode) {
             (self.doubted, self.rest) = (None, rest);

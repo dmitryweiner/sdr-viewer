@@ -13,8 +13,10 @@ use sdr_decode::listen::Listen;
 use sdr_detect::novelty::Listening;
 use sdr_detect::{Alert, DensityMap, Event, Levels};
 use sdr_tui::fragment::Fragment;
+use sdr_tui::kind::Answer;
 use sdr_tui::{Command, SourceState, SourceStatus};
 
+use crate::classify::{self, Seconds};
 use crate::judge::Judge;
 use crate::pipeline::{Output, Pipeline};
 use crate::record::{self, Recorder, Step};
@@ -59,6 +61,9 @@ pub enum Update {
     },
     /// The picture of this event, or none: its samples are not held.
     Picture(Event, Option<Fragment>),
+    /// What the seconds of the channels asked about carry, as far as it
+    /// could be told.
+    Classified(Vec<Answer>),
     /// How often each frequency was at each level, with every frame
     /// while the interface watches it.
     Density(DensityMap),
@@ -106,6 +111,8 @@ pub enum Job {
     Save(Cut),
     /// Make the event's picture of them.
     Picture(Cut),
+    /// Tell what the channels of these samples carry.
+    Classify(Seconds),
     /// A step of recording on an alert.
     Record(Record),
     /// The stream's start was this many milliseconds off by the GPS's
@@ -292,6 +299,16 @@ pub fn run(
                         Job::Picture,
                     );
                     Ok(handed.err().map(|_| Update::Picture(asked, None)))
+                }
+                // Without samples nothing is told, and that is said: the
+                // interface waits for the answer before it asks again.
+                Command::Classify(questions) => {
+                    let seconds = classify::cut(&ring, source.info(), &questions);
+                    let handed = seconds
+                        .zip(jobs.as_ref())
+                        .is_some_and(|(cut, jobs)| jobs.send(Job::Classify(cut)).is_ok());
+                    let untold = || Update::Classified(classify::untold(&questions));
+                    Ok((!handed).then(untold))
                 }
                 Command::WatchDensity(watched) => {
                     pipeline.watch_density(watched);
@@ -674,6 +691,7 @@ mod tests {
     use sdr_core::generator::{Generator, GeneratorConfig};
     use sdr_core::{GainChange, SourceError};
     use sdr_detect::{Rule, Verdict};
+    use sdr_tui::kind::Question;
     use std::io::Cursor;
     use std::sync::mpsc::{Sender, channel, sync_channel};
 
@@ -1572,7 +1590,7 @@ mod tests {
         let (jobs, updates) = jobs(ring_s, asks);
         let cuts = jobs.into_iter().map(|job| match job {
             Job::Save(cut) => cut,
-            Job::Picture(_) | Job::Record(_) | Job::Clock(_) => panic!("{job:?}"),
+            other => panic!("{other:?}"),
         });
         let notices = updates.into_iter().filter_map(|update| match update {
             Update::Notice(notice) => Some(notice),
@@ -1705,6 +1723,40 @@ mod tests {
     }
 
     #[test]
+    fn the_seconds_asked_about_are_cut_for_the_worker_or_answered_untold() {
+        let question = Question {
+            hz: 433.5e6,
+            width_hz: 10e3,
+            from: Duration::from_millis(500),
+            to: Duration::from_millis(1_000),
+        };
+        let gone = Question {
+            from: Duration::from_millis(100),
+            to: Duration::from_millis(200),
+            ..question
+        };
+        let asks = [
+            (150, Command::Classify(vec![question])),
+            (150, Command::Classify(vec![gone])),
+        ];
+        let (jobs, updates) = jobs(0.6, &asks);
+        match &jobs[..] {
+            [Job::Classify(seconds)] => {
+                assert_eq!(seconds.first_sample, 1_200_000);
+                assert_eq!(seconds.samples.len(), 1_200_000);
+                assert_eq!(seconds.questions, [question]);
+            }
+            other => panic!("{other:?}"),
+        }
+        let untold = Update::Classified(classify::untold(&[gone]));
+        assert!(updates.contains(&untold));
+        // And with no ring at all.
+        let (jobs, updates) = jobs_without_a_ring(Command::Classify(vec![question]));
+        assert!(jobs.is_empty(), "{jobs:?}");
+        assert!(updates.contains(&Update::Classified(classify::untold(&[question]))));
+    }
+
+    #[test]
     fn a_picture_is_made_of_no_more_than_the_first_seconds_of_an_event() {
         // A ring of 10 s at 10 samples a second, full.
         let mut ring = IqRing::new(100);
@@ -1731,7 +1783,7 @@ mod tests {
             .try_iter()
             .map(|job| match job {
                 Job::Picture(cut) | Job::Save(cut) => (cut.first_sample, cut.samples.len()),
-                Job::Record(_) | Job::Clock(_) => panic!("{job:?}"),
+                Job::Classify(_) | Job::Record(_) | Job::Clock(_) => panic!("{job:?}"),
             })
             .collect();
         assert_eq!(lengths, [(9, 30), (9, 82)]);

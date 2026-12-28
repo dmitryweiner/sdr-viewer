@@ -391,7 +391,7 @@ mod tests {
     #[test]
     fn a_channel_on_auto_is_judged_and_how_it_is_better_heard_told() {
         // An airband voice where narrow FM is the mode at first: a second
-        // and a half of AM by a few tones, noise under it.
+        // and a half of AM by a few tones in syllables, noise under it.
         let info = SourceInfo {
             sample_rate: 240_000,
             center_hz: 433.92e6,
@@ -400,7 +400,8 @@ mod tests {
         let samples: Vec<Iq> = (0..360_000)
             .map(|n| {
                 let turn = |hz: f64| (std::f64::consts::TAU * hz * f64::from(n) / 240e3) as f32;
-                let voice = 0.4 * turn(400.0).cos() + 0.3 * turn(1_000.0).cos();
+                let syllable = turn(2.0).sin().max(0.0);
+                let voice = syllable * (0.4 * turn(400.0).cos() + 0.3 * turn(1_000.0).cos());
                 Iq::from_polar(0.2 + 0.2 * voice, turn(20e3))
                     + Iq::from_polar(1e-3, (n as f32 * 1.7).sin() * 99.0 * (n % 89) as f32)
             })

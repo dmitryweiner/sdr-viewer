@@ -3,7 +3,8 @@
 //! line, how even the sides of that line are, how its frequency is spread.
 //!
 //! Told of a second of signal without its pauses; what is not sure is not
-//! told.
+//! told. AM and FM are told of a sound that comes and goes, as a voice
+//! does: a computer's spurs hum on and on, and are carriers here.
 
 use rustfft::FftPlanner;
 use sdr_core::Iq;
@@ -206,6 +207,10 @@ struct Measures {
     /// how far noise alone would.
     voiced_hz: f32,
     noisy_hz: f32,
+    /// How unevenly loud the sound on its level is, and the one on its
+    /// frequency: a voice comes and goes, a hum and noise never change.
+    level_varies: f32,
+    frequency_varies: f32,
     /// The noise over the power.
     noise: f32,
     /// The kurtosis of its frequencies: 1 for two of them, 1.6 for four, 3
@@ -274,6 +279,10 @@ impl Measures {
         let middle = mean(&mut held.iter().copied(), count);
         let second = mean(&mut held.iter().map(|hz| (hz - middle).powi(2)), count);
         let fourth = mean(&mut held.iter().map(|hz| (hz - middle).powi(4)), count);
+        let levels = signal.iter().map(|sample| sample.norm()).collect();
+        let moves = (signal.windows(2))
+            .map(|pair| (pair[1] * pair[0].conj()).arg() * rate as f32 / std::f32::consts::TAU);
+        let (on_level, on_frequency) = (sound(levels, rate), sound(moves.collect(), rate));
         Some(Measures {
             envelope: spread(&powers),
             envelope_on: match on.is_empty() {
@@ -286,8 +295,12 @@ impl Measures {
             line_hz,
             uneven,
             deviation_hz: (at(0.84) - at(0.16)) / 2.0,
-            voiced_hz: voiced(signal, rate),
+            voiced_hz: (on_frequency.iter().map(|hz| hz * hz).sum::<f32>()
+                / on_frequency.len() as f32)
+                .sqrt(),
             noisy_hz: noisy(noise / power),
+            level_varies: unevenness(&on_level, rate),
+            frequency_varies: unevenness(&on_frequency, rate),
             noise: noise / power,
             peaked: fourth / (second * second).max(f32::MIN_POSITIVE),
         })
@@ -306,7 +319,9 @@ impl Measures {
         let varies = self.envelope > 0.02 + 0.3 * self.noise;
         if self.line > 0.9 && !varies {
             // A voice spoken softly hardly spreads the line.
-            let voice = self.voiced_hz > VOICED_HZ && self.voiced_hz > 1.5 * self.noisy_hz;
+            let voice = self.voiced_hz > VOICED_HZ
+                && self.voiced_hz > 1.5 * self.noisy_hz
+                && self.frequency_varies > FREQUENCY_VARIES;
             return Some(match voice {
                 true => Modulation::Fm,
                 false => Modulation::Carrier,
@@ -315,15 +330,19 @@ impl Measures {
         if self.line > 0.35 && varies && self.uneven < 0.35 {
             return Some(match self.envelope > 0.6 {
                 true => Modulation::Ook,
-                false => Modulation::Am,
+                false if self.level_varies > LEVEL_VARIES => Modulation::Am,
+                false => Modulation::Carrier,
             });
         }
         if self.envelope < 0.1 {
             let keyed = self.peaked < 2.2 && self.deviation_hz > 700.0;
-            return Some(match keyed {
-                true => Modulation::Fsk,
-                false => Modulation::Fm,
-            });
+            return match (keyed, self.frequency_varies > FREQUENCY_VARIES) {
+                (true, _) => Some(Modulation::Fsk),
+                (false, true) => Some(Modulation::Fm),
+                // A weak carrier the noise turns, or one that hums.
+                (false, false) if self.line > 0.35 => Some(Modulation::Carrier),
+                (false, false) => None,
+            };
         }
         if self.envelope > 0.5 && self.line < 0.5 && (600.0..3_600.0).contains(&width_hz) {
             return match band.lean {
@@ -342,25 +361,54 @@ impl Measures {
 const VOICE_HZ: (f64, f64) = (300.0, 3_000.0);
 const VOICED_HZ: f32 = 40.0;
 
-/// The rms of the frequency's moves within voice's band.
-fn voiced(signal: &[Iq], rate: f64) -> f32 {
-    let mut moves: Vec<Iq> = (signal.windows(2))
-        .map(|pair| {
-            let turn = (pair[1] * pair[0].conj()).arg();
-            Iq::new(turn * rate as f32 / std::f32::consts::TAU, 0.0)
-        })
+/// How uneven the sound of a voice is at least. A second of speech on a
+/// signal's level is 0.23 and more at 8 dB over the noise, 0.4 at 12, 0.6
+/// at 20; on its frequency 0.5 and more at 8. What a computer sends out
+/// at 120 to 450 MHz was 0.12 at most, and 0.28; bare carriers in noise
+/// 0.12, and 0.16 (at 8 dB 0.32).
+const LEVEL_VARIES: f32 = 0.16;
+const FREQUENCY_VARIES: f32 = 0.35;
+
+/// What the loudness of a sound is taken over: a syllable is longer.
+const LOUDNESS_S: f64 = 0.05;
+
+/// What of `values`, taken at `rate`, is within voice's band.
+fn sound(values: Vec<f32>, rate: f64) -> Vec<f32> {
+    let count = values.len();
+    let mut spectrum: Vec<Iq> = (values.into_iter())
+        .map(|value| Iq::new(value, 0.0))
         .collect();
-    let count = moves.len();
-    FftPlanner::new()
-        .plan_fft_forward(count)
-        .process(&mut moves);
-    let bin = |hz: f64| (hz * count as f64 / rate) as usize;
-    let within = moves.get(bin(VOICE_HZ.0)..bin(VOICE_HZ.1));
-    let sum: f32 = (within.into_iter().flatten())
-        .map(|value| value.norm_sqr())
-        .sum();
-    // The negative frequencies hold as much again.
-    (2.0 * sum).sqrt() / count as f32
+    let mut planner = FftPlanner::new();
+    planner.plan_fft_forward(count).process(&mut spectrum);
+    let voice = VOICE_HZ.0..VOICE_HZ.1;
+    for (index, value) in spectrum.iter_mut().enumerate() {
+        let hz = index.min(count - index) as f64 * rate / count as f64;
+        if !voice.contains(&hz) {
+            *value = Iq::new(0.0, 0.0);
+        }
+    }
+    planner.plan_fft_inverse(count).process(&mut spectrum);
+    let scale = count as f32;
+    spectrum.iter().map(|value| value.re / scale).collect()
+}
+
+/// The spread of a sound's loudness over its mean: 0 for a hum.
+fn unevenness(sound: &[f32], rate: f64) -> f32 {
+    let block = (rate * LOUDNESS_S) as usize;
+    let loudness: Vec<f32> = (sound.chunks_exact(block))
+        .map(|block| block.iter().map(|value| value * value).sum())
+        .collect();
+    // The filter runs round the ends: they are not the signal's own.
+    let Some(loudness) = loudness.get(1..loudness.len().saturating_sub(1)) else {
+        return 0.0;
+    };
+    let count = loudness.len() as f32;
+    let mean = loudness.iter().sum::<f32>() / count;
+    let variance = loudness.iter().map(|l| (l - mean).powi(2)).sum::<f32>() / count;
+    match mean > 0.0 {
+        true => variance.sqrt() / mean,
+        false => 0.0,
+    }
 }
 
 /// The same of a bare carrier with `noise` over its power in the channel:
@@ -574,6 +622,33 @@ mod tests {
             let samples = received(&signal, 200.0, 25.0, &mut noise);
             let told = tell(&samples, RATE).map(|told| told.modulation);
             assert_eq!(told, Some(modulation), "{rms_hz} Hz");
+        }
+    }
+
+    #[test]
+    fn a_hum_and_a_weak_carrier_are_no_voice() {
+        let mut noise = Noise(88_172_645_463_325_252);
+        // A computer's spur, as heard at 124.987 MHz: tones that never
+        // change, on its level or on its frequency.
+        let hum = |n: usize| {
+            let tone = |hz: f64| (TAU * hz * n as f64 / RATE).sin();
+            tone(1_081.0) + tone(1_266.0) + tone(1_768.0)
+        };
+        let count = RATE as usize;
+        let level: Vec<Iq> = (0..count)
+            .map(|n| Iq::new(1.0 + 0.15 * hum(n) as f32, 0.0))
+            .collect();
+        let frequency = turned((0..count).map(|n| 300.0 * hum(n)));
+        let bare = turned((0..count).map(|_| 0.0));
+        for (signal, snr_db) in [(level, 25.0), (frequency, 25.0), (bare, 7.0)] {
+            for _ in 0..4 {
+                let samples = received(&signal, 200.0, snr_db, &mut noise);
+                let told = tell(&samples, RATE).map(|told| told.modulation);
+                assert!(
+                    matches!(told, None | Some(Modulation::Carrier)),
+                    "{told:?} at {snr_db} dB"
+                );
+            }
         }
     }
 
