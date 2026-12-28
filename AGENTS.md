@@ -583,6 +583,7 @@ there (10 s take 26): measure on the air or on a recording.
 | [plans/2026-12-28-ci.md](plans/2026-12-28-ci.md) | What CI runs and when: one check on a pull request, the rest for a release or by hand; how often each job failed before |
 | [plans/2026-12-27-more-decoders.md](plans/2026-12-27-more-decoders.md) | Radiosondes, ACARS, VDL2, DSC, Mode S, HFDL, NAVTEX, Weatherfax: what is heard on the air is built, the rest goes to the backlog; what was listened to and how |
 | [plans/2026-12-28-edges-and-still-map.md](plans/2026-12-28-edges-and-still-map.md) | The spectrum's cursor over the band's edge, the map that stands still: the decisions |
+| [plans/2026-12-28-listening-and-channels.md](plans/2026-12-28-listening-and-channels.md) | USB, LSB, CW; the modulation told by itself; screen 2 with only what can be heard: findings, decisions, steps |
 | [plans/BACKLOG.md](plans/BACKLOG.md) | What is not done (2026-12-17, after `v0.1.0`), gathered from the plan, this file and the hardware notes; an item built is removed from it |
 | [docs/hardware.md](docs/hardware.md) | What phase 0 found on the device, and what is installed there |
 | [docs/hardware-check.md](docs/hardware-check.md) | The phase 0 checklist, for another device |

@@ -131,6 +131,11 @@ Built: 1 novelty, 2 alerts, 3 recording on an event, 4 the panorama,
     below the tuner's 24 MHz. First a receiver that hears short wave —
     whether the AIO V2 has direct sampling wired is not known — and an
     antenna for it; Weatherfax wants a screen for pictures too.
+- **DMR, and other digital voice, to be heard** (put off by the user on
+  2026-12-28): through dsd-neo, sound in on stdin and out on stdout, never
+  tried here; its vocoder's patent keeps it out of our package. First a
+  transmission on the air; an encrypted one is told, never played
+  ([2026-12-28-listening-and-channels.md](2026-12-28-listening-and-channels.md)).
 - Meshtastic way B (section 7.2): the SX1262 read directly, as a
   "sniffer" mode — every packet, other channels and undecrypted ones
   too. And channel keys for decryption set in the app's config (today
