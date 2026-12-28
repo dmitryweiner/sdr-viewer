@@ -518,7 +518,7 @@ mod tests {
         app.on_key(KeyEvent::from(KeyCode::Char('l')));
         let text = render_text(&app, 80, 24);
         assert!(
-            text.contains("433.920 MHz │ ♪ auto NFM 433.720 MHz │"),
+            text.contains("433.920 MHz │ ♪ auto NFM 433.72032 MHz │"),
             "{text}"
         );
         insta::assert_snapshot!(render(&app, 160, 45).backend());
@@ -528,7 +528,7 @@ mod tests {
         assert!(text.contains('━'), "{text}");
         app.on_key(KeyEvent::from(KeyCode::Char('5')));
         let text = render_text(&app, 80, 24);
-        assert!(text.contains("♪ auto NFM 433.720 MHz"), "{text}");
+        assert!(text.contains("♪ auto NFM 433.72032 MHz"), "{text}");
     }
 
     #[test]
