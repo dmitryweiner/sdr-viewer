@@ -1,6 +1,8 @@
 //! Channels: the pieces of the band events are sorted into. A channel is
 //! the user's, from their file, or made where an event had none.
 
+use sdr_dsp::mode::Mode;
+
 use crate::detector::Event;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -12,6 +14,9 @@ pub struct Channel {
     /// Not shown, and no channel is made in its place: for what the user
     /// has seen enough of.
     pub hidden: bool,
+    /// How it is listened to, once that is told of its signals; none for
+    /// data too.
+    pub mode: Option<Mode>,
 }
 
 impl Channel {
@@ -23,6 +28,12 @@ impl Channel {
 }
 
 impl Channel {
+    /// Made for a signal, and nobody has said a word of it yet: neither the
+    /// user, nor what its signals carry.
+    pub fn unsettled(&self) -> bool {
+        self.name.is_none() && !self.hidden && self.mode.is_none()
+    }
+
     /// Made by an earlier build, wider than any is made now.
     fn fills_the_band(&self) -> bool {
         self.name.is_none() && !self.hidden && self.width_hz > MAX_WIDTH_HZ
@@ -43,6 +54,10 @@ pub const MIN_WIDTH_HZ: f64 = 10_000.0;
 /// jumping up, or a transmitter too near. The widest signals worth a row,
 /// LoRa's, are 500 kHz.
 pub const MAX_WIDTH_HZ: f64 = 600_000.0;
+
+/// A broadcast station's: they stand 100 kHz apart at the least, and none is
+/// in another's.
+pub const STATION_WIDTH_HZ: f64 = 180_000.0;
 
 /// Channels made for events, at most: a band of noise bursts must not
 /// grow the list for ever.
@@ -68,36 +83,90 @@ impl Channels {
     }
 
     /// The channel `hz` is in; of several, the one whose centre is
-    /// nearest.
+    /// nearest, but one that is settled before one that is not: the
+    /// signals of a voice's channel are all its own.
     pub fn find(&self, hz: f64) -> Option<usize> {
-        let distance = |index: &usize| (self.list[*index].center_hz - hz).abs();
+        let rank = |index: usize| {
+            let channel = &self.list[index];
+            (channel.unsettled(), (channel.center_hz - hz).abs())
+        };
         (0..self.list.len())
             .filter(|&index| self.list[index].contains(hz))
-            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+            .min_by(|&a, &b| {
+                let ((loose_a, far_a), (loose_b, far_b)) = (rank(a), rank(b));
+                loose_a.cmp(&loose_b).then(far_a.total_cmp(&far_b))
+            })
+    }
+
+    /// Whether another channel for an event wants the place of one here.
+    pub fn is_full(&self) -> bool {
+        self.made >= MAX_MADE
+    }
+
+    /// Makes a channel of `event`, which is in none, in the place of
+    /// channel `index`; whether it did: not every event makes one.
+    pub fn replace(&mut self, index: usize, event: &Event) -> bool {
+        let made = Self::made_of(event);
+        let replaced = made.is_some();
+        if let Some(made) = made {
+            self.list[index] = made;
+        }
+        replaced
+    }
+
+    /// Channel `index` is heard in `mode` tuned to `hz`: that is what it
+    /// is from now on.
+    pub fn settle(&mut self, index: usize, mode: Mode, hz: f64) {
+        let channel = &mut self.list[index];
+        channel.mode = Some(mode);
+        // The user's own stays where they put it.
+        if channel.name.is_none() {
+            let step = if mode.finely_tuned() { 10.0 } else { 1e3 };
+            channel.center_hz = (hz / step).round() * step;
+            channel.width_hz = match mode {
+                Mode::Wfm => STATION_WIDTH_HZ,
+                _ => mode.width_hz().max(MIN_WIDTH_HZ),
+            };
+        }
+    }
+
+    /// A broadcast station's channel, at `hz`; its number. Stations are
+    /// few, and not counted among those made for events.
+    pub fn add_station(&mut self, hz: f64) -> usize {
+        self.list.push(Channel {
+            name: None,
+            center_hz: hz.round(),
+            width_hz: STATION_WIDTH_HZ,
+            hidden: false,
+            mode: None,
+        });
+        self.list.len() - 1
+    }
+
+    fn made_of(event: &Event) -> Option<Channel> {
+        let narrow = event.width_hz() <= MAX_WIDTH_HZ;
+        (event.above_floor_db >= MIN_ABOVE_DB && narrow).then(|| Channel {
+            name: None,
+            // Whole kilohertz and tenths of one: what a person would
+            // write into the file.
+            center_hz: (event.center_hz() / 1e3).round() * 1e3,
+            width_hz: (event.width_hz().max(MIN_WIDTH_HZ) / 100.0).round() * 100.0,
+            hidden: false,
+            mode: None,
+        })
     }
 
     /// The channel of `event`, made now if it has none and is strong
     /// enough; the second part says whether it was made.
     pub fn admit(&mut self, event: &Event) -> Option<(usize, bool)> {
-        let center = event.center_hz();
-        if let Some(index) = self.find(center) {
+        if let Some(index) = self.find(event.center_hz()) {
             return Some((index, false));
         }
-        if event.above_floor_db < MIN_ABOVE_DB
-            || event.width_hz() > MAX_WIDTH_HZ
-            || self.made >= MAX_MADE
-        {
+        if self.is_full() {
             return None;
         }
+        self.list.push(Self::made_of(event)?);
         self.made += 1;
-        self.list.push(Channel {
-            name: None,
-            // Whole kilohertz and tenths of one: what a person would
-            // write into the file.
-            center_hz: (center / 1e3).round() * 1e3,
-            width_hz: (event.width_hz().max(MIN_WIDTH_HZ) / 100.0).round() * 100.0,
-            hidden: false,
-        });
         Some((self.list.len() - 1, true))
     }
 }
@@ -126,6 +195,7 @@ mod tests {
             center_hz,
             width_hz,
             hidden: false,
+            mode: None,
         }
     }
 
@@ -170,6 +240,7 @@ mod tests {
                 center_hz: 433.475e6,
                 width_hz: 10_000.0,
                 hidden: false,
+                mode: None,
             }]
         );
         // The next burst, a little off, is the same channel.
@@ -225,6 +296,58 @@ mod tests {
             Some((0, false))
         );
         assert_eq!(channels.list().len(), 1);
+    }
+
+    #[test]
+    fn a_channel_told_is_where_it_is_heard_and_takes_its_signals_first() {
+        let mut channels = Channels::default();
+        channels.admit(&event(445.958e6, 9e3, 60.0));
+        channels.admit(&event(445.967e6, 9e3, 60.0));
+        assert_eq!(channels.find(445.966e6), Some(1));
+        channels.settle(0, Mode::Nfm, 445.962_10e6);
+        let told = &channels.list()[0];
+        assert_eq!((told.center_hz, told.width_hz), (445.962e6, 12_500.0));
+        assert_eq!(told.mode, Some(Mode::Nfm));
+        // The one beside it, not told, is nearer: it was a piece of this.
+        assert_eq!(channels.find(445.966e6), Some(0));
+        assert_eq!(channels.find(445.970e6), Some(1));
+        // A sideband's to ten hertz, wide enough for all of its voice.
+        channels.admit(&event(144.302e6, 2e3, 20.0));
+        channels.settle(2, Mode::Usb, 144.300_123e6);
+        assert_eq!(channels.list()[2].center_hz, 144.300_12e6);
+        assert!(channels.list()[2].contains(144.302_9e6));
+        // The user's stays where they put it.
+        let mut channels = Channels::new(vec![named("LPD 17", 433.475e6, 25e3)]);
+        channels.settle(0, Mode::Nfm, 433.477e6);
+        let mine = &channels.list()[0];
+        assert_eq!((mine.center_hz, mine.width_hz), (433.475e6, 25e3));
+        assert_eq!(mine.mode, Some(Mode::Nfm));
+    }
+
+    #[test]
+    fn stations_on_neighbouring_channels_are_not_in_one_another() {
+        let mut channels = Channels::default();
+        for hz in [100.3e6, 100.4e6] {
+            let index = channels.add_station(hz);
+            channels.settle(index, Mode::Wfm, hz);
+        }
+        let list = channels.list();
+        assert!(!list[0].contains(100.4e6) && !list[1].contains(100.3e6));
+        // A piece of the first, and one of the second.
+        assert_eq!(channels.find(100.33e6), Some(0));
+        assert_eq!(channels.find(100.36e6), Some(1));
+    }
+
+    #[test]
+    fn a_new_channel_may_take_the_place_of_another() {
+        let mut channels = Channels::default();
+        channels.admit(&event(433.1e6, 9e3, 20.0));
+        assert!(!channels.is_full());
+        assert!(!channels.replace(0, &event(433.5e6, 9e3, 5.0)));
+        assert_eq!(channels.list()[0].center_hz, 433.1e6);
+        assert!(channels.replace(0, &event(433.5e6, 9e3, 20.0)));
+        assert_eq!(channels.list().len(), 1);
+        assert_eq!(channels.list()[0].center_hz, 433.5e6);
     }
 
     #[test]

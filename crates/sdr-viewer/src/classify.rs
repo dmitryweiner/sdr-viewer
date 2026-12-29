@@ -290,6 +290,56 @@ mod tests {
         assert_eq!(told[1].told, None);
     }
 
+    /// What is told of every second of a `cu8` recording of 2.4 MS/s at one
+    /// frequency, a tenth apart: `SDR_RECORDING=FILE,CENTRE,HZ`, in MHz. A
+    /// letter each: F a voice's FM, A AM, U and L the sidebands, M Morse, c a
+    /// carrier, d data, a point nothing.
+    #[test]
+    #[ignore = "a look at a recording, not a check"]
+    fn seconds_of_a_recording() {
+        let asked = std::env::var("SDR_RECORDING").expect("SDR_RECORDING");
+        let parts: Vec<&str> = asked.split(',').collect();
+        let hz = |at: usize| parts[at].parse::<f64>().expect("MHz") * 1e6;
+        let source = SourceInfo {
+            sample_rate: 2_400_000,
+            center_hz: hz(1),
+            description: String::new(),
+        };
+        let bytes = std::fs::read(parts[0]).expect("the recording");
+        let (samples, _) = bytes.as_chunks::<2>();
+        for tenth in 0..(samples.len() / 240_000).saturating_sub(9) {
+            let from = tenth * 240_000;
+            let second = Seconds {
+                samples: samples[from..from + 2_400_000].to_vec(),
+                first_sample: from as u64,
+                source: source.clone(),
+                questions: vec![question(
+                    hz(2),
+                    tenth as u64 * 100,
+                    tenth as u64 * 100 + 1_000,
+                )],
+            };
+            let told = answers(&second)[0].told.map(|told| told.modulation);
+            if tenth % 50 == 0 {
+                print!("\n{:>4} s ", tenth / 10);
+            }
+            print!(
+                "{}",
+                match told {
+                    Some(Modulation::Fm) => 'F',
+                    Some(Modulation::Am) => 'A',
+                    Some(Modulation::Usb) => 'U',
+                    Some(Modulation::Lsb) => 'L',
+                    Some(Modulation::Morse) => 'M',
+                    Some(Modulation::Carrier) => 'c',
+                    Some(Modulation::Fsk | Modulation::Ook) => 'd',
+                    None => '.',
+                }
+            );
+        }
+        println!();
+    }
+
     #[test]
     fn a_line_on_the_bands_middle_is_the_receivers() {
         let seconds = cut(&ring(), source(), &[question(144.341e6, 200, 1_200)]).unwrap();

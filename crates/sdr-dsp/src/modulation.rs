@@ -211,6 +211,8 @@ struct Measures {
     /// frequency: a voice comes and goes, a hum and noise never change.
     level_varies: f32,
     frequency_varies: f32,
+    /// The same of its power: a sideband is its voice.
+    power_varies: f32,
     /// How loud the sound on its level is, of that level.
     level_moves: f32,
     /// The noise over the power.
@@ -285,7 +287,28 @@ impl Measures {
         let moves = (signal.windows(2))
             .map(|pair| (pair[1] * pair[0].conj()).arg() * rate as f32 / std::f32::consts::TAU);
         let (on_level, on_frequency) = (sound(levels, rate), sound(moves.collect(), rate));
-        let (level_varies, loudness) = unevenness(&on_level, rate);
+        // How strong each piece of the second is, and whether the signal is
+        // on in it: a key pressed in its middle leaves noise beside it.
+        let piece = (rate * LOUDNESS_S) as usize;
+        let strengths: Vec<f32> = (powers.chunks_exact(piece))
+            .map(|piece| mean(&mut piece.iter().copied(), piece.len()))
+            .collect();
+        let mut sorted = strengths.clone();
+        sorted.sort_by(f32::total_cmp);
+        let on_from = 0.25 * sorted[sorted.len() * 9 / 10];
+        let on_at = |at: usize| strengths.get(at).is_none_or(|power| *power > on_from);
+        // Not the pieces beside those either: the key is in them.
+        let is_on: Vec<bool> = (0..strengths.len())
+            .map(|at| on_at(at) && on_at(at + 1) && (at == 0 || on_at(at - 1)))
+            .collect();
+        let (level_varies, loudness) = unevenness(&on_level, &is_on, piece);
+        let (frequency_varies, _) = unevenness(&on_frequency, &is_on, piece);
+        // A soft voice is a syllable or two: its loudest are not left out.
+        let spoken: Vec<f32> = (on_frequency.chunks_exact(piece).zip(&is_on))
+            .filter(|(_, on)| **on)
+            .flat_map(|(piece, _)| piece.iter().map(|hz| hz * hz))
+            .collect();
+        let voiced_hz = spread_of(&spoken).1.sqrt();
         Some(Measures {
             envelope: spread(&powers),
             envelope_on: match on.is_empty() {
@@ -298,12 +321,11 @@ impl Measures {
             line_hz,
             uneven,
             deviation_hz: (at(0.84) - at(0.16)) / 2.0,
-            voiced_hz: (on_frequency.iter().map(|hz| hz * hz).sum::<f32>()
-                / on_frequency.len() as f32)
-                .sqrt(),
+            voiced_hz,
             noisy_hz: noisy(noise / power),
             level_varies,
-            frequency_varies: unevenness(&on_frequency, rate).0,
+            frequency_varies,
+            power_varies: spread_of(&strengths).0,
             level_moves: loudness / total.sqrt(),
             noise: noise / power,
             peaked: fourth / (second * second).max(f32::MIN_POSITIVE),
@@ -336,7 +358,9 @@ impl Measures {
                 true if self.level_moves > KEYED_MOVES => Modulation::Ook,
                 // Its level changed once: a key pressed, the receiver's gain.
                 true => Modulation::Carrier,
-                false if self.level_varies > LEVEL_VARIES => Modulation::Am,
+                false if self.level_varies > LEVEL_VARIES && self.level_moves > SPOKEN_MOVES => {
+                    Modulation::Am
+                }
                 false => Modulation::Carrier,
             });
         }
@@ -350,7 +374,8 @@ impl Measures {
                 (false, false) => None,
             };
         }
-        if self.envelope > 0.5 && self.line < 0.5 && (600.0..3_600.0).contains(&width_hz) {
+        let voice = self.power_varies > POWER_VARIES;
+        if voice && self.envelope > 0.5 && self.line < 0.5 && (600.0..3_600.0).contains(&width_hz) {
             return match band.lean {
                 lean if lean < 0.42 => Some(Modulation::Usb),
                 lean if lean > 0.58 => Some(Modulation::Lsb),
@@ -375,6 +400,10 @@ const VOICED_HZ: f32 = 40.0;
 const LEVEL_VARIES: f32 = 0.16;
 const FREQUENCY_VARIES: f32 = 0.35;
 
+/// The same for a sideband's power: a second of speech 0.56 and more, a
+/// power supply's spur told USB 0.03 (0.53 with a step of the gain in it).
+const POWER_VARIES: f32 = 0.54;
+
 /// What the loudness of a sound is taken over: a syllable is longer.
 const LOUDNESS_S: f64 = 0.05;
 
@@ -385,6 +414,10 @@ const CLICKS: usize = 2;
 /// Of its level, how much fast keying moves it at least: a clean one 0.7,
 /// noise alone 0.2 at 8 dB.
 const KEYED_MOVES: f32 = 0.3;
+
+/// The same for AM's voice, a tenth deep and more: a key pressed within the
+/// second rings on through the filter, 0.01.
+const SPOKEN_MOVES: f32 = 0.03;
 
 /// What of `values`, taken at `rate`, is within voice's band.
 fn sound(values: Vec<f32>, rate: f64) -> Vec<f32> {
@@ -407,25 +440,35 @@ fn sound(values: Vec<f32>, rate: f64) -> Vec<f32> {
 }
 
 /// The spread of a sound's loudness over its mean, 0 for a hum, and its
-/// rms; its clicks left out.
-fn unevenness(sound: &[f32], rate: f64) -> (f32, f32) {
-    let block = (rate * LOUDNESS_S) as usize;
-    let mut loudness: Vec<f32> = (sound.chunks_exact(block))
-        .map(|block| block.iter().map(|value| value * value).sum())
+/// rms: in the pieces of `piece` samples the signal `is_on` in, the clicks
+/// left out.
+fn unevenness(sound: &[f32], is_on: &[bool], piece: usize) -> (f32, f32) {
+    let last = is_on.len().saturating_sub(1);
+    let mut loudness: Vec<f32> = (sound.chunks_exact(piece).zip(is_on).enumerate())
+        // The filter runs round the ends: they are not the signal's own.
+        .filter(|(at, (_, on))| **on && *at > 0 && *at < last)
+        .map(|(_, (piece, _))| piece.iter().map(|value| value * value).sum())
         .collect();
-    // The filter runs round the ends: they are not the signal's own.
     if loudness.len() < CLICKS + 4 {
         return (0.0, 0.0);
     }
-    loudness.pop();
-    loudness.swap_remove(0);
     loudness.sort_by(f32::total_cmp);
     loudness.truncate(loudness.len() - CLICKS);
-    let count = loudness.len() as f32;
-    let mean = loudness.iter().sum::<f32>() / count;
-    let variance = loudness.iter().map(|l| (l - mean).powi(2)).sum::<f32>() / count;
+    let (spread, mean) = spread_of(&loudness);
+    (spread, (mean / piece as f32).sqrt())
+}
+
+/// The spread of some values over their mean, and the mean.
+fn spread_of(values: &[f32]) -> (f32, f32) {
+    let count = values.len().max(1) as f32;
+    let mean = values.iter().sum::<f32>() / count;
+    let variance = values
+        .iter()
+        .map(|value| (value - mean).powi(2))
+        .sum::<f32>()
+        / count;
     match mean > 0.0 {
-        true => (variance.sqrt() / mean, (mean / block as f32).sqrt()),
+        true => (variance.sqrt() / mean, mean),
         false => (0.0, 0.0),
     }
 }
@@ -680,6 +723,58 @@ mod tests {
                     "{told:?} at {snr_db} dB"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_key_pressed_within_the_second_is_no_voice() {
+        // A bare carrier from every tenth of the second on, and until it,
+        // the noise before and after 15 dB up as the gain is.
+        let mut noise = Noise(88_172_645_463_325_252);
+        let count = RATE as usize;
+        for tenth in 1..10 {
+            for keyed_first in [true, false] {
+                let samples: Vec<Iq> = (0..count)
+                    .map(|n| match (n * 10 < tenth * count) == keyed_first {
+                        true => Iq::new(1.0, 0.0) + noise.next() * 0.003,
+                        false => noise.next() * 0.02,
+                    })
+                    .collect();
+                let told = tell(&samples, RATE).map(|told| told.modulation);
+                assert!(
+                    matches!(told, None | Some(Modulation::Carrier)),
+                    "{told:?}: {tenth} tenths, keyed first: {keyed_first}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_spur_as_wide_as_a_voice_is_no_sideband() {
+        // Noise 1 to 2 kHz over its middle, as a power supply's: as told
+        // at 445.453 MHz.
+        let mut noise = Noise(88_172_645_463_325_252);
+        for _ in 0..5 {
+            let lines: Vec<(f64, f64)> = (0..60)
+                .map(|n| (600.0 + 20.0 * f64::from(n), TAU * noise.uniform()))
+                .collect();
+            let signal: Vec<Iq> = (0..RATE as usize)
+                .map(|n| {
+                    let t = n as f64 / RATE;
+                    (lines.iter())
+                        .map(|(hz, phase)| {
+                            let weight = if *hz < 1_000.0 { 1.0 } else { 0.4 };
+                            Iq::from_polar(weight, ((TAU * hz * t + phase) % TAU) as f32)
+                        })
+                        .sum()
+                })
+                .collect();
+            let told = tell(&received(&signal, 0.0, 20.0, &mut noise), RATE);
+            let told = told.map(|told| told.modulation);
+            assert!(
+                !matches!(told, Some(Modulation::Usb | Modulation::Lsb)),
+                "{told:?}"
+            );
         }
     }
 

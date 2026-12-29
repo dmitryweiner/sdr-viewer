@@ -23,9 +23,13 @@ const LATE: Duration = Duration::from_millis(1500);
 /// A channel told is judged again so much later: one second may mislead.
 const TOLD_REST: Duration = Duration::from_secs(10);
 
-/// One not told in this transmission waits a second, then twice as long
-/// each time, up to this: a carrier that never ends must not keep the
-/// worker from the others.
+/// One not told is judged again half a second later: a radio is keyed for a
+/// second or two, with a word in it somewhere. After `PATIENT` judgements
+/// of one transmission in vain it waits a second, then twice as long each
+/// time, up to `UNTOLD_REST_MOST`: a carrier that never ends must not keep
+/// the worker from the others.
+const UNTOLD_REST: Duration = Duration::from_millis(500);
+const PATIENT: u32 = 6;
 const UNTOLD_REST_MOST: Duration = Duration::from_secs(8);
 
 /// What a channel carries.
@@ -96,8 +100,9 @@ pub struct Carried {
     /// Where to tune to hear it.
     hz: Option<f64>,
     /// Something to hear judged for the first time, or another kind than
-    /// the one told: it is told when the next judgement says the same.
-    doubted: Option<Kind>,
+    /// the one told, and the end of the second it was: it is told when
+    /// another second says the same.
+    doubted: Option<(Kind, Duration)>,
     /// The end of the second last asked about.
     asked: Option<Duration>,
     /// Judgements of this transmission in a row that told nothing.
@@ -105,8 +110,26 @@ pub struct Carried {
 }
 
 impl Carried {
+    /// Told in an earlier run, tuned to `hz`.
+    pub fn known(kind: Kind, hz: f64) -> Self {
+        Carried {
+            told: Some(kind),
+            hz: Some(hz),
+            ..Carried::default()
+        }
+    }
+
     pub fn told(&self) -> Option<Kind> {
         self.told
+    }
+
+    /// Something to hear that one second alone told of: not to be relied on,
+    /// but worth showing at once.
+    pub fn guessed(&self) -> Option<Mode> {
+        match (self.told, self.doubted) {
+            (None, Some((Kind::Heard(mode), _))) => Some(mode),
+            _ => None,
+        }
     }
 
     /// Whether it was ever asked about.
@@ -154,8 +177,8 @@ impl Carried {
         let long_enough = latest.until.saturating_sub(latest.from) >= JUDGED;
         let rest = match (self.told, self.doubted) {
             (Some(_), None) => TOLD_REST,
-            (_, Some(_)) => JUDGED,
-            (None, None) => (JUDGED * (1 << self.in_vain.min(10))).min(UNTOLD_REST_MOST),
+            _ if self.in_vain < PATIENT => UNTOLD_REST,
+            _ => (JUDGED * (1 << (self.in_vain - PATIENT).min(10))).min(UNTOLD_REST_MOST),
         };
         let rested = self.asked.is_none_or(|asked| latest.until >= asked + rest);
         // The classifier knows nothing of broadcast stations.
@@ -168,11 +191,12 @@ impl Carried {
         })
     }
 
-    /// Who is judged first: those judged in vain the fewest times, of them
-    /// the strongest.
-    pub fn urgency(&self) -> (std::cmp::Reverse<u32>, f32) {
+    /// Who is judged first: the strongest, those judged in vain too many
+    /// times after the others. A radio beside the receiver comes with
+    /// dozens of its own harmonics.
+    pub fn urgency(&self) -> (bool, f32) {
         let above_db = self.latest.map_or(0.0, |latest| latest.above_db);
-        (std::cmp::Reverse(self.in_vain), above_db)
+        (self.in_vain < PATIENT, above_db)
     }
 
     /// `question` is on its way.
@@ -180,9 +204,9 @@ impl Carried {
         self.asked = Some(question.to);
     }
 
-    /// Takes what was told. What can be heard is told by two judgements
-    /// that agree: one second of data in twenty passes for a voice, and a
-    /// channel once told stays on the list. A kind told stays until two
+    /// Takes what was told. What can be heard is told by two seconds that
+    /// agree, no part of one in the other: one second of data in twenty
+    /// passes for a voice, and a channel once told stays on the list. A kind told stays until two
     /// say another. A carrier between them is a pause and says nothing.
     pub fn on_answer(&mut self, answer: &Answer) {
         let Some(told) = answer.told else {
@@ -199,9 +223,19 @@ impl Carried {
             Some(before) => before == kind,
             None => kind == Kind::Data,
         };
-        if !at_once && self.doubted != Some(kind) {
-            self.doubted = Some(kind);
-            return;
+        if !at_once {
+            match self.doubted {
+                Some((doubted, _)) if doubted != kind => {}
+                Some((_, to)) if answer.question.from >= to => {}
+                Some(_) => return,
+                None => {}
+            }
+            let agreed = self.doubted.is_some_and(|(doubted, _)| doubted == kind);
+            if !agreed {
+                self.doubted = Some((kind, answer.question.to));
+                self.hz = Some(answer.question.hz + told.offset_hz);
+                return;
+            }
         }
         self.told = Some(kind);
         self.doubted = None;
@@ -361,6 +395,31 @@ mod tests {
     }
 
     #[test]
+    fn one_second_of_a_voice_is_a_guess_until_another_agrees() {
+        // On for 2.2 s, as a radio is keyed for a word, looked at twice a
+        // second.
+        let mut one = Carried::default();
+        one.on_signal(&signal(0, 1_100));
+        judge(&mut one, 1_100, Some(Modulation::Fm));
+        assert_eq!((one.guessed(), one.told()), (Some(Mode::Nfm), None));
+        assert_eq!(one.hz(), Some(144.3e6 + 100.0));
+        // Half of this second was judged already.
+        one.on_signal(&signal(0, 1_600));
+        judge(&mut one, 1_600, Some(Modulation::Fm));
+        assert_eq!((one.guessed(), one.told()), (Some(Mode::Nfm), None));
+        one.on_signal(&signal(0, 2_200));
+        judge(&mut one, 2_200, Some(Modulation::Fm));
+        assert_eq!(one.guessed(), None);
+        assert_eq!(one.told(), Some(Kind::Heard(Mode::Nfm)));
+        // What was no voice after all is no guess any more, and data none.
+        let mut one = carried(&[(0, 1_100)]);
+        judge(&mut one, 1_100, Some(Modulation::Fm));
+        one.on_signal(&signal(0, 1_600));
+        judge(&mut one, 1_600, None);
+        assert_eq!(one.guessed(), None);
+    }
+
+    #[test]
     fn one_not_told_is_asked_about_ever_more_rarely_until_it_sends_anew() {
         let mut one = carried(&[(0, 1_000)]);
         let mut asked = Vec::new();
@@ -371,7 +430,8 @@ mod tests {
                 judge(&mut one, until * 1_000, None);
             }
         }
-        assert_eq!(asked, [1, 3, 7, 15, 23, 31, 39]);
+        // Six times at once, here a second apart, then ever more rarely.
+        assert_eq!(asked, [1, 2, 3, 4, 5, 6, 7, 9, 13, 21, 29, 37]);
         one.on_signal(&signal(40_000, 1_000));
         assert!(one.question(ms(41_000)).is_some());
     }

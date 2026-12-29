@@ -23,7 +23,7 @@ const CURSOR: Color = Color::Yellow;
 
 pub(crate) fn draw(frame: &mut Frame, view: &ChannelsView, scale: usize, area: Rect) {
     let Some((index, channel)) = view.selected_index().zip(view.selected()) else {
-        let text = if view.rows().is_empty() {
+        let text = if view.band_rows().is_empty() {
             "No channels yet: one is made where a signal is found."
         } else {
             "Select a channel: ↑ ↓, here or on the channel strip."

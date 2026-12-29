@@ -391,6 +391,10 @@ impl App {
     pub fn on_frame(&mut self, frame: SpectrumFrame, levels: Levels) {
         self.channels
             .on_frame(frame.time, frame.center_hz, frame.sample_rate);
+        self.channels.on_spectrum(&frame);
+        let rules = self.alerts.rules().iter();
+        self.channels
+            .watch(rules.map(|rule| (rule.low_hz, rule.high_hz)).collect());
         self.alerts.set_now(frame.time);
         let cursor_hz = self.cursor_hz();
         self.spectrum.on_frame(frame, levels);
@@ -448,6 +452,13 @@ impl App {
     pub fn on_decoder(&mut self, update: DecoderUpdate) {
         if let DecoderUpdate::Message(message) = &update {
             self.log.on_decoded(message);
+            // A station's name goes to its row of the strip.
+            let name = message.fields.iter().find(|(field, _)| field == "ps");
+            if let (Decoder::Rds, Some(hz), Some((_, name))) =
+                (message.decoder, message.freq_hz, name)
+            {
+                self.channels.name_station(hz, name);
+            }
         }
         self.decoders.on_update(update);
     }
@@ -778,7 +789,10 @@ impl App {
             KeyCode::End => isize::MAX,
             _ => return false,
         };
-        self.channels.move_selection(by);
+        match self.screen {
+            Screen::Periodicity => self.channels.move_through_band(by),
+            _ => self.channels.move_selection(by),
+        }
         self.delays = None;
         true
     }
@@ -811,18 +825,32 @@ impl App {
         match key.code {
             KeyCode::Char('+' | '=') => self.channels.zoom_in(),
             KeyCode::Char('-') => self.channels.zoom_out(),
+            KeyCode::Char('a') if self.channels.telling() => self.channels.toggle_all(),
+            KeyCode::Char('a') => {
+                self.notice = Some(
+                    "every channel is shown: without samples (--iq-buffer 0) none is told".into(),
+                );
+            }
             KeyCode::Char('n') => match self.log.clock() {
                 Some(_) => self.channels.toggle_only_new(),
                 None => self.notice = Some(NOT_JUDGED.into()),
             },
             // Not to be undone: asked twice.
             KeyCode::Char('X') => match self.channels.made() {
-                0 => self.notice = Some("no silent channel made by the app: nothing to go".into()),
-                made => {
+                (0, _) => {
+                    self.notice = Some(
+                        "no silent channel made by the app in this band: nothing to go".into(),
+                    );
+                }
+                (made, unshown) => {
                     self.armed = Some((Screen::Channels, 'X'));
                     self.notice = Some(format!(
-                        "X again lets go of the {} the app made; named, hidden and those on now stay",
-                        count_channels(made)
+                        "X again lets go of this band's {} the app made{}; named and those on now stay",
+                        count_channels(made),
+                        match unshown {
+                            0 => String::new(),
+                            _ => format!(" ({unshown} not shown)"),
+                        }
                     ));
                 }
             },
@@ -1638,6 +1666,39 @@ mod tests {
     }
 
     #[test]
+    fn a_shows_what_cannot_be_heard_and_the_periodicity_walks_through_it() {
+        let mut app = app_with_rhythms();
+        press(&mut app, KeyCode::Char('2'));
+        press(&mut app, KeyCode::Char('a'));
+        let notice = app.notice.clone().unwrap();
+        assert!(notice.contains("--iq-buffer 0"), "{notice}");
+        app.channels.set_telling(true);
+        assert_eq!(app.channels.rows().len(), 0);
+        press(&mut app, KeyCode::Down);
+        assert!(app.channels.selected().is_none());
+        press(&mut app, KeyCode::Char('a'));
+        assert_eq!(app.channels.rows().len(), 2);
+        press(&mut app, KeyCode::Char('a'));
+        // Sensors and remotes are what the periodicity is for.
+        press(&mut app, KeyCode::Char('3'));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Down);
+        assert_eq!(app.channels.selected().unwrap().center_hz, 433.3e6);
+        // The one selected there has a row here, while it is.
+        press(&mut app, KeyCode::Char('2'));
+        assert_eq!(app.channels.rows().len(), 1);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.channels.rows().len(), 0);
+        // What X would let go is told of, seen or not.
+        press(&mut app, KeyCode::Char('X'));
+        let asked = app.notice.clone().unwrap();
+        assert!(
+            asked.contains("2 channels the app made (2 not shown);"),
+            "{asked}"
+        );
+    }
+
+    #[test]
     fn plus_and_minus_choose_the_delays_until_another_channel_is_selected() {
         let mut app = app_with_rhythms();
         press(&mut app, KeyCode::Char('3'));
@@ -1727,7 +1788,7 @@ mod tests {
         press(&mut app, KeyCode::Char('X'));
         let asked = app.notice.clone().unwrap();
         assert!(
-            asked.starts_with("X again lets go of the 2 channels"),
+            asked.starts_with("X again lets go of this band's 2 channels the app made;"),
             "{asked}"
         );
         assert_eq!(app.channels.rows().len(), 2);
@@ -1740,7 +1801,10 @@ mod tests {
         assert!(app.channels.rows().is_empty());
         assert_eq!(
             app.channels.take_changes(),
-            [Change::ForgetMade { keep: Vec::new() }]
+            [Change::ForgetMade {
+                band: (0.0, f64::INFINITY),
+                keep: Vec::new()
+            }]
         );
         assert_eq!(
             app.done.as_deref(),
@@ -1751,7 +1815,7 @@ mod tests {
         press(&mut app, KeyCode::Char('X'));
         let asked = app.notice.clone().unwrap();
         assert!(
-            asked.starts_with("X again lets go of the 1 channel the"),
+            asked.starts_with("X again lets go of this band's 1 channel the"),
             "{asked}"
         );
         press(&mut app, KeyCode::Char('5'));
@@ -2154,6 +2218,7 @@ mod tests {
             center_hz: 433.475e6,
             width_hz: 12.5e3,
             hidden: false,
+            mode: None,
         }]);
         app.on_events(vec![event(100, 50, 100.0, 20.0)]);
         press(&mut app, KeyCode::Char('2'));
@@ -2246,6 +2311,7 @@ mod tests {
             center_hz: 433.475e6,
             width_hz: 12.5e3,
             hidden: false,
+            mode: None,
         }]);
         app.alerts = AlertsView::new(Vec::new(), true);
         press(&mut app, KeyCode::Char('2'));
@@ -2263,6 +2329,7 @@ mod tests {
             center_hz,
             width_hz,
             hidden: false,
+            mode: None,
         };
         app.channels = ChannelsView::new(vec![
             channel(913.836e6, 11.7e3),
@@ -3082,6 +3149,7 @@ mod tests {
             center_hz: 433.475e6,
             width_hz: 12.5e3,
             hidden: false,
+            mode: None,
         }]);
         press(&mut app, KeyCode::Char('2'));
         press(&mut app, KeyCode::Char('d'));

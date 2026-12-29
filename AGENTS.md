@@ -41,8 +41,8 @@ Windows, radiosondes, ACARS, VDL2, the map that stands still, USB, LSB and
 CW, the sound's mode chosen by itself (PR #81, #82). Next, as the user
 decided: screen 2 with only what can be heard
 ([plans/2026-12-28-channels-screen.md](plans/2026-12-28-channels-screen.md),
-its questions decided, step 1 — each channel told what it carries — in a
-pull request, step 2, the list, next). **`v1.0.0` released** at the user's word
+step 1, each channel told what it carries, merged — PR #84, #85 —, step 2,
+the list, in a pull request; step 3, `l` on screen 2, next). **`v1.0.0` released** at the user's word
 (2026-12-27; <https://github.com/dmitryweiner/sdr-viewer/releases/tag/v1.0.0>),
 with everything above, both `.deb`s and the Mac's archive. `v0.1.2` was released the
 same day at the user's word, with both `.deb`s and no archive for a Mac:
@@ -127,6 +127,11 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   --screen 7 --secs 10` prints it after the seconds (a range by
   `--sweep`, or the band around `--center`), and its max hold's peaks
   with how busy each was (a station 100%, a pager now and then).
+- `SDR_RECORDING=FILE,CENTRE,HZ cargo test --release -p sdr-viewer
+  seconds_of_a_recording -- --ignored --nocapture` (MHz; `cu8` at 2.4 MS/s)
+  — what is told of every second of a recording at one frequency, a tenth
+  apart, a letter each: the first thing to look at when a signal is not
+  told, or told wrong.
 - With any source `rtl_433` (when installed) decodes a 250 kHz window of
   the band for screen 8, around `--rtl433 FREQ` (433.92M by default)
   while the band holds it; `--no-rtl433` runs none. At `--center 162M`
@@ -650,7 +655,8 @@ a crate is added in the phase that needs it):
   rate by a ratio, a windowed sinc in polyphase rows), `analyzer`: Hann window, FFT, power averaged over a number
   of blocks into one `SpectrumFrame` (2048 bins); `average`:
   `FrameAverager`, fast frames into slow ones (`clear`); the analyser's
-  `skip` moves the time of the frames after samples not analysed; `modulation`:
+  `skip` moves the time of the frames after samples not analysed; `mode` (`Mode`, how a
+  channel is listened to: NFM, AM, WFM, USB, LSB, CW), `modulation`:
   `tell`, the modulation of 0.9 s of a signal and where to tune for it — a
   carrier, AM, FM, FSK, OOK, Morse, USB, LSB — by its envelope, its
   strongest line and its frequencies, over the whole 12.5 kHz channel (cut
@@ -665,7 +671,8 @@ a crate is added in the phase that needs it):
   for the screen), `density` (`Density`: how often each bin was at each
   level, forgetting with a half-life; `DensityMap`: that as plain numbers,
   for the screen), `channel` (`Channel`; `Channels`: which channel an
-  event is in, and making one where it is in none), `alert` (`Rule`: a
+  event is in, and making one where it is in none; `settle`, one told how
+  it is heard), `alert` (`Rule`: a
   band, a duration, a level; `Alerts`: the events going on held against
   the rules, an `Alert` once per event and rule, with its rule's band;
   a band's rules removed, or made to record). The detector numbers
@@ -880,7 +887,8 @@ a crate is added in the phase that needs it):
   pixels of a plot, a share of time as a brightness), `density_ui`, `channels` (`ChannelsView`: the channels, each one's
   busy milliseconds per second of the last 4 h and which of those
   seconds a new event was on in (`has_new`, `news`), the selection, the
-  time scale, `only_new`; each channel's `Bursts` and its period),
+  time scale, `only_new`, `all`, the stations on the air; each channel's
+  `Bursts` and its period),
   `channels_ui` (the marks four columns wide: `!R✦ `), `kind` (`Kind`:
   what a channel carries, heard in a mode or data; `Carried`: its latest
   transmission — signals with gaps up to 0.25 s —, the second of it worth
@@ -1086,13 +1094,31 @@ a crate is added in the phase that needs it):
 - The density screen has no view of its own: band, zoom, cursor, scale
   and pause are the spectrum's (`SpectrumView`).
 - The channels file is the user's: the app reads it at the start and
-  only appends (`sdr_store::channels::add` re-reads the disk, keeps the
-  text byte for byte, skips what is already covered). A file that does
-  not parse is refused at the start and never written.
+  changes it in three ways only, each re-reading the disk and keeping the
+  rest byte for byte: a channel told to be one to listen to is appended
+  (`sdr_store::channels::add`, not what a settled one covers), `mode` is
+  written into a table of its own making (`tell`), and `X` twice removes
+  (`forget`). A channel that is not told is never written. A file that
+  does not parse is refused at the start and never written.
 - Channels and their occupancy live in the interface (`ChannelsView`),
   fed by the same events as the log; the main loop hands newly made
-  channels to the saver thread. Channel numbers never change in a run
-  (the list only grows), so the selection is a number.
+  channels to the saver thread. The selection is a channel's number: one
+  changes only with `X`, which lets the selection go, and one given up for
+  a new channel, when `MAX_MADE` are made, is silent, not told and never
+  the selected one (`ChannelsView::spare`).
+- The strip's rows are of the band received (`ChannelsView::shown`): what
+  can be heard, what the user named, what has an alert's rule of its own,
+  the selected one; with `a` all, with `n` what is new whatever it carries,
+  and without samples (`--iq-buffer 0`, `set_telling`) all. What has no row
+  is gathered all the same and counted in the header; the periodicity goes
+  through every channel of the band (`band_rows`).
+- A channel once told moves to where it is heard, as wide as its mode
+  (`Channels::settle`), and takes the signals of the pieces beside it; its
+  centre in the file stays (`Occupancy::filed_hz` names it there).
+- Broadcast stations are found by the spectrum, once a second
+  (`ChannelsView::on_spectrum`, `rds::stations`, three looks in a row): the
+  detector breaks one into pieces, which count for nothing in its channel.
+  A station's RDS name is this run's and never goes to the file.
 - Periodicity is read from the events, in the interface: every channel
   keeps its bursts always, so a selected channel has its past at once.
   The screen's analysis is worked out when it is drawn, as of now (a
@@ -1109,7 +1135,7 @@ a crate is added in the phase that needs it):
   events come after the new band's first frame.
 - The app removes text from the channels file in one case only: `X`
   twice, and then only `[[channel]]` tables without `name` and `hide`
-  whose channel has no signal on.
+  of the band received whose channel has no signal on.
 - Novelty is judged in the reader, before an ended event goes to the
   store or the interface, and only with a database (its wall clock and
   its week): the verdict is kept with the event as it was, never judged
@@ -1202,14 +1228,16 @@ a crate is added in the phase that needs it):
   the main loop (`take_updates`): until 2026-12-28 it waited for the next
   key, and only a check through the running app showed it.
 - **What a channel carries is asked by the interface, told by the worker.**
-  `ChannelsView::questions` (once a second at most, four channels at most,
-  none while an answer is on its way) becomes `Command::Classify`; the
+  `ChannelsView::questions` (twice a second at most, two channels at most,
+  the strongest first, none while an answer is on its way) becomes `Command::Classify`; the
   reader cuts the seconds asked about out of its ring in one piece
   (`Job::Classify`) or says at once that nothing can be told — an answer
   always comes, or no more is asked. A question and its answer go by
   frequency, not by the channel's number, which `X` changes. What can be
-  heard takes two judgements that agree, data one: a second of data may
-  pass for a voice.
+  heard takes two seconds that agree and do not overlap, data one: a second
+  of data may pass for a voice. The first is a guess (`Carried::guessed`,
+  `NFM?` on the row): shown at once, as a radio is keyed for a second or
+  two, but never written to the file.
 - **The mode of the sound is the interface's too.** On auto the sound's
   thread only tells how a channel is better heard (`Update::Better`); the
   interface takes it when that channel is still listened to so, and answers
@@ -1326,7 +1354,7 @@ Telling what channels carry (2026-12-28, the Mac, 160×45, 12 s, `smoke.py
 --keys 2`, a synthetic band of nine signals on all the time, twice): 13 and
 18% of a core before, 19 and 22% with it. On the CM4 not measured: a
 channel's second is the narrowing of 2.4 M samples, some 60 to 85 ms there,
-four a second at most.
+four a second at most (two, twice a second).
 
 On the Atom N450 (2026-12-27, the receiver at 2.4 MS/s, 160×45, 15 s, no
 decoder installed): spectrum 83% of a core of its two threads (0.12 s of
@@ -1492,6 +1520,13 @@ measure on the device, the Mac's numbers do not scale.
   segment of the floor shares is followed in 0.1 s, and nothing wider than
   600 kHz makes a channel. A strange row: look at its `width_khz` in the
   channels file first.
+- **Hiding what is not told hides a mistake of the telling too.** The
+  user's radio was gone from screen 2 when only channels told had rows
+  (2026-12-28): spoken into softly (40 to 180 Hz of deviation), for one or
+  two seconds, it was asked about once or twice, behind dozens of its own
+  harmonics. Record the real thing (a minute with `rtl_sdr` while the user
+  speaks) and judge every second of it before changing a threshold: two of
+  its eight transmissions had no word in them.
 - **An overloaded receiver makes harmonics in the band**: a signal at
   offset f is seen at −3f, 5f, −7f…, the third 16 dB below, and it speaks
   as the signal does. While samples clip only the strongest is judged.

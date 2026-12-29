@@ -150,9 +150,10 @@ What the user's Mac has (its `events.db`, 2026-12-27 and 28, and its
 - [x] **1. Judging, seen before it hides anything**: `Command::Classify`,
       the kinds in `ChannelsView`, the word on the row, `--snapshot --screen
       2` with it. What the air said is below.
-- [ ] **2. The list**: the band, the kinds, `a`, the header, the places given
-      up, the file.
-- [ ] **3. `l` on screen 2**, and screens 3 and `n` (decisions 6, 7).
+- [x] **2. The list**: the band, the kinds, `a`, the header, the places given
+      up, the file, `X` of this band, screen 3 and `n` (decisions 6, 7), the
+      broadcast stations with their RDS names (decision 8).
+- [ ] **3. `l` on screen 2**, and "`l` listens" in the header.
 - [ ] README ("The channel strip"), its screenshot
       (`scripts/screenshots.sh main`), the help, AGENTS.md, the plan's
       section 12.
@@ -187,6 +188,38 @@ What the user's Mac has (its `events.db`, 2026-12-27 and 28, and its
   −3 times the voice's offset, 16 dB below it): while samples clip, only the
   band's strongest signal is judged. Their rows stay, not told, and step 2
   hides them.
+
+## The user's radio, not in the list of step 2 (2026-12-28)
+
+Their trial of PR #87: 445.962 MHz was received, 0.9 to 2.2 s at a time, and
+had no row. A minute of it recorded with them, every second judged:
+
+- A second with a word in it is told FM, always; two of the eight
+  transmissions had none and are carriers, rightly.
+- The seconds at a transmission's edges were told AM, noise beside the
+  signal taken for the voice's coming and going: only the time the signal is
+  on is judged now. And a power supply's spur was told USB twice, into the
+  user's file: a sideband must come and go as a voice does (0.56 and more
+  against 0.03).
+- What was told came too late: two judgements, a second apart at the least,
+  after 2, 4, 8 s when one was in vain, and the radio behind its harmonics.
+  Now twice a second, the strongest first, six times before it waits; and
+  **the first second told has a row at once, `NFM?`** — the agent's choice,
+  for the user to change. The file still waits for the second.
+
+## Chosen by the agent in step 2, for the user to change
+
+- **The file gets only what can be listened to**: a channel told to carry
+  data is not written; after a restart it is told again.
+- A channel told moves to where it is heard and becomes as wide as its mode
+  (NFM 12.5 kHz, else 10); of one already in the file only `mode` is
+  written, its frequency and width stay as they are there.
+- Two channels made of one voice's pieces are one row: the second is not
+  told once the first is.
+- A station has a row after three looks a second apart: at 31% of the samples
+  clipped 103.9 MHz showed for a second.
+- `--snapshot --screen 2` shows every channel of the band: no key can be
+  pressed there.
 
 ## How to check it
 
