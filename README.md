@@ -808,8 +808,8 @@ aircraft `▲` and a radiosonde `○` (a dot `●` with a line ahead while it
 tells how it moves), a ship `◆`, an APRS station `■`, each named beside it,
 dimmed when its position is old (15 minutes for a node, 5 for the decoders).
 A source that moves has a light blue line ahead of it, an arrowhead at its
-end, to where it will be at its speed: in 1 minute an aircraft or a
-radiosonde, in 10 a ship, an APRS station or a node — the faster, the
+end, to where it will be at its speed: in half a minute an aircraft or a
+radiosonde, in 5 minutes a ship, an APRS station or a node — the faster, the
 longer, and never shorter than a dash; one that stands, or was heard long
 ago, has none. An aircraft or a radiosonde is in the colour of its altitude,
 red at 0 over yellow to green at 10 km and above, as the scale at the bottom

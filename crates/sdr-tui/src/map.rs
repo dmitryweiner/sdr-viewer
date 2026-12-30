@@ -36,9 +36,9 @@ impl Kind {
     }
 
     /// How many minutes ahead its vector tells it: an aircraft is out of
-    /// sight in ten, a ship has not moved in one.
+    /// sight in five, a ship has not moved in half of one.
     fn minutes_ahead(self) -> f64 {
-        if self.flies() { 1.0 } else { 10.0 }
+        if self.flies() { 0.5 } else { 5.0 }
     }
 }
 
@@ -77,7 +77,7 @@ pub struct Marker {
 }
 
 /// A vector is at least so many pixels: its direction shows from far out.
-const LEAST_VECTOR: f64 = 4.0;
+const LEAST_VECTOR: f64 = 3.0;
 
 impl Marker {
     /// Its vector's end on the map, in pixels: where it will be at its
@@ -316,17 +316,17 @@ mod tests {
 
     #[test]
     fn a_vector_ends_where_the_source_will_be() {
-        // 900 km/h is 15 km a minute.
+        // 900 km/h is 7.5 km in half a minute.
         let east = vector(Kind::Aircraft, 900.0, 90.0, 1_000.0);
-        assert_eq!(east, Some((15.0, 0.0)));
-        let north = vector(Kind::Aircraft, 450.0, 0.0, 1_000.0);
-        assert_eq!(north, Some((0.0, -7.5)));
-        // 24 km/h is 4 km in 10 minutes.
-        assert_eq!(vector(Kind::Ship, 24.0, 180.0, 100.0), Some((0.0, 40.0)));
-        assert_eq!(vector(Kind::Ship, 24.0, 270.0, 200.0), Some((-20.0, 0.0)));
+        assert_eq!(east, Some((7.5, 0.0)));
+        let north = vector(Kind::Aircraft, 480.0, 0.0, 1_000.0);
+        assert_eq!(north, Some((0.0, -4.0)));
+        // 24 km/h is 2 km in 5 minutes.
+        assert_eq!(vector(Kind::Ship, 24.0, 180.0, 100.0), Some((0.0, 20.0)));
+        assert_eq!(vector(Kind::Ship, 24.0, 270.0, 200.0), Some((-10.0, 0.0)));
         // From far out: a dash in its direction.
         let far = vector(Kind::Aircraft, 900.0, 90.0, 100_000.0);
-        assert_eq!(far, Some((4.0, 0.0)));
+        assert_eq!(far, Some((3.0, 0.0)));
     }
 
     #[test]

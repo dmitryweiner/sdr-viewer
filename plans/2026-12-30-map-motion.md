@@ -40,6 +40,9 @@ was before, with a key to turn that off; then the release v1.2.0.
    (eight directions). Without a vector (no speed or direction told, or
    long ago) an aircraft stays `▲`, a radiosonde `○`. Not taken: a line two dots wide in the source's
    colour.
+6. **The vector half as long** (2026-12-30, after the user saw it on the
+   air: "too long"): 30 seconds ahead of what flies, 5 minutes of the
+   others, in place of decision 1's 1 and 10.
 
 Chosen by the agent, for the user to change:
 
