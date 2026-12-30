@@ -3,7 +3,7 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::time::Duration;
 
-use sdr_core::units::{format_exact, format_hz, parse_hz};
+use sdr_core::units::{format_exact, format_hz, parse_mhz};
 use sdr_core::{GainChange, SourceInfo, SpectrumFrame};
 use sdr_decode::bridge::{Decoder, DecoderUpdate, Frequencies, decoder_of};
 use sdr_decode::listen::{Listen, Mode};
@@ -1177,7 +1177,8 @@ impl App {
         }
     }
 
-    /// Typing a frequency: digits, a point and a k/M/G suffix.
+    /// Typing a frequency: digits, a point and, for another unit than
+    /// megahertz, a k/M/G suffix.
     fn on_input_key(&mut self, key: KeyEvent) {
         // On the panorama a range is typed, elsewhere a frequency.
         let range = self.screen == Screen::Panorama;
@@ -1199,7 +1200,7 @@ impl App {
             }
             KeyCode::Enter => {
                 let typed = self.input.take().unwrap_or_default();
-                match parse_hz(&typed) {
+                match parse_mhz(&typed) {
                     Some(hz) => self.tune(hz),
                     None if typed.is_empty() => {}
                     None => self.notice = Some(format!("not a frequency: {typed}")),
@@ -2646,6 +2647,14 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.input, None);
         assert_eq!(app.commands, [Command::Tune(144.8e6)]);
+    }
+
+    #[test]
+    fn a_frequency_typed_without_a_unit_is_in_megahertz() {
+        let mut app = app();
+        type_keys(&mut app, "f433.92");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.commands, [Command::Tune(433.92e6)]);
     }
 
     #[test]

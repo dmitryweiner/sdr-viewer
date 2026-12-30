@@ -156,10 +156,16 @@ pub(crate) fn other_band(
 
 /// The frequency being typed, in place of the header.
 pub(crate) fn draw_input(frame: &mut Frame, typed: &str, area: Rect) {
+    // Megahertz, unless another unit is typed.
+    let unit = match typed.ends_with(|last: char| last.is_ascii_alphabetic()) {
+        true => "",
+        false => " MHz",
+    };
     let line = Line::from(vec![
         Span::raw("frequency ").dark_gray(),
         Span::raw(format!("{typed}▏")).bold(),
-        Span::raw("  e.g. 433.92M · Enter tunes · Esc cancels").dark_gray(),
+        Span::raw(unit),
+        Span::raw(" · Enter tunes · Esc cancels").dark_gray(),
     ]);
     frame.render_widget(line, area);
 }

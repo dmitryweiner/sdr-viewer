@@ -32,7 +32,7 @@ const BAND_KEYS: [(&str, &str); 11] = [
     ("←, →", "move the cursor, on over the edge (Shift: faster)"),
     ("Enter", "tune to the cursor"),
     ("d", "rtl_433 hears around the cursor"),
-    ("f", "type a frequency"),
+    ("f", "type a frequency, in MHz"),
     ("[, ]", "tune down, up by half the view"),
     ("+, -", "zoom in, out"),
     ("g, G, a", "gain up, down, automatic"),
@@ -556,7 +556,7 @@ mod tests {
         app.spectrum.cursor = Some(0.305);
         app.spectrum.zoom_in();
         app.spectrum.zoom_in();
-        app.input = Some("433.5M".into());
+        app.input = Some("433.5".into());
         insta::assert_snapshot!(render(&app, 80, 24).backend());
     }
 
@@ -1119,8 +1119,11 @@ mod tests {
             text.contains("433.664 MHz") && text.contains("434.176 MHz"),
             "{text}"
         );
-        app.input = Some("433.5M".into());
-        assert!(render_text(&app, 80, 24).contains("frequency 433.5M▏"));
+        app.input = Some("433.5".into());
+        assert!(render_text(&app, 80, 24).contains("frequency 433.5▏ MHz · Enter tunes"));
+        // A unit typed is the one it is in.
+        app.input = Some("433500k".into());
+        assert!(render_text(&app, 80, 24).contains("frequency 433500k▏ · Enter tunes"));
     }
 
     #[test]
@@ -1140,7 +1143,7 @@ mod tests {
             "{text}"
         );
         // Not while a frequency is typed over the header.
-        app.input = Some("433.5M".into());
+        app.input = Some("433.5".into());
         assert!(!render_text(&app, 80, 24).contains("ISM 433"));
     }
 
