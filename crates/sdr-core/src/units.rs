@@ -13,6 +13,17 @@ pub fn parse_hz(text: &str) -> Option<f64> {
     (value.is_finite() && value >= 0.0).then_some(value * scale)
 }
 
+/// A frequency typed in the interface: a number alone is megahertz
+/// ("433.92"); with a unit as `parse_hz` takes it.
+pub fn parse_mhz(text: &str) -> Option<f64> {
+    let text = text.trim();
+    if text.ends_with(|last: char| last.is_ascii_digit() || last == '.') {
+        parse_hz(text).map(|mhz| mhz * 1e6)
+    } else {
+        parse_hz(text)
+    }
+}
+
 /// "433.920 MHz", "100.000 kHz", "950 Hz" — three decimals above hertz.
 pub fn format_hz(hz: f64) -> String {
     with_unit(hz, ["Hz", "kHz", "MHz", "GHz"])
@@ -59,6 +70,18 @@ mod tests {
         assert_eq!(parse_hz("1.09G"), Some(1_090_000_000.0));
         assert_eq!(parse_hz("2400000"), Some(2_400_000.0));
         assert_eq!(parse_hz(" 2.4M "), Some(2_400_000.0));
+    }
+
+    #[test]
+    fn a_number_typed_alone_is_megahertz() {
+        assert_eq!(parse_mhz("433.92"), Some(433_920_000.0));
+        assert_eq!(parse_mhz(" 100. "), Some(100_000_000.0));
+        assert_eq!(parse_mhz("433.92M"), Some(433_920_000.0));
+        assert_eq!(parse_mhz("144800k"), Some(144_800_000.0));
+        assert_eq!(parse_mhz("1.09G"), Some(1_090_000_000.0));
+        for wrong in ["", "M", "1.2.3", "-5", "inf", "nan"] {
+            assert_eq!(parse_mhz(wrong), None, "{wrong}");
+        }
     }
 
     #[test]

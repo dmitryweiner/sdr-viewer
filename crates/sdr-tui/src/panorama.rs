@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use sdr_core::Hop;
 use sdr_core::bands::BANDS;
-use sdr_core::units::parse_hz;
+use sdr_core::units::parse_mhz;
 
 /// The range is kept in this many bins, whatever its width: more than
 /// any terminal's columns.
@@ -216,20 +216,9 @@ impl PanoramaView {
 /// A range typed: "430-440" in megahertz, or with units as a frequency
 /// is typed ("430M-440M", "1.2G-1.3G"); the lower first.
 pub fn parse_range(text: &str) -> Option<(f64, f64)> {
-    let hz = |part: &str| {
-        let part = part.trim();
-        match part.chars().last()?.is_ascii_digit() {
-            true => part
-                .parse::<f64>()
-                .ok()
-                .filter(|mhz| mhz.is_finite())
-                .map(|mhz| mhz * 1e6),
-            false => parse_hz(part),
-        }
-    };
     let (low, high) = text.split_once('-')?;
-    let (low, high) = (hz(low)?, hz(high)?);
-    (0.0 <= low && low < high).then_some((low, high))
+    let (low, high) = (parse_mhz(low)?, parse_mhz(high)?);
+    (low < high).then_some((low, high))
 }
 
 /// The ranges `[` and `]` step through, from the lowest: the bands of the

@@ -11,6 +11,7 @@ use sdr_core::units::format_hz;
 
 use crate::channels::{ChannelsView, format_ago};
 use crate::channels_ui::{BUSY, draw_bar};
+use crate::lines::{dot, symbol};
 use crate::period::{Analysis, ENOUGH, Period, TURNS, format_period};
 
 /// The plot's top is all of the signal coming again; under nothing there
@@ -127,12 +128,6 @@ fn draw_ends(frame: &mut Frame, left: &str, middle: &str, right: &str, area: Rec
     frame.render_widget(right, area);
 }
 
-/// The dot of a Braille cell, two across and four down.
-fn dot(x: usize, y: usize) -> u8 {
-    const DOTS: [[u8; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]];
-    DOTS[x][y]
-}
-
 /// The row of dots, from the top, a value is drawn on.
 fn dot_row(value: f32, rows: usize) -> usize {
     let share = (TOP - value.clamp(BOTTOM, TOP)) / (TOP - BOTTOM);
@@ -170,9 +165,9 @@ fn draw_plot(frame: &mut Frame, analysis: &Analysis, main: Option<Period>, area:
         let cell = &mut buffer[(area.x + x as u16, area.y + y as u16)];
         let on_cursor = cursor == Some(x);
         if dots != 0 {
-            let symbol = char::from_u32(0x2800 + u32::from(dots)).unwrap_or(' ');
             let color = if on_cursor { CURSOR } else { CURVE };
-            cell.set_char(symbol).set_style(Style::new().fg(color));
+            cell.set_char(symbol(dots))
+                .set_style(Style::new().fg(color));
         } else if on_cursor {
             cell.set_char('│').set_style(Style::new().fg(CURSOR));
         }

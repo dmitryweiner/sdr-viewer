@@ -6,5 +6,5 @@ pub mod clock;
 pub mod place;
 pub mod report;
 
-pub use place::{Place, distance_m};
+pub use place::{Place, ahead, distance_m};
 pub use report::{Fix, GpsUpdate, Mode, Sky};

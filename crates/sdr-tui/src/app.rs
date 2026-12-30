@@ -3,7 +3,7 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::time::Duration;
 
-use sdr_core::units::{format_exact, format_hz, parse_hz};
+use sdr_core::units::{format_exact, format_hz, parse_mhz};
 use sdr_core::{GainChange, SourceInfo, SpectrumFrame};
 use sdr_decode::bridge::{Decoder, DecoderUpdate, Frequencies, decoder_of};
 use sdr_decode::listen::{Listen, Mode};
@@ -650,6 +650,7 @@ impl App {
             KeyCode::Home => self.decoders.move_selection(isize::MIN),
             KeyCode::End => self.decoders.move_selection(isize::MAX),
             KeyCode::Char('v') => self.decoders.map.toggle(),
+            KeyCode::Char('t') if self.decoders.map.shown => self.decoders.map.toggle_trails(),
             KeyCode::Char('+' | '=') if self.decoders.map.shown => {
                 let (markers, here) = (self.decoders.markers().0, self.decoders.here());
                 self.decoders.map.zoom_in(&markers, here);
@@ -1177,7 +1178,8 @@ impl App {
         }
     }
 
-    /// Typing a frequency: digits, a point and a k/M/G suffix.
+    /// Typing a frequency: digits, a point and, for another unit than
+    /// megahertz, a k/M/G suffix.
     fn on_input_key(&mut self, key: KeyEvent) {
         // On the panorama a range is typed, elsewhere a frequency.
         let range = self.screen == Screen::Panorama;
@@ -1199,7 +1201,7 @@ impl App {
             }
             KeyCode::Enter => {
                 let typed = self.input.take().unwrap_or_default();
-                match parse_hz(&typed) {
+                match parse_mhz(&typed) {
                     Some(hz) => self.tune(hz),
                     None if typed.is_empty() => {}
                     None => self.notice = Some(format!("not a frequency: {typed}")),
@@ -2649,6 +2651,14 @@ mod tests {
     }
 
     #[test]
+    fn a_frequency_typed_without_a_unit_is_in_megahertz() {
+        let mut app = app();
+        type_keys(&mut app, "f433.92");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.commands, [Command::Tune(433.92e6)]);
+    }
+
+    #[test]
     fn escape_cancels_typing_and_nonsense_is_reported_until_the_next_key() {
         let mut app = app();
         type_keys(&mut app, "f100M");
@@ -2843,6 +2853,9 @@ mod tests {
             kind: Kind::Station,
             fresh: true,
             selected: false,
+            motion: None,
+            altitude_m: None,
+            trail: Vec::new(),
         };
         let drawn = app
             .decoders

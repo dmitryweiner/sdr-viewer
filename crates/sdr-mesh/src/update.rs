@@ -71,6 +71,9 @@ pub struct Position {
     pub longitude: f64,
     /// Metres above sea level.
     pub altitude_m: Option<i32>,
+    /// How fast it moves, km/h, and where to, degrees from north.
+    pub speed_km_h: Option<f64>,
+    pub course_deg: Option<f64>,
     /// How far from where it is it may be: a node rounds its position on
     /// purpose before it sends it on a channel. None when it is exact.
     pub within_m: Option<f64>,

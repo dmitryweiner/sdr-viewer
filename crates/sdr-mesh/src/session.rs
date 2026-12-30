@@ -170,6 +170,12 @@ fn position(position: proto::Position) -> Option<Position> {
         latitude: f64::from(latitude) / 1e7,
         longitude: f64::from(longitude) / 1e7,
         altitude_m: position.altitude,
+        // The protocol's file does not tell their units; the firmware's
+        // GPS.cpp and the phones' applications send km/h and 1e-5 degrees.
+        speed_km_h: position.ground_speed.map(f64::from),
+        course_deg: (position.ground_track)
+            .map(|track| f64::from(track) / 1e5)
+            .filter(|degrees| *degrees < 360.0),
         within_m,
     })
 }
@@ -611,6 +617,24 @@ mod tests {
             precision_bits,
             ..proto::Position::default()
         }
+    }
+
+    #[test]
+    fn a_position_tells_the_speed_and_the_course() {
+        let told = |ground_speed, ground_track| {
+            let told = position(proto::Position {
+                ground_speed,
+                ground_track,
+                ..haifa(32)
+            });
+            told.map(|told| (told.speed_km_h, told.course_deg))
+        };
+        assert_eq!(
+            told(Some(54), Some(8_825_000)),
+            Some((Some(54.0), Some(88.25)))
+        );
+        assert_eq!(told(Some(54), Some(36_000_000)), Some((Some(54.0), None)));
+        assert_eq!(told(None, None), Some((None, None)));
     }
 
     fn metrics() -> proto::DeviceMetrics {

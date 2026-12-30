@@ -13,6 +13,7 @@ mod density_ui;
 pub mod fragment;
 pub mod gps;
 pub mod kind;
+mod lines;
 pub mod log;
 mod log_ui;
 pub mod map;
@@ -26,6 +27,7 @@ mod period_ui;
 pub mod spectrum;
 mod spectrum_ui;
 pub mod stops;
+pub mod trail;
 pub mod ui;
 
 pub use app::{App, Command, Screen, SourceState, SourceStatus};

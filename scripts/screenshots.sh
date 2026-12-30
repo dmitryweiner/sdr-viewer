@@ -10,10 +10,10 @@
 # given (a `cu8` at 2.4 MS/s centred there, looped: the device's
 # `capture-433.cu8`, a frequency hopper on 66 channels, makes the
 # busiest pictures), else on the generator; one sweeping the generator
-# for the panorama; one that tunes the generator through the decoders'
-# bands (ADS-B, APRS, POCSAG, RDS, rtl_433) for screen 8, beside
-# scripts/fake-gpsd.py so the rows tell distances, and its map (`v`;
-# the generator's sources are over New York). Nothing of the
+# for the panorama; one on the generator's aircraft for screen 8 (ADS-B)
+# and its map (`v`), with the made-up traffic of scripts/fake-traffic.py
+# in its database and scripts/fake-gpsd.py beside it, so the rows tell
+# distances (all of it over New York). Nothing of the
 # user's is touched: the database, the channels, the alerts and the
 # samples go to a temporary directory. No person: the mesh's screen is
 # left out, its nodes are people's.
@@ -105,26 +105,13 @@ TAPE
 decoders_tape() {
     header decoders "--demo --center 1090M --gps localhost:2948"
     cat <<TAPE
-Sleep 5s
-Type "f144.8M"
-Enter
-Sleep 12s
-Type "f166.35M"
-Enter
-Sleep 11s
-Type "f100M"
-Enter
-Sleep 16s
-Type "f433.92M"
-Enter
-Sleep 9s
+Sleep 4s
 Type "8"
-Type "+"
 Type "+"
 Sleep 1s
 Show
 Screenshot "$out/decoders.png"
-Type "v---"
+Type "v"
 Sleep 1s
 Screenshot "$out/map.png"
 Hide
@@ -144,6 +131,10 @@ fi
 if [[ $which == all || $which == decoders ]]; then
     python3 scripts/fake-gpsd.py --port 2948 >/dev/null 2>&1 &
     gps=$!
+    # The app makes the database, then the traffic goes into it.
+    python3 scripts/smoke.py --keys 8 --secs 2 -- --demo --no-gps --no-channels --no-alerts \
+        --db "$tmp/decoders.db" >/dev/null
+    python3 scripts/fake-traffic.py "$tmp/decoders.db"
     decoders_tape >"$tmp/decoders.tape"
     vhs "$tmp/decoders.tape"
 fi

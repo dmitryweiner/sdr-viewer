@@ -16,7 +16,8 @@ use sdr_gps::Place;
 
 use crate::axis::TimeAxis;
 use crate::gps::format_metres;
-use crate::map::{Kind, MapView, Marker, Spot};
+use crate::map::{Kind, MapView, Marker, Motion, Spot};
+use crate::trail::Trail;
 
 /// How far back each device's messages are kept.
 pub const HISTORY_S: u64 = 24 * 3600;
@@ -67,6 +68,8 @@ pub struct DeviceRow {
     /// What its messages said, each field as last told: an aircraft
     /// tells its callsign, its altitude and its speed in frames apart.
     pub said: Vec<(String, String)>,
+    /// Where it was, of what flies and of ships.
+    trail: Trail,
 }
 
 #[derive(Debug, Clone)]
@@ -100,6 +103,10 @@ pub struct DecodersView {
 /// A device's position this recent is bright on the map: a ship under
 /// way calls every few seconds, at anchor every 3 minutes.
 const FRESH_S: u64 = 5 * 60;
+
+/// An aircraft heard again after a longer silence is on another flight:
+/// what it said before — its callsign, its speed — is of the last one.
+const ANOTHER_FLIGHT_S: u64 = 30 * 60;
 
 impl Default for DecodersView {
     fn default() -> Self {
@@ -170,8 +177,11 @@ impl DecodersView {
         }
     }
 
-    /// Takes in messages of earlier runs, each with when it began.
+    /// Takes in messages of earlier runs, each with when it began, in any
+    /// order: what a device said is what it said last.
     pub fn load_history(&mut self, history: impl IntoIterator<Item = (SystemTime, Message)>) {
+        let mut history: Vec<_> = history.into_iter().collect();
+        history.sort_by_key(|(start, _)| *start);
         for (start, message) in history {
             let at = start.duration_since(UNIX_EPOCH).unwrap_or_default();
             self.add(at.as_secs(), message);
@@ -213,7 +223,14 @@ impl DecodersView {
         {
             row.times.pop_front();
         }
+        if let Some(place) = place_of(&message.fields) {
+            let altitude_m = altitude_of(&message.fields);
+            row.trail.add(kind_of(decoder), at, place, altitude_m);
+        }
         if at >= row.last_heard {
+            if kind_of(decoder).flies() && at - row.last_heard > ANOTHER_FLIGHT_S {
+                row.said.clear();
+            }
             row.last = message.clone();
             row.last_heard = at;
             for (name, value) in &message.fields {
@@ -273,6 +290,7 @@ impl DecodersView {
             last: message.clone(),
             last_heard: at,
             said: Vec::new(),
+            trail: Trail::default(),
         });
         self.devices.len() - 1
     }
@@ -297,6 +315,7 @@ impl DecodersView {
             row.times.make_contiguous().sort_unstable();
             let newest = row.times.back().copied().unwrap_or(0);
             row.last_heard = moved(row.last_heard).max(newest);
+            row.trail.shift(moved);
         }
         self.feed.iter_mut().for_each(|(at, _)| *at = moved(*at));
         (self.feed.make_contiguous()).sort_by_key(|(at, _)| *at);
@@ -320,21 +339,23 @@ impl DecodersView {
                     (row.said.iter())
                         .find_map(|(field, value)| (field == name).then(|| value.clone()))
                 };
+                let place = place_of(&row.said)?;
+                let kind = kind_of(row.decoder());
                 Some(Marker {
-                    place: place_of(&row.said)?,
+                    place,
                     label: NAMES
                         .iter()
                         .find_map(|name| named(name))
                         .unwrap_or_else(|| row.name()),
-                    kind: match row.decoder() {
-                        Decoder::Adsb | Decoder::Acars | Decoder::Vdl2 => Kind::Aircraft,
-                        Decoder::Ais => Kind::Ship,
-                        Decoder::Aprs => Kind::Station,
-                        Decoder::Sonde => Kind::Balloon,
-                        _ => Kind::Other,
-                    },
+                    kind,
                     fresh: self.now().saturating_sub(row.last_heard) <= FRESH_S,
                     selected: selected == Some(at),
+                    motion: motion_of(&row.said),
+                    altitude_m: altitude_of(&row.said).filter(|_| kind.flies()),
+                    trail: match self.map.trails() {
+                        true => row.trail.legs(kind, self.now(), place),
+                        false => Vec::new(),
+                    },
                 })
             })
             .collect();
@@ -563,16 +584,53 @@ pub fn summary_from(fields: &[(String, String)], here: Option<Place>) -> String 
     parts.join("  ")
 }
 
+/// What sort of source a decoder reads.
+fn kind_of(decoder: Decoder) -> Kind {
+    match decoder {
+        Decoder::Adsb | Decoder::Acars | Decoder::Vdl2 => Kind::Aircraft,
+        Decoder::Ais => Kind::Ship,
+        Decoder::Aprs => Kind::Station,
+        Decoder::Sonde => Kind::Balloon,
+        _ => Kind::Other,
+    }
+}
+
+fn number(fields: &[(String, String)], wanted: &str) -> Option<f64> {
+    let (_, value) = fields.iter().find(|(name, _)| name == wanted)?;
+    value.parse().ok()
+}
+
 /// Where a device's fields put it: both a latitude and a longitude.
 fn place_of(fields: &[(String, String)]) -> Option<Place> {
-    let degrees = |wanted: &str| {
-        let (_, value) = fields.iter().find(|(name, _)| name == wanted)?;
-        value.parse().ok()
-    };
     Some(Place {
-        latitude: degrees("latitude")?,
-        longitude: degrees("longitude")?,
+        latitude: number(fields, "latitude")?,
+        longitude: number(fields, "longitude")?,
     })
+}
+
+const KM_H_A_KNOT: f64 = 1.852;
+const METRES_A_FOOT: f64 = 0.3048;
+
+/// How it moves, by the first pair its decoder tells: over the ground,
+/// else through the air, where the wind is not known.
+fn motion_of(fields: &[(String, String)]) -> Option<Motion> {
+    let (speed, course, km_h) = [
+        ("speed_kt", "track_deg", KM_H_A_KNOT),
+        ("speed_kt", "course_deg", KM_H_A_KNOT),
+        ("speed_km_h", "course_deg", 1.0),
+        ("drift_km_h", "drift_deg", 1.0),
+        ("airspeed_kt", "heading_deg", KM_H_A_KNOT),
+    ]
+    .into_iter()
+    .find_map(|(speed, course, km_h)| {
+        Some((number(fields, speed)?, number(fields, course)?, km_h))
+    })?;
+    Motion::new(speed * km_h, course)
+}
+
+fn altitude_of(fields: &[(String, String)]) -> Option<f64> {
+    let feet = number(fields, "altitude_ft").map(|feet| feet * METRES_A_FOOT);
+    feet.or_else(|| number(fields, "altitude_m"))
 }
 
 /// A field as a summary tells it; None for one it leaves out.
@@ -750,6 +808,181 @@ pub(crate) mod tests {
         let (markers, unplaced) = view.markers();
         let selected: Vec<bool> = markers.iter().map(|marker| marker.selected).collect();
         assert_eq!((selected, unplaced), (vec![true, false], 1));
+    }
+
+    /// The marker of a device that told these fields, by its decoder.
+    fn marker(decoder: Decoder, model: &str, fields: &[(&str, &str)]) -> Marker {
+        let here = [("latitude", "32.85"), ("longitude", "35.01")];
+        let mut view = view(1_000);
+        view.set_decoder(decoder);
+        let fields = [&here[..], fields].concat();
+        let message = Message {
+            decoder,
+            ..message(model, "1", 990.0, &fields)
+        };
+        told(&mut view, message);
+        view.markers().0.remove(0)
+    }
+
+    #[test]
+    fn a_marker_tells_how_its_device_moves_and_how_high_it_flies() {
+        use Decoder::{Adsb, Ais, Aprs, Sonde};
+        for (decoder, model, fields, km_h, course, altitude) in [
+            (
+                Adsb,
+                "ADS-B",
+                &[
+                    ("speed_kt", "100"),
+                    ("track_deg", "90"),
+                    ("altitude_ft", "10000"),
+                ][..],
+                100.0 * 1.852,
+                90.0,
+                Some(3_048.0),
+            ),
+            (
+                Adsb,
+                "ADS-B",
+                &[("airspeed_kt", "100"), ("heading_deg", "45")][..],
+                100.0 * 1.852,
+                45.0,
+                None,
+            ),
+            (
+                Ais,
+                "AIS",
+                // Where its bow points is not where it goes.
+                &[
+                    ("speed_kt", "10"),
+                    ("course_deg", "68.2"),
+                    ("heading_deg", "137"),
+                ][..],
+                10.0 * 1.852,
+                68.2,
+                None,
+            ),
+            // A station on the ground is not coloured by its altitude.
+            (
+                Aprs,
+                "APRS",
+                &[
+                    ("speed_km_h", "66.7"),
+                    ("course_deg", "88"),
+                    ("altitude_m", "37"),
+                ][..],
+                66.7,
+                88.0,
+                None,
+            ),
+            (
+                Sonde,
+                "RS41",
+                &[
+                    ("drift_km_h", "72"),
+                    ("drift_deg", "270"),
+                    ("altitude_m", "14373"),
+                ][..],
+                72.0,
+                270.0,
+                Some(14_373.0),
+            ),
+        ] {
+            let marker = marker(decoder, model, fields);
+            assert_eq!(marker.motion, Motion::new(km_h, course), "{fields:?}");
+            assert_eq!(marker.altitude_m, altitude, "{fields:?}");
+        }
+        // A speed without a direction is no vector.
+        assert_eq!(marker(Ais, "AIS", &[("speed_kt", "10")]).motion, None);
+    }
+
+    #[test]
+    fn a_device_of_earlier_runs_is_told_by_all_its_messages_said() {
+        let mut view = view(100);
+        view.set_decoder(Decoder::Adsb);
+        let place = |latitude| [("latitude", latitude), ("longitude", "34.0")];
+        // The database gives the newest first; the callsign and the speed
+        // come in messages of their own, some within one second.
+        let history = [
+            (4_000, message("ADS-B", "1", 0.0, &place("32.3"))),
+            (3_500, message("ADS-B", "1", 0.0, &place("32.2"))),
+            (
+                3_200,
+                message("ADS-B", "1", 0.0, &[("altitude_ft", "9000")]),
+            ),
+            (
+                3_100,
+                message("ADS-B", "1", 0.0, &[("altitude_ft", "8000")]),
+            ),
+            (2_000, message("ADS-B", "1", 0.0, &[("flight", "DEMO1")])),
+            (1_000, message("ADS-B", "1", 0.0, &[("flight", "OLD")])),
+        ];
+        let from = UNIX_EPOCH + Duration::from_secs(NOON);
+        view.load_history(history.map(|(ms, told)| (from + Duration::from_millis(ms), told)));
+        let marker = view.markers().0.remove(0);
+        assert_eq!(
+            (marker.label.as_str(), marker.place.latitude),
+            ("DEMO1", 32.3)
+        );
+        assert_eq!(marker.altitude_m, Some(9_000.0 * 0.3048));
+    }
+
+    #[test]
+    fn an_aircraft_back_after_a_long_silence_is_on_another_flight() {
+        let place = [("latitude", "32.85"), ("longitude", "35.01")];
+        let named = |model: &str, name: &str, silence_s: f64| {
+            let mut view = view(20_000);
+            view.set_decoder(Decoder::named(model).unwrap());
+            let first = [&place[..], &[(name, "FIRST")]].concat();
+            told(&mut view, message(model, "1", 100.0, &first));
+            told(&mut view, message(model, "1", 100.0 + silence_s, &place));
+            view.markers().0.remove(0).label
+        };
+        assert_eq!(named("ADS-B", "flight", 1_800.0), "FIRST");
+        assert_eq!(named("ADS-B", "flight", 1_801.0), "1");
+        // A ship's name stays hers.
+        assert_eq!(named("AIS", "shipname", 10_000.0), "FIRST");
+    }
+
+    #[test]
+    fn where_a_device_was_before_is_its_marker_s_trail_until_t() {
+        let mut view = view(100);
+        view.set_decoder(Decoder::Adsb);
+        let at = |latitude, altitude| {
+            [
+                ("latitude", latitude),
+                ("longitude", "34.0"),
+                ("altitude_ft", altitude),
+            ]
+        };
+        // An earlier run's, and this one's.
+        let earlier = UNIX_EPOCH + Duration::from_secs(NOON - 60);
+        let first = message("ADS-B", "1", 0.0, &at("32.0", "10000"));
+        view.load_history([(earlier, first)]);
+        told(&mut view, message("ADS-B", "1", 20.0, &at("32.1", "20000")));
+        told(&mut view, message("ADS-B", "1", 30.0, &[("flight", "X")]));
+        told(&mut view, message("ADS-B", "1", 40.0, &at("32.2", "30000")));
+        let trail = |view: &DecodersView| -> Vec<_> {
+            (view.markers().0[0].trail.iter())
+                .map(|leg| (leg.from.latitude, leg.to.latitude, leg.altitude_m))
+                .collect()
+        };
+        let whole = [
+            (32.0, 32.1, Some(3_048.0)),
+            (32.1, 32.2, Some(6_096.0)),
+            (32.2, 32.2, Some(9_144.0)),
+        ];
+        assert_eq!(trail(&view), whole);
+        view.map.toggle_trails();
+        assert_eq!(trail(&view), []);
+        view.map.toggle_trails();
+        // The clock put right moves this run's alone: 32 minutes on, the
+        // earlier position is no longer joined to them.
+        view.shift_clock(32 * 60 * 1_000);
+        view.set_now(NOON + 33 * 60);
+        assert_eq!(trail(&view)[0], (32.0, 32.0, Some(3_048.0)));
+        // Erased with the device.
+        view.erase();
+        assert!(view.markers().0.is_empty());
     }
 
     #[test]

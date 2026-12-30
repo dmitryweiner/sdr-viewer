@@ -42,12 +42,12 @@ and the built-in generator for the rest
 | **2 Channels** — the channels one can listen to, how busy each was every second, its period | **3 Periodicity** — how a channel repeats: here every 801 ms |
 | ![The spectral density](docs/screenshots/density.png) | ![The signal log with the picture of an event](docs/screenshots/log.png) |
 | **4 Density** — how often each frequency was at each level | **5 Log** — every signal detected, and the picture of the one selected |
-| ![The panorama sweeping 430–440 MHz](docs/screenshots/panorama.png) | ![The decoders: a remote, broadcast stations, a pager, an APRS station and an aircraft](docs/screenshots/decoders.png) |
-| **7 Panorama** — a sweep wider than the receiver's band | **8 Decoders** — a remote, RDS, a pager, APRS and ADS-B, with distances from the GPS |
+| ![The panorama sweeping 430–440 MHz](docs/screenshots/panorama.png) | ![The decoders: aircraft, their altitudes, speeds and distances](docs/screenshots/decoders.png) |
+| **7 Panorama** — a sweep wider than the receiver's band | **8 Decoders** — the devices of the band's decoder, here aircraft (ADS-B), with distances from the GPS |
 
-![The map: an aircraft, an APRS station and the GPS fix over New York](docs/screenshots/map.png)
+![The map: aircraft with their vectors and trails, and the GPS fix, over New York](docs/screenshots/map.png)
 
-**`v`, the map** — the sources that told where they are, the GPS fix and the cities: the generator's aircraft and APRS station fly and drive over New York.
+**`v`, the map** — the sources that told where they are, where each goes and was, the colour its altitude; the GPS fix and the cities. The traffic is made up, over New York.
 
 ## Supported devices
 
@@ -289,7 +289,7 @@ The spectrum of the band received, with its max hold, over the waterfall.
 | `←` `→` | move a frequency cursor (`Shift` — faster, `Esc` puts it away); from the edge it goes on: zoomed in, in the next part of the band, and from the band's own edge in the band beside, on the same frequency |
 | `Enter` | tune to the cursor |
 | `d` | `rtl_433` hears around the cursor (see [Decoders](#8-decoders)) |
-| `f` | type a frequency: `433.92M`, `144800k`, `1.09G` |
+| `f` | type a frequency in MHz: `433.92`; another unit by its letter: `144800k`, `1.09G` |
 | `[` `]` | tune down, up by half of what is visible |
 | `+` `-` | zoom in, out (up to ×16) around the cursor |
 | `g` `G` `a` | gain up, down a step of the tuner; automatic |
@@ -609,7 +609,7 @@ band is (`[` `]`).
 | Key | What |
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a device (`Esc` lets go) |
-| `v` | the devices on a map, or the list (see [The map](#the-map)): on the map the arrows move it (Shift: a view), `PgUp` `PgDn` select, `c` fits every source once, `F` always (again: no more) |
+| `v` | the devices on a map, or the list (see [The map](#the-map)): on the map the arrows move it (Shift: a view), `PgUp` `PgDn` select, `c` fits every source once, `F` always (again: no more), `t` hides and shows where they were |
 | `[` `]` | tune to the decoders' next band down or up, round: RDS (100 MHz), ACARS (130.94 MHz), VDL Mode 2 (137.1125 MHz), APRS (300 kHz above `--aprs`), AIS (162 MHz), POCSAG (300 kHz above `--pocsag`), a radiosonde (300 kHz above `--sonde`), `rtl_433` (300 kHz above `--rtl433`, its window put back there), ADS-B (1090 MHz) — beside a channel, so the receiver's spike is not on it |
 | `+` `-` | less, more time to a column: 10 s, 30 s, 1 m, 5 m, 15 m, 1 h; on the map, closer and further |
 | `X` `X` | erase the devices of the decoder on the screen (it asks once): the rows, the feed, and with a database its messages there too; the other decoders' stay. What is decoded from then on is caught afresh. The log's events stay |
@@ -801,12 +801,24 @@ RadioText and `SDR NEWS` at 100.4 MHz with its name alone
 
 ### The map
 
-`v` on the pulse (6) and on the decoders (8) shows, in place of the
-list, the nodes, aircraft, ships and APRS stations that told where they
-are, and our GPS fix (`⊕ here`): a node `●` (the one the app talks to
-`◉`), an aircraft `▲`, a ship `◆`, an APRS station `■`, each named
-beside it, dimmed when its position is old (15 minutes for a node, 5
-for the decoders). The land is filled and the sea dark, with the cities:
+`v` on the pulse (6) and on the decoders (8) shows, in place of the list,
+the nodes, aircraft, ships and APRS stations that told where they are, and
+our GPS fix (`⊕ here`): a node `●` (the one the app talks to `◉`), an
+aircraft `▲` and a radiosonde `○`, a ship `◆`, an APRS station `■`, each
+named beside it, dimmed when its position is old (15 minutes for a node, 5
+for the decoders). A source that moves has a light blue line ahead of it to
+where it will be at its speed: in half a minute an aircraft or a radiosonde,
+in 5 minutes a ship, an APRS station or a node — the faster, the longer, and
+never shorter than a dash; one that stands, or was heard long ago, has none.
+An aircraft or a radiosonde is in the colour of its altitude, red at 0 over
+yellow to green at 10 km and above, as the scale at the bottom shows; one
+that told no altitude is blue. A dimmer line is where what flies was in the
+last hour and a ship in the last day, earlier runs of the app included, each
+piece in the colour of the altitude there; it breaks where the source was
+not heard for 5 minutes (a ship for 30). `t` turns these trails off and on
+(on screen 8).
+
+The land is filled and the sea dark, with the cities:
 the larger, the further out they show (at the closest every one of some
 50 000 people), no name over another. The map is fitted to every source
 and the fix once, the first time there is a source (at least 200 km across

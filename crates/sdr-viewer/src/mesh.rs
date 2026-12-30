@@ -293,6 +293,8 @@ mod tests {
             latitude: 32.79412,
             longitude: 34.9892,
             altitude_m: Some(240),
+            speed_km_h: None,
+            course_deg: None,
             within_m: Some(2918.0),
         }));
         assert!(

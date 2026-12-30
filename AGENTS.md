@@ -38,11 +38,15 @@ decoders, the sound through a virtual card — and not yet with a receiver:
 the user will try it on their Windows computer before the merge. **`v1.1.0` released** at the user's
 word (2026-12-28; <https://github.com/dmitryweiner/sdr-viewer/releases/tag/v1.1.0>):
 Windows, radiosondes, ACARS, VDL2, the map that stands still, USB, LSB and
-CW, the sound's mode chosen by itself (PR #81, #82). Next, as the user
-decided: screen 2 with only what can be heard
+CW, the sound's mode chosen by itself (PR #81, #82). **For `v1.2.0`**
+(2026-12-30, the user's asks;
+[plans/2026-12-30-map-motion.md](plans/2026-12-30-map-motion.md)): `f` in
+megahertz, the map's vectors, altitudes' colours and trails (`t`), the
+version raised to 1.2.0, in a pull request; the tag after its merge. Next,
+as the user decided: screen 2 with only what can be heard
 ([plans/2026-12-28-channels-screen.md](plans/2026-12-28-channels-screen.md),
 step 1, each channel told what it carries, merged — PR #84, #85 —, step 2,
-the list, in a pull request; step 3, `l` on screen 2, next). **`v1.0.0` released** at the user's word
+the list, merged — PR #87; step 3, `l` on screen 2, next). **`v1.0.0` released** at the user's word
 (2026-12-27; <https://github.com/dmitryweiner/sdr-viewer/releases/tag/v1.0.0>),
 with everything above, both `.deb`s and the Mac's archive. `v0.1.2` was released the
 same day at the user's word, with both `.deb`s and no archive for a Mac:
@@ -350,6 +354,10 @@ the SigMF test did, and the raise to 0.1.1 broke it.
   time, or `--ahead` of it (`691200`: a clock eight days behind); `--gps
   localhost:2948`. Python 3 alone. With `--ahead 691200` and a `--db` of
   its own, the app's session and events in it are eight days on.
+- `scripts/fake-traffic.py DB` — writes a few made-up aircraft and ships,
+  up to this moment, into a check's database (one the app made; refuses
+  the user's own): vectors, altitudes and trails on screen 8's map
+  without a receiver, with `--demo --center 1090M` or `162M`.
 - `scripts/make-map.py DIR [--out …] [--min-people 50000]` — the map
   compiled in, `crates/sdr-map/data/world.map`, from Natural Earth's
   GeoJSON in DIR (`ne_10m_land`, `ne_10m_minor_islands`,
@@ -363,8 +371,8 @@ the SigMF test did, and the raise to 0.1.1 broke it.
   and upgrades x265 under it first, which broke that ffmpeg once —
   2026-12-21, put back by relinking x265 4.3). The main session on the
   device's `capture-433.cu8` copied here (`--recording`), else the
-  generator; the panorama and screen 8 on the generator, beside
-  `fake-gpsd.py`. Some 3 minutes; nothing of the user's touched.
+  generator; the panorama and screen 8 on the generator — with
+  `fake-traffic.py`'s aircraft — beside `fake-gpsd.py`. Some 3 minutes; nothing of the user's touched.
 - `scripts/novelty-yesterday.py DB [--days 1] [--listened-min 40]` —
   moves what a check's database holds back by whole days and makes every
   band listened to 40 minutes long, so the next run within an hour of
@@ -619,6 +627,7 @@ there (10 s take 26): measure on the air or on a recording.
 | [plans/2026-12-28-edges-and-still-map.md](plans/2026-12-28-edges-and-still-map.md) | The spectrum's cursor over the band's edge, the map that stands still: the decisions |
 | [plans/2026-12-28-listening-and-channels.md](plans/2026-12-28-listening-and-channels.md) | USB, LSB, CW; the modulation told by itself; screen 2 with only what can be heard: findings, decisions, steps |
 | [plans/2026-12-28-channels-screen.md](plans/2026-12-28-channels-screen.md) | **Next**: screen 2 with only the channels one can listen to — the decisions, how it is built, the steps |
+| [plans/2026-12-30-map-motion.md](plans/2026-12-30-map-motion.md) | A frequency typed in megahertz; the map's vectors, colours of altitude and trails; the decisions |
 | [plans/BACKLOG.md](plans/BACKLOG.md) | What is not done (2026-12-17, after `v0.1.0`), gathered from the plan, this file and the hardware notes; an item built is removed from it |
 | [docs/hardware.md](docs/hardware.md) | What phase 0 found on the device, and what is installed there |
 | [docs/hardware-check.md](docs/hardware-check.md) | The phase 0 checklist, for another device |
@@ -743,7 +752,7 @@ a crate is added in the phase that needs it):
   satellites a `Sky`; `GpsUpdate`), `client` (`run`: `?WATCH` for JSON,
   whole lines, a line over 64 KiB let go, connect again after 5 s;
   `tcp`, `with_port`: 2947), `place` (`Place`, `distance_m`: the
-  haversine), `clock` (`offset_ms`: a fix's time against this machine's
+  haversine; `ahead`: a place so far in a direction), `clock` (`offset_ms`: a fix's time against this machine's
   clock, with a fix only; `TOLERANCE_MS`, 10 s; `shifted`).
 - `sdr-map` — the world map: `data` (`world()`: Natural Earth's 1:10m
   land, minor islands and cities, `data/world.map` compiled in — made by
@@ -912,9 +921,13 @@ a crate is added in the phase that needs it):
   `map`: shown or not, `auto` (`F`: fitted at every drawing) or still
   at its `Spot` — the view last drawn, which `pan` and the zoom move;
   `fit_again` with `c`, `swap_spot`: a decoder's own; `Marker`s — a place, a
-  name, a `Kind` — that `MeshView::markers` and
+  name, a `Kind`, its `Motion` (`heads_to`: the vector's end), the
+  altitude of what flies, its trail's `Leg`s — that `MeshView::markers` and
   `DecodersView::markers` make of their rows, with how many told no
-  place; `view`; `scale_m`), `map_ui` (`▀` two pixels a cell, the
+  place; `view`; `scale_m`), `trail` (`Trail`: a row's
+  positions, an hour of what flies and a day of a ship, thinned; `legs`,
+  broken by a silence), `lines` (`Lines`: lines of Braille dots over a map,
+  clipped to it; `dot`, `symbol`), `map_ui` (`▀` two pixels a cell, the
   cities by their people and the metres a pixel, the sources' names
   where free, the selected's always, the scale), `stops` (the decoders' bands `[` `]` on screen 8
   tune to: `stops` of the region's `Frequencies` — a channel's decoder
@@ -1178,6 +1191,11 @@ a crate is added in the phase that needs it):
   land is worked out only when the view changes (`LandCache`): a map
   stands still from the first source on; only `F`'s automatic scale
   follows the sources.
+- What a source on the map does is its decoder's fields' (`motion_of`,
+  `altitude_of` in `decoders`): over the ground before through the air,
+  the course before where the bow points. A Meshtastic position's
+  `ground_speed` is km/h and `ground_track` 1e-5 degrees: the `.proto` does
+  not say, the firmware's `GPS.cpp` and the phones' applications do.
 - What users see — the interface's texts, `--help`, README — names no
   place: people elsewhere use the app (the user's word, 2026-12-06).
   Where things were heard and measured is told here and in the plan.

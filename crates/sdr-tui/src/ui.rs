@@ -32,7 +32,7 @@ const BAND_KEYS: [(&str, &str); 11] = [
     ("←, →", "move the cursor, on over the edge (Shift: faster)"),
     ("Enter", "tune to the cursor"),
     ("d", "rtl_433 hears around the cursor"),
-    ("f", "type a frequency"),
+    ("f", "type a frequency, in MHz"),
     ("[, ]", "tune down, up by half the view"),
     ("+, -", "zoom in, out"),
     ("g, G, a", "gain up, down, automatic"),
@@ -78,7 +78,7 @@ const MESH_KEYS: [(&str, &str); 9] = [
     ("X, X", "erase every node: those heard again come back"),
 ];
 
-const DECODER_KEYS: [(&str, &str); 7] = [
+const DECODER_KEYS: [(&str, &str); 8] = [
     ("↑, ↓", "select a device (PgUp, PgDn, Home, End)"),
     ("[, ]", "tune to the decoders' next band, from RDS to ADS-B"),
     ("v", "the devices on a map, or the list"),
@@ -91,6 +91,7 @@ const DECODER_KEYS: [(&str, &str); 7] = [
         "+, -",
         "less, more time to a column; on the map, closer, further",
     ),
+    ("map: t", "where what flies and sails was, or no more"),
     ("X, X", "erase these devices: catch afresh from now"),
 ];
 
@@ -556,7 +557,7 @@ mod tests {
         app.spectrum.cursor = Some(0.305);
         app.spectrum.zoom_in();
         app.spectrum.zoom_in();
-        app.input = Some("433.5M".into());
+        app.input = Some("433.5".into());
         insta::assert_snapshot!(render(&app, 80, 24).backend());
     }
 
@@ -1119,8 +1120,11 @@ mod tests {
             text.contains("433.664 MHz") && text.contains("434.176 MHz"),
             "{text}"
         );
-        app.input = Some("433.5M".into());
-        assert!(render_text(&app, 80, 24).contains("frequency 433.5M▏"));
+        app.input = Some("433.5".into());
+        assert!(render_text(&app, 80, 24).contains("frequency 433.5▏ MHz · Enter tunes"));
+        // A unit typed is the one it is in.
+        app.input = Some("433500k".into());
+        assert!(render_text(&app, 80, 24).contains("frequency 433500k▏ · Enter tunes"));
     }
 
     #[test]
@@ -1140,7 +1144,7 @@ mod tests {
             "{text}"
         );
         // Not while a frequency is typed over the header.
-        app.input = Some("433.5M".into());
+        app.input = Some("433.5".into());
         assert!(!render_text(&app, 80, 24).contains("ISM 433"));
     }
 
@@ -1854,6 +1858,79 @@ mod tests {
         insta::assert_snapshot!(render(&app, 80, 24).backend());
         press_key(&mut app, 'v');
         assert!(render_text(&app, 80, 24).contains("738de4"));
+    }
+
+    #[test]
+    fn the_map_tells_where_an_aircraft_goes_how_high_it_is_and_where_it_was() {
+        use crate::decoders::tests::message;
+        use ratatui::buffer::Buffer;
+        use sdr_decode::bridge::DecoderUpdate;
+        let mut app = decoders_app();
+        app.decoders.set_decoder(sdr_decode::bridge::Decoder::Adsb);
+        // West of where it is now, and lower.
+        for (start_s, longitude, altitude) in [(3_500.0, "2.05", "0"), (3_590.0, "2.45", "32809")] {
+            let fields = [
+                ("latitude", "48.95"),
+                ("longitude", longitude),
+                ("altitude_ft", altitude),
+                ("speed_kt", "486"),
+                ("track_deg", "0"),
+                ("flight", "DEMO1"),
+            ];
+            let message = message("ADS-B", "738de0", start_s, &fields);
+            app.decoders.on_update(DecoderUpdate::Message(message));
+        }
+        press_key(&mut app, 'v');
+        let color = |buffer: &Buffer, (x, y): (u16, u16)| match buffer[(x, y)].fg {
+            Color::Rgb(r, g, _) => (r, g),
+            other => panic!("{other:?}"),
+        };
+        let braille = |buffer: &Buffer, (x, y): (u16, u16)| {
+            let symbol = buffer[(x, y)].symbol().chars().next().unwrap();
+            ('\u{2801}'..='\u{28ff}').contains(&symbol)
+        };
+        let find = |buffer: &Buffer, symbol: &str| {
+            (0..24)
+                .flat_map(|y| (0..80).map(move |x| (x, y)))
+                .find(|&at| buffer[at].symbol() == symbol)
+                .unwrap()
+        };
+        let buffer = render(&app, 80, 24).backend().buffer().clone();
+        let (x, y) = find(&buffer, "▲");
+        // Ten kilometres up: green. North of it its vector, light blue.
+        assert_eq!(color(&buffer, (x, y)), (70, 220));
+        assert!(braille(&buffer, (x, y - 1)));
+        assert_eq!(color(&buffer, (x, y - 1)), (110, 210));
+        // West of it where it came from, red and dimmer.
+        assert!(braille(&buffer, (x - 3, y)));
+        assert_eq!(color(&buffer, (x - 3, y)), (156, 45));
+        assert!(render_text(&app, 80, 24).contains(" 0 ██████████ 10 km up"));
+        // t: no trail, the vector stays.
+        press_key(&mut app, 't');
+        let buffer = render(&app, 80, 24).backend().buffer().clone();
+        assert!(!braille(&buffer, (x - 3, y)) && braille(&buffer, (x, y - 1)));
+    }
+
+    #[test]
+    fn a_name_goes_beside_a_vector_not_over_it() {
+        use crate::decoders::tests::message;
+        use sdr_decode::bridge::DecoderUpdate;
+        let mut app = decoders_app();
+        app.decoders.set_decoder(sdr_decode::bridge::Decoder::Ais);
+        let fields = [
+            ("latitude", "32.85"),
+            ("longitude", "34.9"),
+            ("speed_kt", "20"),
+            ("course_deg", "90"),
+            ("shipname", "SEA STAR"),
+        ];
+        let message = message("AIS", "211000001", 3_590.0, &fields);
+        app.decoders.on_update(DecoderUpdate::Message(message));
+        press_key(&mut app, 'v');
+        let text = render_text(&app, 80, 24);
+        assert!(text.contains("SEA STAR▀◆"), "{text}");
+        // A ship tells no altitude: no scale of them.
+        assert!(!text.contains("10 km up"), "{text}");
     }
 
     #[test]
