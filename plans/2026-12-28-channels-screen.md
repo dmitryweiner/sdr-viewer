@@ -100,6 +100,12 @@ What the user's Mac has (its `events.db`, 2026-12-27 and 28, and its
     taken: any rule; none.
 11. **The header says "`l` listens"**, the first to go on a narrow terminal.
 
+Decided when step 3 began (2026-12-30):
+
+12. **`l` on the channel listened to is silence, and screen 2 stays**; on
+    another channel the sound goes there. Not taken: opening the spectrum
+    with the sound going on.
+
 ## Proposed by the agent, for the user to change
 
 - `a` shows the hidden channels and hides them again, as on the pulse; the
@@ -153,9 +159,9 @@ What the user's Mac has (its `events.db`, 2026-12-27 and 28, and its
 - [x] **2. The list**: the band, the kinds, `a`, the header, the places given
       up, the file, `X` of this band, screen 3 and `n` (decisions 6, 7), the
       broadcast stations with their RDS names (decision 8).
-- [ ] **3. `l` on screen 2**, and "`l` listens" in the header.
-- [ ] README ("The channel strip"), its screenshot
-      (`scripts/screenshots.sh main`), the help, AGENTS.md, the plan's
+- [x] **3. `l` on screen 2**, and "`l` listens" in the header (2026-12-30).
+- [x] README ("The channel strip"), its screenshot
+      (`scripts/screenshots.sh strip`), the help, AGENTS.md, the plan's
       section 12.
 
 ## What step 1 found on the air (2026-12-28, the Mac's antenna, gain 30)
@@ -220,6 +226,19 @@ had no row. A minute of it recorded with them, every second judged:
   clipped 103.9 MHz showed for a second.
 - `--snapshot --screen 2` shows every channel of the band: no key can be
   pressed there.
+
+## Chosen by the agent in step 3, for the user to change
+
+- A channel the band does not hold whole is received a quarter of the band
+  aside, not in the middle: the receiver's spike is there, and the other
+  rows stay.
+- While the panorama sweeps, `l` stops it: nothing is heard before.
+- A channel of data, or not told, is listened to all the same, in the band's
+  mode.
+
+Checked through the app (`heard.py --speech`) on a synthetic band: AM 0.74,
+USB 0.84, LSB 0.75, NFM 0.87, each selected on the strip and heard by `l`;
+on the air a broadcast station across the band's edge.
 
 ## How to check it
 

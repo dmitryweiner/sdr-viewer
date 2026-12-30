@@ -680,6 +680,20 @@ impl ChannelsView {
         self.history[index].carried.judged()
     }
 
+    /// The mode channel `index` is heard in, told or guessed.
+    pub fn heard_mode(&self, index: usize) -> Option<Mode> {
+        match self.kind(index) {
+            Some(Kind::Heard(mode)) => Some(mode),
+            Some(Kind::Data) => None,
+            None => self.guessed(index),
+        }
+    }
+
+    /// The channel `hz` is in.
+    pub fn find(&self, hz: f64) -> Option<usize> {
+        self.channels.find(hz)
+    }
+
     /// Where to tune to hear channel `index`, once it is told.
     pub fn heard_hz(&self, index: usize) -> Option<f64> {
         self.history[index].carried.hz()

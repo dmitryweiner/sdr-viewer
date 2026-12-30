@@ -5,11 +5,13 @@
 # ffmpeg — without it brew upgrades libraries that ffmpeg links), each
 # screen saved as a PNG in docs/screenshots/.
 #
-# Three sessions: one on 433.92 MHz for the spectrum, the strip, the
+# Four sessions: one on 433.92 MHz for the spectrum, the
 # periodicity, the density and the log — on a recording when one is
 # given (a `cu8` at 2.4 MS/s centred there, looped: the device's
 # `capture-433.cu8`, a frequency hopper on 66 channels, makes the
-# busiest pictures), else on the generator; one sweeping the generator
+# busiest pictures), else on the generator; one on a band with voices
+# and Morse on it for the channel strip (made by a Mac's `say` and
+# scripts/make-air.py, which needs numpy); one sweeping the generator
 # for the panorama; one on the generator's aircraft for screen 8 (ADS-B)
 # and its map (`v`), with the made-up traffic of scripts/fake-traffic.py
 # in its database and scripts/fake-gpsd.py beside it, so the rows tell
@@ -19,7 +21,7 @@
 # left out, its nodes are people's.
 #
 #   ./scripts/screenshots.sh [--recording capture-433.cu8]   # all, ~3 min
-#   ./scripts/screenshots.sh decoders   # one session: main, panorama, decoders
+#   ./scripts/screenshots.sh decoders   # one session: main, strip, panorama, decoders
 set -euo pipefail
 
 recording=""
@@ -66,9 +68,6 @@ main_tape() {
 Sleep 40s
 Show
 Screenshot "$out/spectrum.png"
-Type "2"
-Sleep 1s
-Screenshot "$out/channels.png"
 Type "3"
 Down
 Sleep 1s
@@ -83,6 +82,22 @@ Down
 Down
 Sleep 2s
 Screenshot "$out/log.png"
+Hide
+Type "q"
+Sleep 1s
+TAPE
+}
+
+strip_tape() {
+    header strip "'$tmp/two-metres.cu8' --rate 2.4M --center 144.7M --loop --no-gps --no-rtl433"
+    cat <<TAPE
+Type "2"
+Sleep 40s
+Down
+Down
+Sleep 1s
+Show
+Screenshot "$out/channels.png"
 Hide
 Type "q"
 Sleep 1s
@@ -123,6 +138,14 @@ TAPE
 if [[ $which == all || $which == main ]]; then
     main_tape >"$tmp/main.tape"
     vhs "$tmp/main.tape"
+fi
+if [[ $which == all || $which == strip ]]; then
+    say -o "$tmp/speech.wav" --data-format=LEI16@24000 \
+        "Good evening, the signal is strong here. The antenna is on the roof, and the wind is light. Over."
+    python3 scripts/make-air.py "$tmp/speech.wav" "$tmp/two-metres.cu8" \
+        cw:-650k:25 usb:-400k:25 usb:-368k:18 nfm:500k:30 nfm:725k:20 nfm:900k:35
+    strip_tape >"$tmp/strip.tape"
+    vhs "$tmp/strip.tape"
 fi
 if [[ $which == all || $which == panorama ]]; then
     panorama_tape >"$tmp/panorama.tape"

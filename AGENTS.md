@@ -44,11 +44,12 @@ released** at the user's word (2026-12-30;
 [plans/2026-12-30-map-motion.md](plans/2026-12-30-map-motion.md)): `f` in
 megahertz, the map's vectors, altitudes' colours and trails (`t`), screen 2
 with only what can be heard — PR #88, its look settled by the user on
-aircraft from the air. Next,
-as the user decided: screen 2 with only what can be heard
-([plans/2026-12-28-channels-screen.md](plans/2026-12-28-channels-screen.md),
-step 1, each channel told what it carries, merged — PR #84, #85 —, step 2,
-the list, merged — PR #87; step 3, `l` on screen 2, next). **`v1.0.0` released** at the user's word
+aircraft from the air. Screen 2
+with only what can be heard, as the user decided
+([plans/2026-12-28-channels-screen.md](plans/2026-12-28-channels-screen.md)):
+each channel told what it carries (PR #84, #85), the list (PR #87), both
+merged; the last step, `l` on screen 2, is PR #91 (2026-12-30), checked on
+the Mac, not tried by the user yet. **`v1.0.0` released** at the user's word
 (2026-12-27; <https://github.com/dmitryweiner/sdr-viewer/releases/tag/v1.0.0>),
 with everything above, both `.deb`s and the Mac's archive. `v0.1.2` was released the
 same day at the user's word, with both `.deb`s and no archive for a Mac:
@@ -366,14 +367,15 @@ the SigMF test did, and the raise to 0.1.1 broke it.
   `ne_10m_populated_places_simple` of
   github.com/nvkelso/natural-earth-vector); Python 3 alone. 9633 rings
   of 472 042 points and 4235 cities: 1.67 MB.
-- `scripts/screenshots.sh [--recording FILE] [main|panorama|decoders]`
+- `scripts/screenshots.sh [--recording FILE] [main|strip|panorama|decoders]`
   — README's screenshots in `docs/screenshots/`: the release binary in
   a terminal recorded by VHS (`brew install ttyd` and `brew install
   --ignore-dependencies vhs`: a plain install fails on the tap's ffmpeg
   and upgrades x265 under it first, which broke that ffmpeg once —
   2026-12-21, put back by relinking x265 4.3). The main session on the
   device's `capture-433.cu8` copied here (`--recording`), else the
-  generator; the panorama and screen 8 on the generator — with
+  generator; the strip on a band of voices made by `say` and `make-air.py`
+  (numpy); the panorama and screen 8 on the generator — with
   `fake-traffic.py`'s aircraft — beside `fake-gpsd.py`. Some 3 minutes; nothing of the user's touched.
 - `scripts/novelty-yesterday.py DB [--days 1] [--listened-min 40]` —
   moves what a check's database holds back by whole days and makes every
@@ -628,7 +630,7 @@ there (10 s take 26): measure on the air or on a recording.
 | [plans/2026-12-27-more-decoders.md](plans/2026-12-27-more-decoders.md) | Radiosondes, ACARS, VDL2, DSC, Mode S, HFDL, NAVTEX, Weatherfax: what is heard on the air is built, the rest goes to the backlog; what was listened to and how |
 | [plans/2026-12-28-edges-and-still-map.md](plans/2026-12-28-edges-and-still-map.md) | The spectrum's cursor over the band's edge, the map that stands still: the decisions |
 | [plans/2026-12-28-listening-and-channels.md](plans/2026-12-28-listening-and-channels.md) | USB, LSB, CW; the modulation told by itself; screen 2 with only what can be heard: findings, decisions, steps |
-| [plans/2026-12-28-channels-screen.md](plans/2026-12-28-channels-screen.md) | **Next**: screen 2 with only the channels one can listen to — the decisions, how it is built, the steps |
+| [plans/2026-12-28-channels-screen.md](plans/2026-12-28-channels-screen.md) | Screen 2 with only the channels one can listen to — the decisions, how it is built, the steps |
 | [plans/2026-12-30-map-motion.md](plans/2026-12-30-map-motion.md) | A frequency typed in megahertz; the map's vectors, colours of altitude and trails; the decisions |
 | [plans/BACKLOG.md](plans/BACKLOG.md) | What is not done (2026-12-17, after `v0.1.0`), gathered from the plan, this file and the hardware notes; an item built is removed from it |
 | [docs/hardware.md](docs/hardware.md) | What phase 0 found on the device, and what is installed there |
@@ -1095,8 +1097,8 @@ a crate is added in the phase that needs it):
   median (fast), the threshold line and "above floor" use the detector's
   floor, which comes with every frame. A bar always wins its cell over the
   line.
-- Over the band's edge (`App::step_cursor`, `tune_beside`) the view and
-  the cursor move with the new band's first frame, never with the key: a
+- Over the band's edge (`App::step_cursor`, `tune_beside`), and to a channel
+  `l` on the strip retunes for (`Entry::At`), the view and the cursor move with the new band's first frame, never with the key: a
   retune takes some 100 ms and may be refused (`App::on_notice`). Until
   then it is asked for once.
 - The interface never touches the source: keys become `Command`s, the

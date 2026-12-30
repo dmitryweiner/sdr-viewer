@@ -224,6 +224,20 @@ impl SpectrumView {
         }
     }
 
+    /// Puts the cursor on `hz` of the latest frame's band, the visible part
+    /// around it when it is out of sight.
+    pub fn show(&mut self, hz: f64) {
+        let Some(latest) = self.latest() else {
+            return;
+        };
+        let at = (hz - latest.center_hz) / f64::from(latest.sample_rate) + 0.5;
+        let (at, width) = (at.clamp(0.0, 1.0), self.width());
+        if !(self.start..=self.start + width).contains(&at) {
+            self.start = (at - width / 2.0).clamp(0.0, 1.0 - width);
+        }
+        self.cursor = Some(((at - self.start) / width).clamp(0.0, 1.0));
+    }
+
     /// Moves the cursor by a share of the width; it appears in the middle.
     pub fn move_cursor(&mut self, by: f64) {
         self.cursor = Some(self.cursor.map_or(0.5, |at| (at + by).clamp(0.0, 1.0)));
@@ -414,6 +428,25 @@ mod tests {
         view.on_frame(frame(vec![-10.0; 4]), Levels::default());
         assert_eq!(view.frames().count(), 1);
         assert_eq!(view.max_hold(), [-50.0; 4]);
+    }
+
+    #[test]
+    fn a_frequency_shown_has_the_cursor_and_the_view_moves_only_if_it_must() {
+        let mut view = SpectrumView::default();
+        view.show(100.1e6);
+        assert_eq!(view.cursor, None, "no band yet");
+        view.on_frame(frame(vec![-50.0; 1024]), Levels::default());
+        view.show(100.25e6);
+        assert_eq!(view.cursor, Some(0.75));
+        view.cursor = Some(0.5);
+        view.zoom_in(); // 99.75 to 100.25 MHz
+        view.show(100.125e6);
+        assert_eq!(view.cursor, Some(0.75));
+        assert_eq!(view.hz(view.latest().unwrap(), 0.0), 99.75e6);
+        view.show(99.6e6);
+        let shown = view.hz(view.latest().unwrap(), view.cursor.unwrap());
+        assert!((shown - 99.6e6).abs() < 1.0);
+        assert_eq!(view.hz(view.latest().unwrap(), 0.0), 99.5e6);
     }
 
     #[test]
