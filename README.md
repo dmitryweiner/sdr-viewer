@@ -42,12 +42,12 @@ and the built-in generator for the rest
 | **2 Channels** — the channels one can listen to, how busy each was every second, its period | **3 Periodicity** — how a channel repeats: here every 801 ms |
 | ![The spectral density](docs/screenshots/density.png) | ![The signal log with the picture of an event](docs/screenshots/log.png) |
 | **4 Density** — how often each frequency was at each level | **5 Log** — every signal detected, and the picture of the one selected |
-| ![The panorama sweeping 430–440 MHz](docs/screenshots/panorama.png) | ![The decoders: a remote, broadcast stations, a pager, an APRS station and an aircraft](docs/screenshots/decoders.png) |
-| **7 Panorama** — a sweep wider than the receiver's band | **8 Decoders** — a remote, RDS, a pager, APRS and ADS-B, with distances from the GPS |
+| ![The panorama sweeping 430–440 MHz](docs/screenshots/panorama.png) | ![The decoders: aircraft, their altitudes, speeds and distances](docs/screenshots/decoders.png) |
+| **7 Panorama** — a sweep wider than the receiver's band | **8 Decoders** — the devices of the band's decoder, here aircraft (ADS-B), with distances from the GPS |
 
-![The map: an aircraft, an APRS station and the GPS fix over New York](docs/screenshots/map.png)
+![The map: aircraft with their vectors and trails, and the GPS fix, over New York](docs/screenshots/map.png)
 
-**`v`, the map** — the sources that told where they are, the GPS fix and the cities: the generator's aircraft and APRS station fly and drive over New York.
+**`v`, the map** — the sources that told where they are, where each goes and was, the colour its altitude; the GPS fix and the cities. The traffic is made up, over New York.
 
 ## Supported devices
 
@@ -806,13 +806,13 @@ list, the nodes, aircraft, ships and APRS stations that told where they
 are, and our GPS fix (`⊕ here`): a node `●` (the one the app talks to
 `◉`), an aircraft `▲`, a ship `◆`, an APRS station `■`, each named
 beside it, dimmed when its position is old (15 minutes for a node, 5
-for the decoders). A source that moves has a line ahead of it to where it will be
+for the decoders). A source that moves has a thick line ahead of it to where it will be
 at its speed: in 1 minute an aircraft or a radiosonde, in 10 a ship, an
 APRS station or a node — the faster, the longer, and never shorter than a
 dash; one that stands, or was heard long ago, has none. An aircraft or a
 radiosonde is in the colour of its altitude, red at 0 over yellow to green
 at 10 km and above, as the scale at the bottom shows; one that told no
-altitude is blue. A dimmer line is where what flies was in the last hour
+altitude is blue. A thin, dimmer line is where what flies was in the last hour
 and a ship in the last day, earlier runs of the app included, each piece in
 the colour of the altitude there; it breaks where the source was not heard
 for 5 minutes (a ship for 30). `t` turns these trails off and on (on

@@ -3,7 +3,7 @@
 //! dark; cities as a dot and a name, the larger first and further out,
 //! no name over another; the sources on top, the selected one first and
 //! always named, what flies in the colour of its altitude; under them, in
-//! Braille, a dim line where each was and a bright one where it goes; the
+//! Braille, a thin line where each was and a thick one where it goes; the
 //! scale at the bottom left, and the altitudes' colours.
 
 use ratatui::Frame;
@@ -118,8 +118,8 @@ pub(crate) fn draw(
     for marker in order.iter().rev().filter(|m| cell(m.place).is_some()) {
         if let Some(to) = marker.heads_to(&view) {
             let color = color_at(marker, marker.altitude_m);
-            lines.add(view.pixel(marker.place), to, color);
-            vectors.add(view.pixel(marker.place), to, color);
+            lines.add_bold(view.pixel(marker.place), to, color);
+            vectors.add_bold(view.pixel(marker.place), to, color);
         }
     }
     lines.draw(frame.buffer_mut(), area);
