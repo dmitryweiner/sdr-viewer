@@ -650,6 +650,7 @@ impl App {
             KeyCode::Home => self.decoders.move_selection(isize::MIN),
             KeyCode::End => self.decoders.move_selection(isize::MAX),
             KeyCode::Char('v') => self.decoders.map.toggle(),
+            KeyCode::Char('t') if self.decoders.map.shown => self.decoders.map.toggle_trails(),
             KeyCode::Char('+' | '=') if self.decoders.map.shown => {
                 let (markers, here) = (self.decoders.markers().0, self.decoders.here());
                 self.decoders.map.zoom_in(&markers, here);
@@ -2852,6 +2853,9 @@ mod tests {
             kind: Kind::Station,
             fresh: true,
             selected: false,
+            motion: None,
+            altitude_m: None,
+            trail: Vec::new(),
         };
         let drawn = app
             .decoders

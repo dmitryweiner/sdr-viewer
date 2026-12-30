@@ -13,6 +13,8 @@ use std::sync::{Mutex, MutexGuard};
 use sdr_gps::Place;
 use sdr_map::{LandCache, View};
 
+use crate::trail::Leg;
+
 /// What sort of source a marker is: its symbol and colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -28,6 +30,37 @@ pub enum Kind {
     Other,
 }
 
+impl Kind {
+    pub fn flies(self) -> bool {
+        matches!(self, Kind::Aircraft | Kind::Balloon)
+    }
+
+    /// How many minutes ahead its vector tells it: an aircraft is out of
+    /// sight in ten, a ship has not moved in one.
+    fn minutes_ahead(self) -> f64 {
+        if self.flies() { 1.0 } else { 10.0 }
+    }
+}
+
+/// Slower than this a source stands: a ship at anchor tells a speed and a
+/// course all the same.
+const STANDS_KM_H: f64 = 1.0;
+
+/// How fast a source moves, and where to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Motion {
+    km_h: f64,
+    course_deg: f64,
+}
+
+impl Motion {
+    /// None for a source that stands.
+    pub fn new(km_h: f64, course_deg: f64) -> Option<Motion> {
+        let moves = km_h.is_finite() && km_h >= STANDS_KM_H && course_deg.is_finite();
+        moves.then_some(Motion { km_h, course_deg })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Marker {
     pub place: Place,
@@ -36,6 +69,29 @@ pub struct Marker {
     /// Its position is recent: an old one is dimmed.
     pub fresh: bool,
     pub selected: bool,
+    pub motion: Option<Motion>,
+    /// Metres above the sea, of what flies.
+    pub altitude_m: Option<f64>,
+    /// Where it was before.
+    pub trail: Vec<Leg>,
+}
+
+/// A vector is at least so many pixels: its direction shows from far out.
+const LEAST_VECTOR: f64 = 3.0;
+
+impl Marker {
+    /// Its vector's end on the map, in pixels: where it will be at its
+    /// speed (`Kind::minutes_ahead`). None when it stands, or was where it
+    /// is told too long ago.
+    pub(crate) fn heads_to(&self, view: &View) -> Option<(f64, f64)> {
+        let motion = self.motion.filter(|_| self.fresh)?;
+        let metres = motion.km_h / 60.0 * 1_000.0 * self.kind.minutes_ahead();
+        let from = view.pixel(self.place);
+        let to = view.pixel(sdr_gps::ahead(self.place, motion.course_deg, metres));
+        let (across, down) = (to.0 - from.0, to.1 - from.1);
+        let longer = (LEAST_VECTOR / across.hypot(down)).max(1.0);
+        Some((from.0 + across * longer, from.1 + down * longer))
+    }
 }
 
 /// How many times closer each `+` is.
@@ -63,6 +119,8 @@ pub struct MapView {
     pub shown: bool,
     /// The automatic scale: fitted at every drawing.
     auto: bool,
+    /// The user wants no trails.
+    no_trails: bool,
     spot: Mutex<Spot>,
     cache: LandCache,
 }
@@ -72,6 +130,7 @@ impl Clone for MapView {
         MapView {
             shown: self.shown,
             auto: self.auto,
+            no_trails: self.no_trails,
             spot: Mutex::new(self.spot().clone()),
             cache: LandCache::default(),
         }
@@ -99,6 +158,15 @@ impl MapView {
     pub fn toggle_auto(&mut self) {
         self.auto = !self.auto;
         self.spot().moved = false;
+    }
+
+    /// `t`: where the sources were before, or no more.
+    pub fn toggle_trails(&mut self) {
+        self.no_trails = !self.no_trails;
+    }
+
+    pub fn trails(&self) -> bool {
+        !self.no_trails
     }
 
     pub fn auto(&self) -> bool {
@@ -182,7 +250,7 @@ impl MapView {
                     .chain(here)
                     .collect();
                 spot.held = !markers.is_empty();
-                let flies = |marker: &Marker| matches!(marker.kind, Kind::Aircraft | Kind::Balloon);
+                let flies = |marker: &Marker| marker.kind.flies();
                 let least = if !self.auto && markers.iter().any(flies) {
                     FLYING_ACROSS_M / width.max(1) as f64
                 } else {
@@ -223,7 +291,55 @@ mod tests {
             kind: Kind::Other,
             fresh: true,
             selected,
+            motion: None,
+            altitude_m: None,
+            trail: Vec::new(),
         }
+    }
+
+    /// How far `kind`'s vector goes at `km_h`, in pixels right and down,
+    /// with so many metres to a pixel.
+    fn vector(kind: Kind, km_h: f64, course: f64, metres: f64) -> Option<(f64, f64)> {
+        let mut one = marker(32.0, 34.0, false);
+        one.kind = kind;
+        one.motion = Motion::new(km_h, course);
+        let view = View {
+            center: one.place,
+            metres_per_pixel: metres,
+            width: 100,
+            height: 50,
+        };
+        let (x, y) = one.heads_to(&view)?;
+        let tenth = |value: f64| (value * 10.0).round() / 10.0 + 0.0;
+        Some((tenth(x - 50.0), tenth(y - 25.0)))
+    }
+
+    #[test]
+    fn a_vector_ends_where_the_source_will_be() {
+        // 900 km/h is 15 km a minute.
+        let east = vector(Kind::Aircraft, 900.0, 90.0, 1_000.0);
+        assert_eq!(east, Some((15.0, 0.0)));
+        let north = vector(Kind::Aircraft, 450.0, 0.0, 1_000.0);
+        assert_eq!(north, Some((0.0, -7.5)));
+        // 24 km/h is 4 km in 10 minutes.
+        assert_eq!(vector(Kind::Ship, 24.0, 180.0, 100.0), Some((0.0, 40.0)));
+        assert_eq!(vector(Kind::Ship, 24.0, 270.0, 200.0), Some((-20.0, 0.0)));
+        // From far out: a dash in its direction.
+        let far = vector(Kind::Aircraft, 900.0, 90.0, 100_000.0);
+        assert_eq!(far, Some((3.0, 0.0)));
+    }
+
+    #[test]
+    fn what_stands_or_was_heard_long_ago_has_no_vector() {
+        assert_eq!(vector(Kind::Ship, 0.4, 90.0, 100.0), None);
+        assert_eq!(vector(Kind::Ship, 0.0, 90.0, 100.0), None);
+        assert_eq!(Motion::new(f64::NAN, 90.0), None);
+        let mut old = marker(32.0, 34.0, false);
+        old.motion = Motion::new(900.0, 90.0);
+        let view = fit(&[old.place]).unwrap();
+        assert!(old.heads_to(&view).is_some());
+        old.fresh = false;
+        assert_eq!(old.heads_to(&view), None);
     }
 
     fn at(latitude: f64, longitude: f64) -> Place {

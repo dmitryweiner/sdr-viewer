@@ -106,16 +106,16 @@ decoders_tape() {
     header decoders "--demo --center 1090M --gps localhost:2948"
     cat <<TAPE
 Sleep 5s
-Type "f144.8M"
+Type "f144.8"
 Enter
 Sleep 12s
-Type "f166.35M"
+Type "f166.35"
 Enter
 Sleep 11s
-Type "f100M"
+Type "f100"
 Enter
 Sleep 16s
-Type "f433.92M"
+Type "f433.92"
 Enter
 Sleep 9s
 Type "8"

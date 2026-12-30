@@ -10,7 +10,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use crate::axis::TimeAxis;
-use crate::map::{Kind, MapView, Marker};
+use crate::map::{Kind, MapView, Marker, Motion};
 
 use sdr_gps::Place;
 use sdr_mesh::update::{
@@ -463,6 +463,10 @@ impl MeshView {
                     },
                     fresh: now.saturating_sub(when) <= FRESH_S,
                     selected: selected == Some(at),
+                    motion: (position.speed_km_h.zip(position.course_deg))
+                        .and_then(|(km_h, course)| Motion::new(km_h, course)),
+                    altitude_m: None,
+                    trail: Vec::new(),
                 })
             })
             .collect();
@@ -1318,6 +1322,8 @@ pub(crate) mod tests {
             latitude,
             longitude: 34.99,
             altitude_m: None,
+            speed_km_h: None,
+            course_deg: None,
             within_m: None,
         }
     }
@@ -1450,6 +1456,7 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(markers[1].place.latitude, 32.82);
+        assert_eq!(markers[1].motion, None);
         assert_eq!(unplaced, view.rows().len() - 2);
         while view.selected().map(|row| row.num) != Some(GATE) {
             view.move_selection(1);
