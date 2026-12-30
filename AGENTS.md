@@ -38,11 +38,13 @@ decoders, the sound through a virtual card — and not yet with a receiver:
 the user will try it on their Windows computer before the merge. **`v1.1.0` released** at the user's
 word (2026-12-28; <https://github.com/dmitryweiner/sdr-viewer/releases/tag/v1.1.0>):
 Windows, radiosondes, ACARS, VDL2, the map that stands still, USB, LSB and
-CW, the sound's mode chosen by itself (PR #81, #82). **For `v1.2.0`**
-(2026-12-30, the user's asks;
+CW, the sound's mode chosen by itself (PR #81, #82). **`v1.2.0`
+released** at the user's word (2026-12-30;
+<https://github.com/dmitryweiner/sdr-viewer/releases/tag/v1.2.0>;
 [plans/2026-12-30-map-motion.md](plans/2026-12-30-map-motion.md)): `f` in
-megahertz, the map's vectors, altitudes' colours and trails (`t`), the
-version raised to 1.2.0, in a pull request; the tag after its merge. Next,
+megahertz, the map's vectors, altitudes' colours and trails (`t`), screen 2
+with only what can be heard — PR #88, its look settled by the user on
+aircraft from the air. Next,
 as the user decided: screen 2 with only what can be heard
 ([plans/2026-12-28-channels-screen.md](plans/2026-12-28-channels-screen.md),
 step 1, each channel told what it carries, merged — PR #84, #85 —, step 2,
@@ -1449,6 +1451,14 @@ measure on the device, the Mac's numbers do not scale.
   (`-r cs16:433.92M:300k:-`). Its default least level took nothing under
   −25 dBFS from the generator's quiet window (`-Y minlevel=-50` now).
   Try a new option on a file first: `rtl_433 -r cs16:…:file.cs16`.
+- **`smoke.py` without `--bin` builds the release first**: a comparison of
+  an old build with a new one ran the new one twice (2026-12-30). Build the
+  old one in a worktree with a `CARGO_TARGET_DIR` of its own and name both
+  by `--bin`.
+- **The database gives the newest first.** Screen 8 took what a device said
+  from its latest message alone, so an aircraft of an earlier run had its id
+  and no flight; the tests loaded one message a device. `load_history` sorts
+  now: give a test's history in the order the store does.
 - **A light thread's CPU on the Mac is noise.** The bridge's cost read
   20, 29, 32% in runs side by side: macOS moves a thread between its
   efficiency and performance cores. A bench of the code (`bench_`) or
