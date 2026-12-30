@@ -3,8 +3,9 @@
 //! dark; cities as a dot and a name, the larger first and further out,
 //! no name over another; the sources on top, the selected one first and
 //! always named, what flies in the colour of its altitude; under them, in
-//! Braille, a thin line where each was and a thick one where it goes; the
-//! scale at the bottom left, and the altitudes' colours.
+//! Braille, a dim line where each was and a light blue one where it goes,
+//! an arrowhead at its end; the scale at the bottom left, and the
+//! altitudes' colours.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -32,6 +33,13 @@ const FEWEST_PEOPLE: f64 = 50_000.0;
 
 /// A capital counts as so many times its people.
 const CAPITAL: f64 = 3.0;
+
+/// A vector's, whatever its source's colour is.
+const VECTOR: Color = Color::Rgb(110, 210, 255);
+
+/// Its end by where it points: to the right, then an eighth of a turn
+/// clockwise each.
+const ARROWHEADS: [&str; 8] = ["►", "◢", "▼", "◣", "◄", "◤", "▲", "◥"];
 
 /// The colours of altitudes from the sea to `HIGH_M`, evenly apart.
 const ALTITUDES: [(u8, u8, u8); 3] = [(240, 70, 60), (240, 210, 70), (70, 220, 90)];
@@ -81,12 +89,12 @@ pub(crate) fn draw(
                 .set_style(Style::new().fg(colour(upper)).bg(colour(lower)));
         }
     }
-    let cell = |place: Place| {
-        let (x, y) = view.pixel(place);
+    let cell_at = |(x, y): (f64, f64)| {
         let (x, y) = (x.floor(), (y / 2.0).floor());
         ((0.0..width as f64).contains(&x) && (0.0..height as f64).contains(&y))
             .then_some((x as usize, y as usize))
     };
+    let cell = |place: Place| cell_at(view.pixel(place));
     let mut taken = vec![false; width * height];
     // The scale's corner is no city's.
     let unseen = (markers.iter())
@@ -115,14 +123,19 @@ pub(crate) fn draw(
         }
     }
     let mut vectors = Lines::new(width, height);
+    let mut arrowheads = Vec::new();
     for marker in order.iter().rev().filter(|m| cell(m.place).is_some()) {
         if let Some(to) = marker.heads_to(&view) {
-            let color = color_at(marker, marker.altitude_m);
-            lines.add_bold(view.pixel(marker.place), to, color);
-            vectors.add_bold(view.pixel(marker.place), to, color);
+            let from = view.pixel(marker.place);
+            lines.add(from, to, VECTOR);
+            vectors.add(from, to, VECTOR);
+            arrowheads.extend(cell_at(to).map(|at| (at, arrowhead(from, to))));
         }
     }
     lines.draw(frame.buffer_mut(), area);
+    for (at, symbol) in arrowheads {
+        put(frame, area, at, symbol, Style::new().fg(VECTOR));
+    }
     let mut placed: Vec<(&Marker, Cell, Option<Cell>)> = Vec::new();
     for marker in &order {
         let Some(at) = cell(marker.place) else {
@@ -174,7 +187,9 @@ pub(crate) fn draw(
         put(frame, area, at, &text, style);
     }
     for (marker, at, label) in placed {
-        let symbol = look(marker.kind).0;
+        // What flies with a vector is a dot: the triangle is at its end.
+        let heads = marker.kind.flies() && marker.heads_to(&view).is_some();
+        let symbol = if heads { "●" } else { look(marker.kind).0 };
         let colour = color_at(marker, marker.altitude_m);
         let style = Style::new().fg(colour).add_modifier(Modifier::BOLD);
         put(frame, area, at, symbol, style);
@@ -226,6 +241,12 @@ fn room_for(
         None
     }?;
     Some((from, at.1))
+}
+
+/// The arrowhead of a vector between two of the map's pixels.
+fn arrowhead(from: (f64, f64), to: (f64, f64)) -> &'static str {
+    let eighths = (to.1 - from.1).atan2(to.0 - from.0) / std::f64::consts::FRAC_PI_4;
+    ARROWHEADS[(eighths.round() as i64).rem_euclid(8) as usize]
 }
 
 /// A source's colour: of its altitude when it tells one, else its kind's;
@@ -323,6 +344,26 @@ fn scale_line(view: &View, auto: bool, unseen: usize, unplaced: usize) -> Line<'
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_arrowhead_points_where_its_vector_does() {
+        // Down is more on a screen.
+        for (to, symbol) in [
+            ((9.0, 0.0), "►"),
+            ((9.0, 3.0), "►"),
+            ((9.0, 8.0), "◢"),
+            ((0.0, 9.0), "▼"),
+            ((-9.0, 9.0), "◣"),
+            ((-9.0, 0.0), "◄"),
+            ((-9.0, -0.1), "◄"),
+            ((-9.0, -9.0), "◤"),
+            ((0.0, -9.0), "▲"),
+            ((9.0, -9.0), "◥"),
+        ] {
+            let to = (50.0 + to.0, 50.0 + to.1);
+            assert_eq!(arrowhead((50.0, 50.0), to), symbol, "{to:?}");
+        }
+    }
 
     #[test]
     fn altitudes_go_from_red_at_the_sea_over_yellow_to_green_at_ten_kilometres() {

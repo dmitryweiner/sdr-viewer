@@ -32,18 +32,8 @@ impl Lines {
         }
     }
 
-    /// A line between two of the map's pixels, as far as it is in sight,
-    /// one dot wide.
+    /// A line between two of the map's pixels, as far as it is in sight.
     pub fn add(&mut self, from: (f64, f64), to: (f64, f64), color: Color) {
-        self.line(from, to, color, false);
-    }
-
-    /// The same, two dots wide.
-    pub fn add_bold(&mut self, from: (f64, f64), to: (f64, f64), color: Color) {
-        self.line(from, to, color, true);
-    }
-
-    fn line(&mut self, from: (f64, f64), to: (f64, f64), color: Color, bold: bool) {
         let (across, down) = (self.width as f64 * 2.0, self.height as f64 * 4.0);
         let from = (from.0 * 2.0, from.1 * 2.0);
         let to = (to.0 * 2.0, to.1 * 2.0);
@@ -51,29 +41,17 @@ impl Lines {
             return;
         };
         let (dx, dy) = (to.0 - from.0, to.1 - from.1);
-        // The second dot is beside the line, not further along it.
-        let beside = match dx.abs() > dy.abs() {
-            true => (0.0, 1.0),
-            false => (1.0, 0.0),
-        };
         let steps = dx.abs().max(dy.abs()).ceil().max(1.0);
         for step in 0..=steps as usize {
             let share = step as f64 / steps;
             let (x, y) = (from.0 + dx * share, from.1 + dy * share);
-            self.dot(x, y, color);
-            if bold {
-                self.dot(x + beside.0, y + beside.1, color);
-            }
+            // The far edges are the next cell's.
+            let x = (x as usize).min(self.width * 2 - 1);
+            let y = (y as usize).min(self.height * 4 - 1);
+            let cell = &mut self.cells[y / 4 * self.width + x / 2];
+            let dots = cell.map_or(0, |(dots, _)| dots);
+            *cell = Some((dots | dot(x % 2, y % 4), color));
         }
-    }
-
-    fn dot(&mut self, x: f64, y: f64, color: Color) {
-        // The far edges are the next cell's.
-        let x = (x as usize).min(self.width * 2 - 1);
-        let y = (y as usize).min(self.height * 4 - 1);
-        let cell = &mut self.cells[y / 4 * self.width + x / 2];
-        let dots = cell.map_or(0, |(dots, _)| dots);
-        *cell = Some((dots | dot(x % 2, y % 4), color));
     }
 
     /// Whether a line goes through each cell, row by row.
@@ -144,16 +122,6 @@ mod tests {
         assert_eq!(rows(&lines), ["⠉⠉⡇ ", "  ⡇ "]);
         let taken: Vec<bool> = lines.taken().collect();
         assert_eq!(taken, [true, true, true, false, false, false, true, false]);
-    }
-
-    #[test]
-    fn a_bold_line_is_two_dots_wide() {
-        let mut lines = Lines::new(4, 2);
-        lines.add_bold((0.0, 0.0), (1.9, 0.0), Color::Red);
-        lines.add_bold((2.0, 0.0), (2.0, 3.9), Color::Blue);
-        // The last row and column have no room for the second.
-        lines.add_bold((0.0, 3.9), (0.9, 3.9), Color::Red);
-        assert_eq!(rows(&lines), ["⠛⠛⣿ ", "⣀ ⣿ "]);
     }
 
     #[test]

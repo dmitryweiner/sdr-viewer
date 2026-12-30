@@ -77,7 +77,7 @@ pub struct Marker {
 }
 
 /// A vector is at least so many pixels: its direction shows from far out.
-const LEAST_VECTOR: f64 = 3.0;
+const LEAST_VECTOR: f64 = 4.0;
 
 impl Marker {
     /// Its vector's end on the map, in pixels: where it will be at its
@@ -326,7 +326,7 @@ mod tests {
         assert_eq!(vector(Kind::Ship, 24.0, 270.0, 200.0), Some((-20.0, 0.0)));
         // From far out: a dash in its direction.
         let far = vector(Kind::Aircraft, 900.0, 90.0, 100_000.0);
-        assert_eq!(far, Some((3.0, 0.0)));
+        assert_eq!(far, Some((4.0, 0.0)));
     }
 
     #[test]
