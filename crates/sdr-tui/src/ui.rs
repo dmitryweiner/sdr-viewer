@@ -1896,15 +1896,11 @@ mod tests {
                 .unwrap()
         };
         let buffer = render(&app, 80, 24).backend().buffer().clone();
-        let (x, y) = find(&buffer, "●");
-        // Ten kilometres up: green. North of it its vector, light blue,
-        // and its end.
+        let (x, y) = find(&buffer, "▲");
+        // Ten kilometres up: green. North of it its vector, light blue.
         assert_eq!(color(&buffer, (x, y)), (70, 220));
         assert!(braille(&buffer, (x, y - 1)));
         assert_eq!(color(&buffer, (x, y - 1)), (110, 210));
-        let end = find(&buffer, "▲");
-        assert!(end.0 == x && end.1 < y - 1, "{end:?} of {x}, {y}");
-        assert_eq!(color(&buffer, end), (110, 210));
         // West of it where it came from, red and dimmer.
         assert!(braille(&buffer, (x - 3, y)));
         assert_eq!(color(&buffer, (x - 3, y)), (156, 45));

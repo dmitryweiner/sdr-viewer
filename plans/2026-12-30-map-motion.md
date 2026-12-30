@@ -34,12 +34,11 @@ was before, with a key to turn that off; then the release v1.2.0.
    (On 2026-12-21 tracks were not taken; this replaces that.)
 4. **The release is v1.2.0**, after this is merged.
 
-5. **The look, after the user saw the first one** (2026-12-30): what flies
-   is a thick dot `●` in the colour of its altitude; the vector is light
-   blue, one dot wide, with a triangle at its end that points where it goes
-   (eight directions). Without a vector (no speed or direction told, or
-   long ago) an aircraft stays `▲`, a radiosonde `○`. Not taken: a line two dots wide in the source's
-   colour.
+5. **The look, after the user saw it** (2026-12-30): the vector is light
+   blue, one dot wide, with nothing at its end; what flies keeps its
+   symbols, an aircraft `▲`, a radiosonde `○`, in the colour of its
+   altitude. Tried and not taken: a line two dots wide in the source's
+   colour; a triangle at the vector's end with the aircraft as a dot.
 6. **The vector half as long** (2026-12-30, after the user saw it on the
    air: "too long"): 30 seconds ahead of what flies, 5 minutes of the
    others, in place of decision 1's 1 and 10.

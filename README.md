@@ -804,20 +804,19 @@ RadioText and `SDR NEWS` at 100.4 MHz with its name alone
 `v` on the pulse (6) and on the decoders (8) shows, in place of the list,
 the nodes, aircraft, ships and APRS stations that told where they are, and
 our GPS fix (`⊕ here`): a node `●` (the one the app talks to `◉`), an
-aircraft `▲` and a radiosonde `○` (a dot `●` with a line ahead while it
-tells how it moves), a ship `◆`, an APRS station `■`, each named beside it,
-dimmed when its position is old (15 minutes for a node, 5 for the decoders).
-A source that moves has a light blue line ahead of it, an arrowhead at its
-end, to where it will be at its speed: in half a minute an aircraft or a
-radiosonde, in 5 minutes a ship, an APRS station or a node — the faster, the
-longer, and never shorter than a dash; one that stands, or was heard long
-ago, has none. An aircraft or a radiosonde is in the colour of its altitude,
-red at 0 over yellow to green at 10 km and above, as the scale at the bottom
-shows; one that told no altitude is blue. A dimmer line is where what flies
-was in the last hour and a ship in the last day, earlier runs of the app
-included, each piece in the colour of the altitude there; it breaks where
-the source was not heard for 5 minutes (a ship for 30). `t` turns these
-trails off and on (on screen 8).
+aircraft `▲` and a radiosonde `○`, a ship `◆`, an APRS station `■`, each
+named beside it, dimmed when its position is old (15 minutes for a node, 5
+for the decoders). A source that moves has a light blue line ahead of it to
+where it will be at its speed: in half a minute an aircraft or a radiosonde,
+in 5 minutes a ship, an APRS station or a node — the faster, the longer, and
+never shorter than a dash; one that stands, or was heard long ago, has none.
+An aircraft or a radiosonde is in the colour of its altitude, red at 0 over
+yellow to green at 10 km and above, as the scale at the bottom shows; one
+that told no altitude is blue. A dimmer line is where what flies was in the
+last hour and a ship in the last day, earlier runs of the app included, each
+piece in the colour of the altitude there; it breaks where the source was
+not heard for 5 minutes (a ship for 30). `t` turns these trails off and on
+(on screen 8).
 
 The land is filled and the sea dark, with the cities:
 the larger, the further out they show (at the closest every one of some
