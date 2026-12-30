@@ -56,9 +56,8 @@ pub struct Args {
 
     /// By how many millionths the receiver's crystal is fast, or slow with
     /// a minus: a cheap one's may be 100 off, and a signal of 446 MHz is
-    /// then seen 45 kHz too low. What `rtl_test -p` tells in some minutes
-    /// as "cumulative PPM"; or the true frequency of a station less the one
-    /// it is seen at, over the true one, times a million.
+    /// then seen 45 kHz too low. It is the true frequency of a station less
+    /// the one it is seen at, over the true one, times a million.
     #[arg(
         long,
         value_name = "PPM",

@@ -234,5 +234,5 @@ had no row. A minute of it recorded with them, every second judged:
   `smoke.py --keys 2` of two builds.
 - On the air on the Mac with `--db`, `--channels`, `--alerts` of the check's
   own: the files in `~/.config/sdr-viewer` are the user's. Its receiver is
-  some 100 ppm off (446.006 MHz is seen at 445.961), not to be corrected.
+  some 100 ppm off (446.006 MHz is seen at 445.961); `--ppm 100.9` corrects it since 2026-12-30.
 - AM and a sideband from the air have not been judged yet.
