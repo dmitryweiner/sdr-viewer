@@ -10,6 +10,7 @@
 mod kernel;
 
 use std::fmt;
+use std::ops::RangeInclusive;
 
 use nusb::{DeviceInfo, MaybeFuture, Speed};
 use rtl_sdr_rs::error::{RtlsdrError, UsbErrorKind};
@@ -37,6 +38,9 @@ pub struct RtlConfig {
     /// Tuner gain in dB, set to the nearest step the tuner has; `None`
     /// leaves it to the tuner's automatic gain.
     pub gain_db: Option<f32>,
+    /// By how many millionths the receiver's crystal is fast (below 0:
+    /// slow): everything it is asked for comes out so much higher.
+    pub ppm: f64,
 }
 
 /// Why the receiver did not open.
@@ -178,12 +182,14 @@ pub struct RtlSource {
     /// The driver's count of changes made: samples of an earlier one,
     /// received before the latest retune or gain took effect, are let go.
     generation: u64,
+    /// The crystal's error, as configured.
+    ppm: f64,
 }
 
 impl RtlSource {
     /// Opens the first RTL-SDR and sets it up.
     pub fn open(config: &RtlConfig) -> Result<Self, OpenError> {
-        let center = checked_center(config.center_hz)?;
+        let center = asked_center(config.center_hz, config.ppm)?;
         let first = RtlSdr::list_devices()?.into_iter().next();
         let first = first.ok_or(OpenError::Absent)?;
         // Opened there it gives nothing, and on the uConsole it resets the
@@ -195,7 +201,7 @@ impl RtlSource {
             make_ready(&device)?;
         }
         let mut sdr = RtlSdr::open(DeviceId::Index(0))?;
-        sdr.set_sample_rate(config.sample_rate)?;
+        sdr.set_sample_rate(asked_rate(config.sample_rate, config.ppm))?;
         sdr.set_center_freq(center)?;
         let mut steps = sdr.get_tuner_gains()?;
         steps.sort_unstable();
@@ -224,6 +230,7 @@ impl RtlSource {
             bytes: Vec::new(),
             taken: 0,
             generation: 0,
+            ppm: config.ppm,
         })
     }
 }
@@ -272,7 +279,7 @@ impl Source for RtlSource {
     }
 
     fn tune(&mut self, center_hz: f64) -> Result<(), SourceError> {
-        let center = checked_center(center_hz)?;
+        let center = asked_center(center_hz, self.ppm)?;
         self.generation = self
             .stream
             .control_handle()
@@ -318,9 +325,28 @@ fn device_error(err: RtlsdrError) -> SourceError {
     SourceError::Device(err.to_string())
 }
 
-fn checked_center(center_hz: f64) -> Result<u32, SourceError> {
+/// What to ask of a crystal `ppm` fast to get `wanted`. The driver has a
+/// correction of its own, in whole ppm, up to 127 of them, and without the
+/// tuner's intermediate frequency: hundreds of hertz off. This is exact.
+fn asked(wanted: f64, ppm: f64) -> f64 {
+    wanted / (1.0 + ppm / 1e6)
+}
+
+/// The rates the receiver's resampler has.
+const RATES: [RangeInclusive<u32>; 2] = [225_001..=300_000, 900_001..=3_200_000];
+
+/// The rate to ask for, so that the samples come at `rate`; at the edge of
+/// what the resampler has, that edge.
+fn asked_rate(rate: u32, ppm: f64) -> u32 {
+    let asked = asked(f64::from(rate), ppm).round() as u32;
+    let range = RATES.iter().find(|range| range.contains(&rate));
+    range.map_or(asked, |range| asked.clamp(*range.start(), *range.end()))
+}
+
+/// The frequency to ask for, to receive around `center_hz`.
+fn asked_center(center_hz: f64, ppm: f64) -> Result<u32, SourceError> {
     if (MIN_HZ..=MAX_HZ).contains(&center_hz) {
-        Ok(center_hz.round() as u32)
+        Ok(asked(center_hz, ppm).round() as u32)
     } else {
         Err(SourceError::Unsupported(
             "a frequency outside the tuner's 24–1766 MHz",
@@ -440,8 +466,35 @@ mod tests {
 
     #[test]
     fn frequencies_outside_the_tuner_are_refused() {
-        assert_eq!(checked_center(433.92e6).unwrap(), 433_920_000);
-        assert!(checked_center(10e6).is_err());
-        assert!(checked_center(2.4e9).is_err());
+        assert_eq!(asked_center(433.92e6, 0.0).unwrap(), 433_920_000);
+        assert!(asked_center(10e6, 0.0).is_err());
+        assert!(asked_center(2.4e9, 0.0).is_err());
+    }
+
+    #[test]
+    fn a_fast_crystal_is_asked_for_less_so_that_it_is_where_it_should_be() {
+        for (hz, ppm) in [(446.00625e6, 101.0), (1090e6, 137.5), (100e6, -30.0)] {
+            let asked = asked_center(hz, ppm).unwrap();
+            let received = f64::from(asked) * (1.0 + ppm / 1e6);
+            assert!((received - hz).abs() < 1.0, "{hz} at {ppm}: {received}");
+        }
+        assert!(asked_center(446e6, 101.0).unwrap() < 446_000_000);
+        // The tuner's range is that of the frequencies shown.
+        assert!(asked_center(MIN_HZ, 100.0).is_ok());
+        assert!(asked_center(MAX_HZ, -100.0).is_ok());
+    }
+
+    #[test]
+    fn a_fast_crystals_samples_are_asked_for_more_slowly() {
+        assert_eq!(asked_rate(2_400_000, 0.0), 2_400_000);
+        assert_eq!(asked_rate(2_400_000, 100.0), 2_399_760);
+        assert_eq!(asked_rate(2_400_000, -100.0), 2_400_240);
+        // The resampler has no rate past these.
+        assert_eq!(asked_rate(3_200_000, -100.0), 3_200_000);
+        assert_eq!(asked_rate(300_000, -100.0), 300_000);
+        assert_eq!(asked_rate(900_001, 100.0), 900_001);
+        assert_eq!(asked_rate(225_001, 100.0), 225_001);
+        // One it does not take is left for the driver to refuse.
+        assert_eq!(asked_rate(500_000, 100.0), 499_950);
     }
 }
