@@ -54,6 +54,21 @@ pub struct Args {
     #[arg(long, conflicts_with_all = ["file", "demo"])]
     pub gain: Option<f32>,
 
+    /// By how many millionths the receiver's crystal is fast, or slow with
+    /// a minus: a cheap one's may be 100 off, and a signal of 446 MHz is
+    /// then seen 45 kHz too low. It is the true frequency of a station less
+    /// the one it is seen at, over the true one, times a million.
+    #[arg(
+        long,
+        value_name = "PPM",
+        value_parser = parse_ppm_arg,
+        default_value = "0",
+        hide_default_value = true,
+        allow_negative_numbers = true,
+        conflicts_with_all = ["file", "demo"]
+    )]
+    pub ppm: f64,
+
     /// Sweep this range from the start, on the panorama (screen 7): the
     /// receiver goes over it a piece at a time, again and again, and the
     /// detector waits. With a receiver or --demo; a recording cannot
@@ -362,6 +377,16 @@ fn parse_hz_arg(text: &str) -> Result<f64, String> {
     parse_hz(text).ok_or_else(|| format!("not a frequency: {text:?} (try 433.92M or 2400k)"))
 }
 
+/// The most a crystal is taken to be off: no receiver's is, but a
+/// frequency typed there by mistake is far more.
+const MAX_PPM: f64 = 1000.0;
+
+fn parse_ppm_arg(text: &str) -> Result<f64, String> {
+    let ppm = text.parse().ok();
+    ppm.filter(|ppm| (-MAX_PPM..=MAX_PPM).contains(ppm))
+        .ok_or_else(|| format!("not a number from -{MAX_PPM} to {MAX_PPM}: {text:?}"))
+}
+
 /// "430M-440M": the lowest and the highest frequency of a range.
 fn parse_range_arg(text: &str) -> Result<(f64, f64), String> {
     let wrong = || format!("not a range: {text:?} (try 430M-440M)");
@@ -390,6 +415,7 @@ pub fn open_source(args: &Args, paced: bool) -> Result<Box<dyn Source>, String> 
             sample_rate,
             center_hz: args.center,
             gain_db: args.gain,
+            ppm: args.ppm,
         };
         // The hardware paces itself.
         return match RtlSource::open(&config) {
@@ -706,6 +732,8 @@ mod tests {
         assert!(refused(&["--demo", "--rtlsdr"]));
         assert!(refused(&["--demo", "--gain", "30"]));
         assert!(refused(&["x.cu8", "--gain", "30"]));
+        assert!(refused(&["--demo", "--ppm", "100"]));
+        assert!(refused(&["x.cu8", "--ppm", "100"]));
     }
 
     #[test]
@@ -797,6 +825,12 @@ mod tests {
         assert!(parse(&["--rtl433", "315M", "--no-rtl433"]).is_err());
         assert!(parse(&["--rtlsdr", "x.cu8"]).is_err());
         assert!(parse(&["--gain", "loud"]).is_err());
+        assert_eq!(args(&[]).ppm, 0.0);
+        assert_eq!(args(&["--ppm", "101.5"]).ppm, 101.5);
+        assert_eq!(args(&["--ppm", "-30"]).ppm, -30.0);
+        for wrong in ["fast", "1001", "-1001", "NaN"] {
+            assert!(parse(&["--ppm", wrong]).is_err(), "{wrong}");
+        }
         assert_eq!(args(&["--rtlsdr", "--gain", "29.7"]).gain, Some(29.7));
         assert_eq!(args(&["--snapshot", "160x45"]).snapshot, Some((160, 45)));
         assert!(open_source(&args(&["--rate", "0"]), true).is_err());

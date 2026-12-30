@@ -61,7 +61,8 @@ Chosen by the agent, for the user to change:
   transmissions there is nothing to judge.
 - The crystal of the user's receiver is some 100 ppm off (their radio's
   446.006 MHz is seen at 445.961): not corrected, the user's word — one
-  tunes to what one sees.
+  tunes to what one sees. Since 2026-12-30 `--ppm` corrects it, at their
+  word (`2026-12-30-crystal.md`).
 - Digital voice counts as data until something here plays it.
 - A bare carrier counts as not told: there is nothing to hear.
 - A channel the user named is always shown (in its band).

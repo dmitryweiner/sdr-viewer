@@ -109,6 +109,9 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   the Mac as it is — no script, no hub, nobody's keyboard. Checks there
   with `--db`, `--channels`, `--alerts` of their own, or the `--no-`
   ones: the files in `~/.config` and `~/.local/share` are the user's.
+- `--ppm N` (a receiver alone): by how much its crystal is fast; the
+  user's on the Mac wants `--ppm 100.9`. Give it in checks there, or every
+  frequency is 100 ppm low.
 - With any source: `--iq-buffer SECS` (30; 0 = none) is the IQ ring in
   memory, `--iq-dir DIR` (default `~/.local/share/sdr-viewer/iq`) is where
   `r` in the log saves an event's samples as SigMF.
@@ -323,6 +326,10 @@ the SigMF test did, and the raise to 0.1.1 broke it.
   `gpsd` itself.
 - `scripts/hs-probe.sh` — the first 480M probe with `rtl_sdr`/`rtl_test`;
   kept as a cross-check against librtlsdr.
+- `scripts/crystal-ppm.py [--gain 30] [FILE --center FREQ]` — how far off
+  the receiver's crystal is, for `--ppm`: by the tones of GSM 900 base
+  stations, recorded with `rtl_sdr` in a minute, or in a recording. Python 3
+  with numpy. The Mac's receiver: 100.9 (2026-12-30).
 - `scripts/find-pagers.py FILE --center FREQ [--above 15] [--only FREQ]
   [--text]` — pagers in a `cu8` recording: every channel that comes up
   narrowed, FM-demodulated and handed to multimon-ng (POCSAG, FLEX);
@@ -630,6 +637,7 @@ there (10 s take 26): measure on the air or on a recording.
 | [plans/2026-12-28-listening-and-channels.md](plans/2026-12-28-listening-and-channels.md) | USB, LSB, CW; the modulation told by itself; screen 2 with only what can be heard: findings, decisions, steps |
 | [plans/2026-12-28-channels-screen.md](plans/2026-12-28-channels-screen.md) | **Next**: screen 2 with only the channels one can listen to — the decisions, how it is built, the steps |
 | [plans/2026-12-30-map-motion.md](plans/2026-12-30-map-motion.md) | A frequency typed in megahertz; the map's vectors, colours of altitude and trails; the decisions |
+| [plans/2026-12-30-crystal.md](plans/2026-12-30-crystal.md) | `--ppm`: the receiver's crystal taken into account; how far off the user's is and how that was measured |
 | [plans/BACKLOG.md](plans/BACKLOG.md) | What is not done (2026-12-17, after `v0.1.0`), gathered from the plan, this file and the hardware notes; an item built is removed from it |
 | [docs/hardware.md](docs/hardware.md) | What phase 0 found on the device, and what is installed there |
 | [docs/hardware-check.md](docs/hardware-check.md) | The phase 0 checklist, for another device |
@@ -1022,6 +1030,10 @@ a crate is added in the phase that needs it):
 - After a retune or a gain change the RTL-SDR's samples of the earlier
   setting are let go (the driver's generation), so no frame or piece
   mixes two bands.
+- The crystal's error (`--ppm`) is `RtlSource`'s alone: it asks the driver
+  for `f / (1 + e)` and for the rate so too, and tells the true ones.
+  Nothing after it knows of it, and the driver's own correction (whole ppm,
+  127 at most, some 360 Hz off) is not used.
 - Overload is counted on the samples (a part at ±1.0, an 8-bit
   receiver's bytes 0 and 255), never guessed from the spectrum.
 - Levels are dBFS: a full-scale tone on a bin reads 0. Power is averaged,
@@ -1530,6 +1542,9 @@ measure on the device, the Mac's numbers do not scale.
 - **PowerShell takes the first bare argument for the first parameter**:
   `decoders.ps1 direwolf` put everything into a folder `direwolf` until
   `PositionalBinding = $false`.
+- **`rtl_test -p` on the Mac is wrong**: 151 ppm for nine minutes, where
+  GSM base stations and a station's frames say 100.9. Measure a crystal by
+  something on the air (`scripts/crystal-ppm.py`).
 - **`rtl_sdr -g 0` is the automatic gain**, not the lowest: `-g 1` is. A
   recording of a radio in the next room was lost to it.
 - **`smoke.py` spreads its keys over the whole time**: a check of what

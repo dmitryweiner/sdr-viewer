@@ -255,6 +255,26 @@ Recordings: raw interleaved IQ as `rtl_sdr` writes it (`.cu8`, also `.raw`
 and `.bin`), or `.cs8`, `.cs16`, `.cf32`; `--format` names it otherwise,
 `--loop` plays it again and again.
 
+A cheap receiver's crystal may be off by 100 millionths and more: all it
+hears is then seen beside its true frequency, 45 kHz at 446 MHz. `--ppm`
+takes that into account, for as long as the app runs:
+
+```sh
+sdr-viewer --ppm 100                         # the crystal is 100 ppm fast
+```
+
+The number is by how much the crystal is fast (slow: with a minus), as
+`rtl_fm -p` takes it. Where there are GSM 900 base stations,
+[scripts/crystal-ppm.py](scripts/crystal-ppm.py) (Python with numpy, and
+`rtl_sdr`) measures it by them in a minute, to some tenths. Elsewhere tune
+to a station whose frequency you know: the true one less the one it is seen
+at, over the true one, times a million (446.00625 seen at 445.961: 101).
+Give the receiver some minutes to warm up first. `rtl_test -p` measures
+against the computer's clock, and on a Mac was 50 ppm wrong. What was kept before stays at the
+frequencies it was seen at: the app's old channels go with `X` twice on
+[screen 2](#2-channels), and the [usual](#what-is-new) signals, or
+everything is new for a week, with `X` twice on the [log](#5-log).
+
 When the receiver does not open, the app says why:
 
 | It says | What to do |
