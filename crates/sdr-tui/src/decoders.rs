@@ -104,6 +104,10 @@ pub struct DecodersView {
 /// way calls every few seconds, at anchor every 3 minutes.
 const FRESH_S: u64 = 5 * 60;
 
+/// An aircraft heard again after a longer silence is on another flight:
+/// what it said before — its callsign, its speed — is of the last one.
+const ANOTHER_FLIGHT_S: u64 = 30 * 60;
+
 impl Default for DecodersView {
     fn default() -> Self {
         DecodersView::new(Link::Off)
@@ -173,8 +177,11 @@ impl DecodersView {
         }
     }
 
-    /// Takes in messages of earlier runs, each with when it began.
+    /// Takes in messages of earlier runs, each with when it began, in any
+    /// order: what a device said is what it said last.
     pub fn load_history(&mut self, history: impl IntoIterator<Item = (SystemTime, Message)>) {
+        let mut history: Vec<_> = history.into_iter().collect();
+        history.sort_by_key(|(start, _)| *start);
         for (start, message) in history {
             let at = start.duration_since(UNIX_EPOCH).unwrap_or_default();
             self.add(at.as_secs(), message);
@@ -221,6 +228,9 @@ impl DecodersView {
             row.trail.add(kind_of(decoder), at, place, altitude_m);
         }
         if at >= row.last_heard {
+            if kind_of(decoder).flies() && at - row.last_heard > ANOTHER_FLIGHT_S {
+                row.said.clear();
+            }
             row.last = message.clone();
             row.last_heard = at;
             for (name, value) in &message.fields {
@@ -883,6 +893,54 @@ pub(crate) mod tests {
         }
         // A speed without a direction is no vector.
         assert_eq!(marker(Ais, "AIS", &[("speed_kt", "10")]).motion, None);
+    }
+
+    #[test]
+    fn a_device_of_earlier_runs_is_told_by_all_its_messages_said() {
+        let mut view = view(100);
+        view.set_decoder(Decoder::Adsb);
+        let place = |latitude| [("latitude", latitude), ("longitude", "34.0")];
+        // The database gives the newest first; the callsign and the speed
+        // come in messages of their own, some within one second.
+        let history = [
+            (4_000, message("ADS-B", "1", 0.0, &place("32.3"))),
+            (3_500, message("ADS-B", "1", 0.0, &place("32.2"))),
+            (
+                3_200,
+                message("ADS-B", "1", 0.0, &[("altitude_ft", "9000")]),
+            ),
+            (
+                3_100,
+                message("ADS-B", "1", 0.0, &[("altitude_ft", "8000")]),
+            ),
+            (2_000, message("ADS-B", "1", 0.0, &[("flight", "DEMO1")])),
+            (1_000, message("ADS-B", "1", 0.0, &[("flight", "OLD")])),
+        ];
+        let from = UNIX_EPOCH + Duration::from_secs(NOON);
+        view.load_history(history.map(|(ms, told)| (from + Duration::from_millis(ms), told)));
+        let marker = view.markers().0.remove(0);
+        assert_eq!(
+            (marker.label.as_str(), marker.place.latitude),
+            ("DEMO1", 32.3)
+        );
+        assert_eq!(marker.altitude_m, Some(9_000.0 * 0.3048));
+    }
+
+    #[test]
+    fn an_aircraft_back_after_a_long_silence_is_on_another_flight() {
+        let place = [("latitude", "32.85"), ("longitude", "35.01")];
+        let named = |model: &str, name: &str, silence_s: f64| {
+            let mut view = view(20_000);
+            view.set_decoder(Decoder::named(model).unwrap());
+            let first = [&place[..], &[(name, "FIRST")]].concat();
+            told(&mut view, message(model, "1", 100.0, &first));
+            told(&mut view, message(model, "1", 100.0 + silence_s, &place));
+            view.markers().0.remove(0).label
+        };
+        assert_eq!(named("ADS-B", "flight", 1_800.0), "FIRST");
+        assert_eq!(named("ADS-B", "flight", 1_801.0), "1");
+        // A ship's name stays hers.
+        assert_eq!(named("AIS", "shipname", 10_000.0), "FIRST");
     }
 
     #[test]
