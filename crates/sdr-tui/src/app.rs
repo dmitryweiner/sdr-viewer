@@ -222,7 +222,7 @@ pub struct App {
     armed: Option<(Screen, char)>,
     /// What `l` listens to, while it does.
     listening: Option<Listening>,
-    /// The band asked for as the cursor went over the edge of this one.
+    /// The band asked for, to put the cursor in once it is there.
     entering: Option<Entering>,
     /// How far this session's times were put right by the GPS's time,
     /// milliseconds, after its first fix: 0 when they were not.
@@ -254,13 +254,21 @@ impl Listening {
     }
 }
 
-/// The band beside the one shown, on its way: the view and the cursor
-/// move there with its first frame, so a source that cannot be retuned
-/// leaves them where they are.
+/// A band on its way: the view and the cursor move there with its first
+/// frame, so a source that cannot be retuned leaves them where they are.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Entering {
     center_hz: f64,
-    up: bool,
+    cursor: Entry,
+}
+
+/// Where the cursor enters a band.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Entry {
+    /// Over the edge from the band beside, going up or down.
+    Edge { up: bool },
+    /// On this frequency.
+    At(f64),
 }
 
 /// Cursor steps as shares of the width: fine, and coarse with Shift.
@@ -404,7 +412,10 @@ impl App {
             && shown == Some(entering.center_hz)
         {
             self.entering = None;
-            self.spectrum.enter(entering.up, cursor_hz);
+            match entering.cursor {
+                Entry::Edge { up } => self.spectrum.enter(up, cursor_hz),
+                Entry::At(hz) => self.spectrum.show(hz),
+            }
         }
     }
 
@@ -856,6 +867,7 @@ impl App {
                 }
             },
             KeyCode::Enter => self.tune_to_selected_channel(),
+            KeyCode::Char('l') => self.listen_to_selected_channel(),
             KeyCode::Char('!') => self.alert_on_selected(false),
             KeyCode::Char('R') => self.record_on_selected_channel(false),
             KeyCode::Char('d') => {
@@ -1251,6 +1263,57 @@ impl App {
             .push(Command::Listen(Some(listening.listen())));
     }
 
+    /// `l` on the strip: the spectrum, its cursor on the selected channel,
+    /// and its sound, in the mode it was told to be heard in; on the channel
+    /// listened to, silence. The receiver is retuned only when its band does
+    /// not hold the channel whole.
+    fn listen_to_selected_channel(&mut self) {
+        let Some(index) = self.channels.selected_index() else {
+            self.notice = Some("select a channel first: ↑ ↓".into());
+            return;
+        };
+        let list = self.channels.list();
+        if let Some(listening) = &self.listening
+            && self.channels.find(listening.hz) == Some(index)
+        {
+            self.listening = None;
+            self.commands.push(Command::Listen(None));
+            return;
+        }
+        let listening = Listening {
+            hz: (self.channels.heard_hz(index)).unwrap_or(list[index].center_hz),
+            chosen: None,
+            told: self.channels.heard_mode(index),
+        };
+        let listen = listening.listen();
+        if self.panorama.sweeping() {
+            // Back to the band the strip is of.
+            self.commands.push(Command::Sweep(None));
+        }
+        let (mut center_hz, rate) = (self.source.center_hz, self.source.sample_rate);
+        if !listen.heard_in(center_hz, rate) {
+            // Not onto the channel: the receiver's spike is there.
+            let aside = f64::from(rate) / 4.0;
+            center_hz = match listen.hz > center_hz {
+                true => listen.hz - aside,
+                false => listen.hz + aside,
+            };
+            self.commands.push(Command::Tune(center_hz));
+        }
+        self.listening = Some(listening);
+        self.commands.push(Command::Listen(Some(listen)));
+        self.screen = Screen::Spectrum;
+        self.entering = None;
+        if (self.spectrum.latest()).is_some_and(|latest| latest.center_hz == center_hz) {
+            self.spectrum.show(listen.hz);
+        } else {
+            self.entering = Some(Entering {
+                center_hz,
+                cursor: Entry::At(listen.hz),
+            });
+        }
+    }
+
     /// `M`: the next mode.
     fn step_mode(&mut self) {
         let Some(listening) = &mut self.listening else {
@@ -1343,7 +1406,10 @@ impl App {
         let rate = f64::from(latest.sample_rate);
         let center_hz = latest.center_hz + if up { rate } else { -rate };
         self.commands.push(Command::Tune(center_hz));
-        self.entering = Some(Entering { center_hz, up });
+        self.entering = Some(Entering {
+            center_hz,
+            cursor: Entry::Edge { up },
+        });
     }
 
     /// The cursor's frequency in the band shown.
@@ -3130,6 +3196,110 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.commands[0], Command::Tune(100e6));
         assert_eq!(listens(&app), [Some((100e6, Mode::Wfm))]);
+    }
+
+    /// The strip in the band of 433.92 MHz: a channel told AM, one told a
+    /// sideband, one not told, one across the band's upper edge.
+    fn app_to_listen_on_the_strip() -> App {
+        let mut app = app();
+        let channel = |center_hz: f64, mode| sdr_detect::Channel {
+            name: Some(format!("{:.3}", center_hz / 1e6)),
+            center_hz,
+            width_hz: 10e3,
+            hidden: false,
+            mode,
+        };
+        app.channels = ChannelsView::new(vec![
+            channel(433.2e6, Some(Mode::Am)),
+            channel(433.6e6, Some(Mode::Usb)),
+            channel(434.4e6, None),
+            channel(435.119e6, Some(Mode::Nfm)),
+        ]);
+        app.channels.set_telling(true);
+        app.on_frame(frame_at(433.92e6), Levels::default());
+        press(&mut app, KeyCode::Char('2'));
+        app
+    }
+
+    #[test]
+    fn l_on_the_strip_shows_the_channel_on_the_spectrum_and_listens_as_told() {
+        let mut app = app_to_listen_on_the_strip();
+        press(&mut app, KeyCode::Char('l'));
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("select a channel first: ↑ ↓"),
+            "nothing is selected"
+        );
+        assert_eq!(app.screen, Screen::Channels);
+
+        press(&mut app, KeyCode::Home);
+        app.commands.clear();
+        press(&mut app, KeyCode::Char('l'));
+        assert_eq!(app.screen, Screen::Spectrum);
+        let heard = Listen {
+            hz: 433.2e6,
+            mode: Mode::Am,
+            auto: true,
+        };
+        assert_eq!(app.commands, [Command::Listen(Some(heard))], "no retune");
+        assert_eq!(app.spectrum.cursor, Some(0.2));
+
+        // Another channel: the sound goes there; one not told begins with
+        // the band's mode.
+        press(&mut app, KeyCode::Char('2'));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Down);
+        app.commands.clear();
+        press(&mut app, KeyCode::Char('l'));
+        assert_eq!(listens(&app), [Some((434.4e6, Mode::Nfm))]);
+        assert_eq!(app.screen, Screen::Spectrum);
+    }
+
+    #[test]
+    fn l_on_the_channel_listened_to_is_silence_and_the_strip_stays() {
+        let mut app = app_to_listen_on_the_strip();
+        press(&mut app, KeyCode::Home);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Char('l'));
+        // Tuned finely since: it is that channel all the same.
+        press(&mut app, KeyCode::Char('.'));
+        press(&mut app, KeyCode::Char('2'));
+        app.commands.clear();
+        press(&mut app, KeyCode::Char('l'));
+        assert_eq!(app.commands, [Command::Listen(None)]);
+        assert_eq!(app.listening(), None);
+        assert_eq!(app.screen, Screen::Channels);
+    }
+
+    #[test]
+    fn l_on_a_channel_over_the_band_s_edge_moves_the_band_to_hold_it() {
+        let mut app = app_to_listen_on_the_strip();
+        press(&mut app, KeyCode::Home);
+        press(&mut app, KeyCode::End);
+        app.commands.clear();
+        press(&mut app, KeyCode::Char('l'));
+        let center_hz = 435.119e6 - 0.6e6;
+        assert_eq!(tunes(&app), [center_hz], "a quarter of the band aside");
+        assert_eq!(listens(&app), [Some((435.119e6, Mode::Nfm))]);
+        // The cursor goes there with the new band, not before.
+        assert_eq!(app.spectrum.cursor, None);
+        app.on_frame(frame_at(433.92e6), Levels::default());
+        assert_eq!(app.spectrum.cursor, None);
+        app.on_frame(frame_at(center_hz), Levels::default());
+        let cursor = app.spectrum.cursor.expect("a cursor");
+        assert!((cursor - 0.75).abs() < 1e-6, "{cursor}");
+        assert_eq!(app.listening().map(|listen| listen.hz), Some(435.119e6));
+    }
+
+    #[test]
+    fn l_on_the_strip_stops_a_sweep_first() {
+        let mut app = app_to_listen_on_the_strip();
+        app.on_sweep(Some((430e6, 440e6)));
+        press(&mut app, KeyCode::Home);
+        app.commands.clear();
+        press(&mut app, KeyCode::Char('l'));
+        assert_eq!(app.commands[0], Command::Sweep(None));
+        assert_eq!(listens(&app), [Some((433.2e6, Mode::Am))]);
     }
 
     #[test]

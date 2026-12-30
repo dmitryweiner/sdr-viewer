@@ -56,7 +56,13 @@ pub(crate) fn draw(
     .areas(area);
     let rows = view.rows();
     let columns = usize::from(area.width - LABEL - FIGURES);
-    frame.render_widget(header_line(view, rows.len(), columns, judged), header);
+    let mut line = header_line(view, rows.len(), columns, judged);
+    // The first to go where there is no room.
+    let hint = " · l listens";
+    if !rows.is_empty() && line.width() + hint.chars().count() <= usize::from(header.width) {
+        line.push_span(Span::raw(hint).dark_gray());
+    }
+    frame.render_widget(line, header);
     if rows.is_empty() {
         let unshown = view.unshown();
         let text = if view.only_new() {

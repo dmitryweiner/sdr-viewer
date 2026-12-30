@@ -42,8 +42,9 @@ const BAND_KEYS: [(&str, &str); 11] = [
     ("Space", "pause"),
 ];
 
-const CHANNEL_KEYS: [(&str, &str); 9] = [
+const CHANNEL_KEYS: [(&str, &str); 10] = [
     ("↑, ↓", "select a channel (PgUp, PgDn, Home, End)"),
+    ("l", "listen to it, on the spectrum; again: silence"),
     ("+, -", "fewer, more seconds to a column"),
     ("a", "every channel of the band, or only those to hear"),
     ("n", "only the channels with something new (✦), or not"),
@@ -795,6 +796,28 @@ mod tests {
     }
 
     #[test]
+    fn the_strip_s_header_tells_of_l_where_it_has_room() {
+        let mut app = app_on_the_channels();
+        let header =
+            |app: &App, width| render_text(app, width, 24).lines().nth(1).map(String::from);
+        let told = |line: Option<String>| line.unwrap().ends_with(" · l listens");
+        assert!(told(header(&app, 120)));
+        // Judged for what is new, the header is longer.
+        app.log.set_clock(crate::log::WallClock {
+            stream_start: crate::log::tests::noon(),
+            utc_offset_s: 0,
+        });
+        app.channels.set_telling(true);
+        app.channels.toggle_all();
+        assert!(told(header(&app, 120)));
+        let narrow = header(&app, 80).unwrap();
+        assert!(!narrow.contains("l lis"), "{narrow}");
+        // With no row there is nothing to listen to.
+        app.channels = crate::channels::ChannelsView::default();
+        assert!(!told(header(&app, 120)));
+    }
+
+    #[test]
     fn the_strip_shows_what_can_be_heard_and_counts_the_rest() {
         let mut app = app_on_the_channels();
         app.channels.toggle_all();
@@ -987,7 +1010,7 @@ mod tests {
         let rows: Vec<&str> = text.lines().collect();
         assert_eq!(
             rows[1],
-            " 4 channels, all of the band (a) · 1 s a column · the last 38 s"
+            " 4 channels, all of the band (a) · 1 s a column · the last 38 s · l listens"
         );
         // 38 columns: seconds 22 to 59, after the marks and what each
         // carries, told of one alone.

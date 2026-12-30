@@ -364,7 +364,7 @@ they tell by RDS once it is received (it takes `redsea`, see
 [RDS](#broadcast-stations-rds)).
 
 ```
- 3 channels · 4 data, 63 not told (a) · 1 with new · 1 s a column · the last 34 s
+ 3 channels · 4 data, 63 not told (a) · 1 with new · 1 s a column · the last 34 s · l listens
 !R  LPD 17       ?    ····▂····▂····▂····▂····▂····▂····  5.00 s  6.0%   4 s
   ✦ 433.700 MHz  AM   ····████████████████████··········           59%  10 s
     434.100 MHz  NFM  ······················▄███████████           34%   now
@@ -374,6 +374,7 @@ they tell by RDS once it is received (it takes `redsea`, see
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a channel (`Esc` lets go) |
 | `+` `-` | fewer, more seconds to a column: 1, 10, 60, 300 |
+| `l` | listen to the selected channel: the spectrum opens with the cursor on it (see [Listening](#listening)); on the channel listened to, silence |
 | `a` | every channel of the band, or only those to listen to again |
 | `n` | only the channels with something new (`✦`), whatever they carry, or not |
 | `Enter` | tune to the selected channel and show the spectrum |
@@ -870,6 +871,12 @@ and after a retune (`Enter`, `[` `]`, `f`, and `Enter` on the other
 screens) it is where the cursor goes, the middle. `l` again is silence.
 The channel listened to is marked under the spectrum (`━▲━`) and named
 on the status line of every screen: `♪ NFM 433.92000 MHz`.
+
+On the [channels' screen](#2-channels) `l` listens to the selected channel,
+in the mode it was told to be sent in, and shows it on the spectrum. The
+receiver is retuned only when its band does not hold the channel whole. Back
+there, `l` on another channel moves the sound to it, and on the same one is
+silence.
 
 The mode is chosen by itself (`♪ auto NFM …`): at first it is the band's —
 broadcast FM (WFM) in 87.5–108 MHz, AM in the airband (118–137 MHz), narrow
