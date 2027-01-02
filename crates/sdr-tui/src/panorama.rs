@@ -29,8 +29,8 @@ const MIN_BAND_HZ: f64 = 4e6;
 const MAX_BAND_HZ: f64 = 40e6;
 
 /// The lowest and the highest frequency an RTL-SDR's tuner reaches.
-const LOWEST_HZ: f64 = 24e6;
-const HIGHEST_HZ: f64 = 1766e6;
+pub(crate) const LOWEST_HZ: f64 = 24e6;
+pub(crate) const HIGHEST_HZ: f64 = 1766e6;
 
 /// `[` and `]` step through the bands of the table at least this wide:
 /// narrower ones are a part of one piece.

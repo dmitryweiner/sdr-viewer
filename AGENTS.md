@@ -55,8 +55,10 @@ with everything above, both `.deb`s and the Mac's archive. `v0.1.2` was released
 same day at the user's word, with both `.deb`s and no archive for a Mac:
 GitHub gave no machine, and the user said not to wait.
 
-Next: the user picks from [plans/BACKLOG.md](plans/BACKLOG.md): every
-phase of the plan is done. On the uConsole a release's package is not
+Next: the interface, in seven steps as the user decided (2027-01-02;
+[plans/2027-01-02-ui-ux.md](plans/2027-01-02-ui-ux.md)): step 1, the traps,
+is built, not tried by the user yet. After them the user picks from
+[plans/BACKLOG.md](plans/BACKLOG.md): every phase of the plan is done. On the uConsole a release's package is not
 installed yet;
 installing one on the device changes the system there
 (`/usr/bin/sdr-viewer`, the udev rule; before v1.0.0 a blacklist of the
@@ -1184,6 +1186,17 @@ a crate is added in the phase that needs it):
   the client's updates (`MeshKept::EraseAll`), and its moment is kept
   (`mesh_erased`): a node the node's database knows from before it is
   no row until it is heard again.
+- `Esc` puts away or says no, and never quits (`App::put_away`); a key
+  common to every screen (`l`, `g`, `G`) is handled before the screen's own.
+  Keys come through `layout::latin`: a letter of a Russian or Hebrew
+  layout is its key's.
+- A message (`notice`, `done`) is drawn whole over the body's last rows
+  (`ui::draw_message`), never on the status line, whose parts go by what
+  they matter (`Part::matters`) when it is narrow.
+- `Enter` on a row and `l` go to a signal through `App::go_to`: no retune
+  while the band holds it (a retune clears the IQ ring), a quarter of the
+  band beside it otherwise. Only the spectrum's `Enter`, `f`, `[` `]` tune
+  to a frequency exactly.
 - The help shows the open screen's keys and the global ones: all keys at
   once do not fit 80×24 (a test renders every screen's help there).
 - `unsafe_code = "forbid"` across the workspace.

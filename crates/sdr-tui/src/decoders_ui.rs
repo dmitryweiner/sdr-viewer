@@ -403,7 +403,7 @@ fn feed_lines(
 /// `rest`: a field is kept on one line when it fits one, else it fills
 /// the line and goes on, broken at spaces — inside a word longer than a
 /// line.
-fn wrap(fields: &[String], first: usize, rest: usize) -> Vec<String> {
+pub(crate) fn wrap(fields: &[String], first: usize, rest: usize) -> Vec<String> {
     let mut lines = Lines {
         done: Vec::new(),
         line: String::new(),
