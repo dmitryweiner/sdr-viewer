@@ -13,6 +13,7 @@ mod density_ui;
 pub mod fragment;
 pub mod gps;
 pub mod kind;
+mod layout;
 mod lines;
 pub mod log;
 mod log_ui;
