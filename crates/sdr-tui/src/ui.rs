@@ -21,10 +21,7 @@ pub const MIN_HEIGHT: u16 = 24;
 
 /// Keys that work on every screen.
 const KEYS: [(&str, &str); 7] = [
-    (
-        "l",
-        "listen: the cursor, or what is selected; or silence",
-    ),
+    ("l", "listen: the cursor, or what is selected; or silence"),
     ("g, G", "the receiver's gain up, down"),
     ("?", "this help"),
     ("1–8", "switch screens"),
