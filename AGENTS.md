@@ -640,6 +640,7 @@ there (10 s take 26): measure on the air or on a recording.
 | [plans/2026-12-28-channels-screen.md](plans/2026-12-28-channels-screen.md) | Screen 2 with only the channels one can listen to — the decisions, how it is built, the steps |
 | [plans/2026-12-30-map-motion.md](plans/2026-12-30-map-motion.md) | A frequency typed in megahertz; the map's vectors, colours of altitude and trails; the decisions |
 | [plans/2026-12-30-crystal.md](plans/2026-12-30-crystal.md) | `--ppm`: the receiver's crystal taken into account; how far off the user's is and how that was measured |
+| [plans/2027-01-02-ui-ux.md](plans/2027-01-02-ui-ux.md) | The interface reviewed: its traps, keys, reading, 79×20, the mouse, settings, the log's summary; the decisions, seven steps |
 | [plans/BACKLOG.md](plans/BACKLOG.md) | What is not done (2026-12-17, after `v0.1.0`), gathered from the plan, this file and the hardware notes; an item built is removed from it |
 | [docs/hardware.md](docs/hardware.md) | What phase 0 found on the device, and what is installed there |
 | [docs/hardware-check.md](docs/hardware-check.md) | The phase 0 checklist, for another device |

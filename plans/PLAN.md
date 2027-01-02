@@ -421,7 +421,9 @@ They do not block the start; until answered, the default holds.
 
 1. **The terminal's size.** The device's default font gives 79 × 20
    cells (`docs/hardware.md`), below the 80 × 24 minimum. A smaller font
-   by default, or a layout that works from 79 × 20?
+   by default, or a layout that works from 79 × 20? *Answered
+   (2027-01-02): the layout works from 79 × 20
+   ([2027-01-02-ui-ux.md](2027-01-02-ui-ux.md)).*
 2. **Which decoders matter most?** *Answered (2026-12-03, section 12):
    the `rtl_433` bridge, then ADS-B, then the rest of 7.1.*
 3. **Sound (listening to AM/FM).** *Answered (2026-12-06, section 12):

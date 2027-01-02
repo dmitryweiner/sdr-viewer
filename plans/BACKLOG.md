@@ -53,9 +53,6 @@ Built: 1 novelty, 2 alerts, 3 recording on an event, 4 the panorama,
 
 ## Open questions (section 13)
 
-- **The terminal's size**: the device's default font gives 79 × 20
-  cells, below the 80 × 24 minimum. A smaller font by default, or a
-  layout that works from 79 × 20?
 - **Running in the background** (a daemon and a TUI client): not in the
   first version, by default. Today reception, the database and alerts
   live only while the interface runs.
