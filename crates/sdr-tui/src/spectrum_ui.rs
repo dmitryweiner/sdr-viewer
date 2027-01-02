@@ -2,6 +2,8 @@
 //! threshold behind them, the waterfall below, two waterfall rows per
 //! character cell.
 
+use std::time::Duration;
+
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
@@ -15,6 +17,8 @@ use sdr_decode::listen::Listen;
 use crate::spectrum::{
     BARS, LINE, SpectrumView, bar_eighths, columns, cursor_column, heat, level, line_cell,
 };
+use crate::style::{DIM, FAINT};
+use crate::ticks;
 
 /// Columns left of the plot for the dB labels: "-100 ".
 pub(crate) const GUTTER: u16 = 5;
@@ -36,9 +40,7 @@ pub(crate) fn draw(
 ) {
     let (Some(latest), Some(range)) = (view.latest(), view.range()) else {
         frame.render_widget(
-            Paragraph::new("Waiting for samples…")
-                .centered()
-                .dark_gray(),
+            Paragraph::new("Waiting for samples…").centered().fg(DIM),
             area,
         );
         return;
@@ -70,6 +72,7 @@ pub(crate) fn draw(
     draw_bars(frame, view, latest, range, cursor, plot(bars));
     draw_axis(frame, view, latest, (cursor, listened), plot(axis));
     draw_waterfall(frame, view, range, plot(waterfall));
+    draw_ages(frame, view, waterfall);
 }
 
 fn draw_header(
@@ -102,7 +105,7 @@ fn draw_header(
         }
     };
     let mut spans = vec![
-        Span::raw(format!("{label} ")).dark_gray(),
+        Span::raw(format!("{label} ")).fg(DIM),
         Span::raw(match cursor {
             Some(_) => format_exact(hz),
             None => format_hz(hz),
@@ -114,7 +117,7 @@ fn draw_header(
     }
     spans.push(Span::raw(format!("  {db:.1} dBFS")));
     if let Some(floor) = floor {
-        spans.push(Span::raw(format!("  {:+.0} dB above floor", db - floor)).dark_gray());
+        spans.push(Span::raw(format!("  {:+.0} dB above floor", db - floor)).fg(DIM));
     }
     if view.magnification() > 1 {
         spans.push(Span::raw(format!("  ×{}", view.magnification())).cyan());
@@ -162,10 +165,10 @@ pub(crate) fn draw_input(frame: &mut Frame, typed: &str, area: Rect) {
         false => " MHz",
     };
     let line = Line::from(vec![
-        Span::raw("frequency ").dark_gray(),
+        Span::raw("frequency ").fg(DIM),
         Span::raw(format!("{typed}▏")).bold(),
         Span::raw(unit),
-        Span::raw(" · Enter tunes · Esc cancels").dark_gray(),
+        Span::raw(" · Enter tunes · Esc cancels").fg(DIM),
     ]);
     frame.render_widget(line, area);
 }
@@ -187,7 +190,7 @@ pub(crate) fn draw_scale(frame: &mut Frame, (bottom, top): (f32, f32), bars: Rec
         (rows / 2, (top + bottom) / 2.0),
         (rows - 1, bottom),
     ] {
-        let label = Line::from(format!("{db:>4.0}")).dark_gray();
+        let label = Line::from(format!("{db:>4.0}")).fg(DIM);
         frame.render_widget(
             label,
             Rect {
@@ -249,15 +252,14 @@ fn draw_bars(
                 cell.set_symbol(BARS[held_fill])
                     .set_style(Style::new().fg(HELD));
             } else if cursor == Some(column) {
-                cell.set_symbol("│")
-                    .set_style(Style::new().fg(Color::DarkGray));
+                cell.set_symbol("│").set_style(Style::new().fg(FAINT));
             }
         }
     }
 }
 
-/// Frequencies of the left edge, the centre and the right edge, the
-/// channel listened to and the cursor's mark.
+/// The round frequencies of the view, the channel listened to and the
+/// cursor's mark.
 pub(crate) fn draw_axis(
     frame: &mut Frame,
     view: &SpectrumView,
@@ -265,13 +267,14 @@ pub(crate) fn draw_axis(
     (cursor, listened): (Option<usize>, Option<Listen>),
     area: Rect,
 ) {
-    let [left, center, right] = [0.0, 0.5, 1.0].map(|at| format_hz(view.hz(latest, at)));
-    frame.render_widget(Line::from(left).dark_gray(), area);
-    frame.render_widget(Line::from(center).dark_gray().centered(), area);
-    frame.render_widget(Line::from(right).dark_gray().right_aligned(), area);
     let width = usize::from(area.width);
-    if let Some((first, last)) = listened.and_then(|listen| columns_of(view, latest, listen, width))
-    {
+    let listened = listened.and_then(|listen| columns_of(view, latest, listen, width));
+    let taken: Vec<(usize, usize)> = (cursor.map(|at| (at, at)).into_iter())
+        .chain(listened)
+        .collect();
+    let ends = (view.hz(latest, 0.0), view.hz(latest, 1.0));
+    draw_frequencies(frame, ends, &taken, area);
+    if let Some((first, last)) = listened {
         for column in first..=last {
             frame.buffer_mut()[(area.x + column as u16, area.y)]
                 .set_symbol("━")
@@ -282,6 +285,51 @@ pub(crate) fn draw_axis(
         let cell = &mut frame.buffer_mut()[(area.x + column as u16, area.y)];
         cell.set_symbol("▲")
             .set_style(Style::new().fg(Color::White));
+    }
+}
+
+/// The round frequencies between `ends`, each name right of the tick at its
+/// place; none over the columns `taken`, which are for other marks.
+pub(crate) fn draw_frequencies(
+    frame: &mut Frame,
+    (low_hz, high_hz): (f64, f64),
+    taken: &[(usize, usize)],
+    area: Rect,
+) {
+    let width = usize::from(area.width);
+    const UNIT: &str = " MHz";
+    let free = width.saturating_sub(UNIT.len());
+    for (at, name) in ticks::frequencies(low_hz, high_hz, width) {
+        let first = cursor_column(at, width);
+        let last = first + name.len();
+        if last >= free || (taken.iter()).any(|&(from, to)| from <= last && first <= to) {
+            continue;
+        }
+        let label = Rect {
+            x: area.x + first as u16,
+            width: name.len() as u16 + 1,
+            ..area
+        };
+        frame.render_widget(Line::from(format!("╵{name}")).fg(DIM), label);
+    }
+    frame.render_widget(Line::from(UNIT).fg(DIM).right_aligned(), area);
+}
+
+/// How long ago the waterfall's rows were, left of it.
+fn draw_ages(frame: &mut Frame, view: &SpectrumView, area: Rect) {
+    let times: Vec<Duration> = (view.frames().step_by(2))
+        .take(usize::from(area.height))
+        .map(|frame| frame.time)
+        .collect();
+    let now = (!times.is_empty()).then(|| (0, "now".to_string()));
+    for (row, age) in now.into_iter().chain(ticks::ages(&times)) {
+        let label = Rect {
+            y: area.y + row as u16,
+            height: 1,
+            width: GUTTER,
+            ..area
+        };
+        frame.render_widget(Line::from(format!("{age:>4}")).fg(DIM), label);
     }
 }
 

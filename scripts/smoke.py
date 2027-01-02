@@ -7,7 +7,7 @@
 #   scripts/smoke.py --size 80x24 --secs 5
 #   scripts/smoke.py --keys '25?' -- capture.cu8 --rate 2.048M
 #   scripts/smoke.py --keys 5 --words -- --demo --db /tmp/e.db | grep -E '^[0-9:.]+$'
-#   scripts/smoke.py --keys $'5\x1b[Br' --words -- --demo --iq-dir /tmp/iq | grep IQ
+#   scripts/smoke.py --keys $'5\x1b[Bw' --words -- --demo --iq-dir /tmp/iq | grep IQ
 #
 # An escape sequence in --keys is one key: $'\x1b[B' is the down arrow.
 # The keys are spread over the whole time; with --pause 0.2 they come that

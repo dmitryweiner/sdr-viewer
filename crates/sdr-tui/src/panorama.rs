@@ -29,8 +29,8 @@ const MIN_BAND_HZ: f64 = 4e6;
 const MAX_BAND_HZ: f64 = 40e6;
 
 /// The lowest and the highest frequency an RTL-SDR's tuner reaches.
-const LOWEST_HZ: f64 = 24e6;
-const HIGHEST_HZ: f64 = 1766e6;
+pub(crate) const LOWEST_HZ: f64 = 24e6;
+pub(crate) const HIGHEST_HZ: f64 = 1766e6;
 
 /// `[` and `]` step through the bands of the table at least this wide:
 /// narrower ones are a part of one piece.
@@ -458,7 +458,7 @@ pub(crate) mod tests {
     #[test]
     fn a_range_is_written_with_its_unit_once() {
         assert_eq!(format_range(430e6, 440e6), "430.000–440.000 MHz");
-        assert_eq!(format_range(900e6, 1.2e9), "900.000 MHz–1.200 GHz");
+        assert_eq!(format_range(900e6, 1.2e9), "900.000–1200.000 MHz");
     }
 
     #[test]

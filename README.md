@@ -123,7 +123,7 @@ The app itself needs nothing more. What it runs when it is there:
 | aircraft (ADS-B) | — | the app's own |
 | distances, with a USB GPS | gpsd | `brew install gpsd`; without a GPS no distances are told |
 
-Use a terminal with 24-bit colour: iTerm2, WezTerm, Ghostty and kitty
+Use a terminal with 24-bit colour, 79 columns by 20 rows or more: iTerm2, WezTerm, Ghostty and kitty
 have it, Apple's Terminal only since macOS 26. `scripts/term-check.sh`
 shows what yours draws. For a long watch keep the Mac awake: `caffeinate
 -i sdr-viewer …`.
@@ -287,33 +287,48 @@ When the receiver does not open, the app says why:
 
 ### Keys everywhere
 
-`1`–`8` switch screens, `Tab` / `Shift+Tab` walk them, `?` shows the open
-screen's keys, `q` quits.
+| Key | What |
+|---|---|
+| `1`–`8`, `Tab` `Shift+Tab` | switch screens, walk them |
+| `l` | listen (see [Listening](#listening)): to the selected channel or event, at the panorama's cursor, elsewhere at the spectrum's; again: silence |
+| `f` | type a frequency in MHz: `433.92` (or `433,92`); another unit by its letter: `144800k`, `1.09G`; one beyond the tuner's 24–1766 MHz is refused. The screen stays, for the new band; on the panorama a range may be typed too (`430-440`), and a frequency ends the sweep |
+| `g` `G` `A` | the receiver's gain: up, down a step of the tuner, automatic |
+| `?` | the open screen's keys |
+| `Esc` | put away the help, the cursor or the selection; say no to a question. It never quits |
+| `q` | quit |
+
+The letters work in a Russian and a Hebrew keyboard layout too, by the
+place of the key.
+
+What went wrong, what was done and what the app asks before it erases
+stand whole above the status line, over the screen's last rows, until the
+next key.
 
 ### The status line
 
-The status line at the bottom names the source and the rate samples
-arrive at. Beside it, only when there is something to tell: `clip 2.4%` —
+The status line at the bottom names the source, its frequency and the rate
+samples arrive at — yellow, with the rate they should, when that is over 5%
+less: samples are lost, or the machine is too slow. Beside it, only when there is something to tell: `clip 2.4%` —
 the share of samples at full scale, the receiver is overloaded (yellow
 from 0.1%, red from 1%: lower the gain with `G`); `lost 0.05 s` — samples
 the receiver delivered and the app did not take in time, since the start.
+In a narrow terminal the rate goes first; an error, `clip` and `lost` stay.
 
 ## Screens
 
 ### 1 Spectrum
 
 The spectrum of the band received, with its max hold, over the waterfall.
+Under the spectrum are the round frequencies, each right of its tick; left
+of the waterfall, how long ago its rows were.
 
 | Key | What |
 |---|---|
 | `←` `→` | move a frequency cursor (`Shift` — faster, `Esc` puts it away); from the edge it goes on: zoomed in, in the next part of the band, and from the band's own edge in the band beside, on the same frequency |
 | `Enter` | tune to the cursor |
 | `d` | `rtl_433` hears around the cursor (see [Decoders](#8-decoders)) |
-| `f` | type a frequency in MHz: `433.92`; another unit by its letter: `144800k`, `1.09G` |
 | `[` `]` | tune down, up by half of what is visible |
 | `+` `-` | zoom in, out (up to ×16) around the cursor |
-| `g` `G` `a` | gain up, down a step of the tuner; automatic |
-| `l` | listen at the cursor (see [Listening](#listening)); again: silence |
 | `M` | the sound's modulation: chosen by itself (auto), NFM, AM, WFM, USB, LSB, CW |
 | `,` `.` | tune the sound by 50 Hz down, up, the cursor with it: its frequency over the spectrum is told to 10 Hz |
 | `Space` | pause |
@@ -377,7 +392,7 @@ they tell by RDS once it is received (it takes `redsea`, see
 | `l` | listen to the selected channel: the spectrum opens with the cursor on it (see [Listening](#listening)); on the channel listened to, silence |
 | `a` | every channel of the band, or only those to listen to again |
 | `n` | only the channels with something new (`✦`), whatever they carry, or not |
-| `Enter` | tune to the selected channel and show the spectrum |
+| `Enter` | show the selected channel on the spectrum, the cursor on it. The receiver is retuned only when its band does not hold the channel, and then beside it: on the band's very centre is the receiver's own spike |
 | `d` | `rtl_433` hears around the selected channel (see [Decoders](#8-decoders)) |
 | `!` | an alert on the selected channel; again, none (see [Alerts](#alerts)) |
 | `R` `R` | its alert records (it asks once); `R` once, it records no more |
@@ -391,8 +406,8 @@ signal is told what it carries, so the harmonics are among what is not
 shown; a fixed lower gain (`--gain 10`) helps.
 
 The receiver's own spike — a few bins wide, exactly on the centre
-frequency — is not counted: it is not on the air, and after `Enter` it
-would sit on the very channel tuned to. A real carrier that narrow,
+frequency — is not counted: it is not on the air, and would sit on a
+channel tuned to exactly. A real carrier that narrow,
 exactly on the centre, is not counted either while it is there: tune a
 little aside to watch it.
 
@@ -414,7 +429,7 @@ signal that came again after that time, and then the other periods found
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a channel (`Esc` lets go) |
 | `+` `-` | shorter, longer delays: up to 1 s, 10 s, 60 s, 10 min |
-| `Enter` | tune to the selected channel and show the spectrum |
+| `Enter` | show the selected channel on the spectrum, as on the strip |
 
 The envelope is made of the detector's events, so it is on or off in
 10 ms steps, and is six times as long as the longest delay shown: delays
@@ -462,8 +477,8 @@ still hears 433.92):
 | `+` `-` | raise, lower the level above the noise below which events are hidden (10 dB at the start); hidden events are kept |
 | `s` | sort by time, level, duration, frequency |
 | `n` | only the new events (`✦`, see [What is new](#what-is-new)), or all again |
-| `Enter` | tune to the selected event and show the spectrum |
-| `r` | save the selected event's IQ samples |
+| `Enter` | show the selected event's frequency on the spectrum, as on the strip |
+| `w` | write the selected event's IQ samples to a file |
 | `!` | an alert on the selected event's band; again, none (see [Alerts](#alerts)) |
 | `X` `X` | erase the log (it asks once): every ended event, those of earlier runs too, and with a database from the database as well; the events on now stay |
 
@@ -574,11 +589,11 @@ retuned. Only this run is kept, in memory.
 
 | Key | What |
 |---|---|
-| `s` | sweep the range; again, stop and listen where the receiver was before |
-| `f` | type a range: `430-440` in MHz, or with units (`430M-440M`, `1.2G-1.3G`) |
+| `Space` | sweep the range; again, stop and listen where the receiver was before |
+| `f` | a range too: `430-440` in MHz, or with units (`430M-440M`, `1.2G-1.3G`) |
 | `[` `]` | the band of the table before, after — those at least 1 MHz wide, as far as the tuner reaches — and after the highest the tuner's whole 24–1766 MHz |
 | `←` `→` | move the cursor (`Shift`: faster; `Esc` puts it away) |
-| `Enter` | listen at the cursor: the sweep stops, the spectrum shows it |
+| `Enter` | the sweep stops, the spectrum shows the cursor's frequency |
 | `m` | start the picture afresh |
 
 ```sh
@@ -606,7 +621,7 @@ runs whenever the app receives, unless `--no-rtl433`, and needs
 `rtl_433` installed (see [Install](#install); the screen says how when it is
 missing). While the panorama sweeps it hears nothing, like the detector.
 
-One row a device, its model and id: a tick for each message on the wall
+One row a device, by its id — for what `rtl_433` reads, its model too: a tick for each message on the wall
 clock's axis, now at the right, how long ago it was last heard, how many
 messages in the last day and what its last one said, short (`23.4°C
 61% batt ok`). A transmitter's copies of one transmission — a remote
@@ -867,8 +882,9 @@ map has something to show without a receiver.
 
 `l` listens at the cursor — in the middle of the view when there is
 none — to the headphones or the speaker; the sound follows the cursor,
-and after a retune (`Enter`, `[` `]`, `f`, and `Enter` on the other
-screens) it is where the cursor goes, the middle. `l` again is silence.
+and after a retune (`Enter`, `[` `]`, `f`) it is where the cursor goes, the
+middle; after `Enter` on another screen, on the signal shown. `l` again is
+silence, on every screen.
 The channel listened to is marked under the spectrum (`━▲━`) and named
 on the status line of every screen: `♪ NFM 433.92000 MHz`.
 
@@ -968,7 +984,7 @@ for a narrow one (a 200 kHz recording a second against 4.8 MB) — from a second
 samples held in memory, see [Saving an event's samples](#saving-an-events-samples)) to a second
 after it ends. The next alert of the same rule in that band while it
 runs goes into the same recording. The recordings go to `alerts/` in the
-directory where `r` saves (`--iq-dir`), as SigMF pairs of `ci16_le`
+directory where `w` saves (`--iq-dir`), as SigMF pairs of `ci16_le`
 samples, each alert marked with the event as it was when its rule was
 met; when one is done the status line says so. Once they take
 `record_limit_mb` together (counting those already there), no new one is
@@ -1042,7 +1058,7 @@ first did not hear.
 
 The app holds the last 30 s of samples in memory (`--iq-buffer SECS`;
 2 bytes a sample, 144 MB at 2.4 MS/s; `0` holds none), so an event can be
-saved after it was seen: `r` on a selected row of the log writes its
+saved after it was seen: `w` on a selected row of the log writes its
 samples, with 50 ms before and after, as a [SigMF](https://sigmf.org) pair
 of files into `sdr-viewer/iq` under `$XDG_DATA_HOME` or `~/.local/share`
 — on Windows `%LOCALAPPDATA%` — (`--iq-dir DIR` elsewhere):

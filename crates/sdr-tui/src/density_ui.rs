@@ -15,6 +15,7 @@ use sdr_detect::DensityMap;
 use crate::density::{brightness, busy, pixels};
 use crate::spectrum::{SpectrumView, cursor_column, heat};
 use crate::spectrum_ui::{BAND, GUTTER, draw_axis, draw_band, draw_input, draw_scale, other_band};
+use crate::style::{DIM, FAINT};
 
 /// The band, the zoom, the cursor and the scale are the spectrum
 /// screen's: the two show the same piece of the air.
@@ -30,9 +31,7 @@ pub(crate) fn draw(
     let map = map.filter(|map| latest.is_some_and(|(frame, _)| frame.power_db.len() == map.bins));
     let (Some((latest, range)), Some(map)) = (latest, map) else {
         frame.render_widget(
-            Paragraph::new("Waiting for samples…")
-                .centered()
-                .dark_gray(),
+            Paragraph::new("Waiting for samples…").centered().fg(DIM),
             area,
         );
         return;
@@ -75,7 +74,7 @@ fn draw_header(
     let mut spans = Vec::new();
     if let Some((column, at)) = cursor.zip(view.cursor) {
         let hz = view.hz(latest, at);
-        spans.push(Span::raw("cursor ").dark_gray());
+        spans.push(Span::raw("cursor ").fg(DIM));
         spans.push(Span::raw(format_exact(hz)).bold());
         if let Some(band) = other_band(view, latest, hz) {
             spans.push(Span::raw(format!("  {band}")).fg(BAND));
@@ -89,13 +88,13 @@ fn draw_header(
                 .min(bins.end);
             let share = busy(map, start..end, &threshold[start..end]);
             spans.push(Span::raw(format!("  busy {}", percent(share))));
-            spans.push(Span::raw(" of the time  ").dark_gray());
+            spans.push(Span::raw(" of the time  ").fg(DIM));
         } else {
             spans.push(Span::raw("  "));
         }
     }
     let half_life = map.config.half_life.as_secs_f64();
-    spans.push(Span::raw(format!("half-life {half_life:.0} s")).dark_gray());
+    spans.push(Span::raw(format!("half-life {half_life:.0} s")).fg(DIM));
     if view.magnification() > 1 {
         spans.push(Span::raw(format!("  ×{}", view.magnification())).cyan());
     }
@@ -138,8 +137,7 @@ fn draw_map(
             let cell = &mut buffer[(area.x + column as u16, area.y + y as u16)];
             match (color(column, upper_row), color(column, upper_row - 1)) {
                 (None, None) if cursor == Some(column) => {
-                    cell.set_symbol("│")
-                        .set_style(Style::new().fg(Color::DarkGray));
+                    cell.set_symbol("│").set_style(Style::new().fg(FAINT));
                 }
                 (None, None) => {}
                 (Some(upper), lower) => {

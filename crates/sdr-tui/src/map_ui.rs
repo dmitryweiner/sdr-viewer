@@ -17,6 +17,7 @@ use sdr_map::{View, world};
 use crate::gps::format_metres;
 use crate::lines::Lines;
 use crate::map::{Kind, MapView, Marker, scale_m};
+use crate::style::DIM;
 
 const SEA: Color = Color::Rgb(12, 24, 44);
 const LAND: Color = Color::Rgb(44, 52, 42);
@@ -68,7 +69,7 @@ pub(crate) fn draw(
         let text = Paragraph::new(text)
             .centered()
             .wrap(Wrap { trim: true })
-            .dark_gray();
+            .fg(DIM);
         frame.render_widget(text, area);
         return;
     };
@@ -235,7 +236,7 @@ fn room_for(
 /// dark when its position is old.
 fn color_at(marker: &Marker, altitude_m: Option<f64>) -> Color {
     match altitude_m.filter(|_| marker.kind.flies()) {
-        _ if !marker.fresh => Color::DarkGray,
+        _ if !marker.fresh => DIM,
         Some(metres) => altitude_color(metres),
         None => look(marker.kind).1,
     }

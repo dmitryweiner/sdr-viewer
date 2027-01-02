@@ -20,10 +20,11 @@ use crate::decoders::{self, DecodersView};
 use crate::fragment::{Fragment, Picture};
 use crate::gps::{GpsView, format_span};
 use crate::kind::{Answer, Question};
+use crate::layout::latin;
 use crate::log::LogView;
 use crate::map::MapView;
 use crate::mesh::{Link, MeshView};
-use crate::panorama::{PanoramaView, parse_range, step_range};
+use crate::panorama::{HIGHEST_HZ, LOWEST_HZ, PanoramaView, parse_range, step_range};
 use crate::period::{DELAYS, USUAL};
 use crate::spectrum::SpectrumView;
 use crate::stops;
@@ -282,6 +283,16 @@ const FINE_STEP_HZ: f64 = 50.0;
 /// Rows a page key moves the log's selection.
 const LOG_PAGE: isize = 10;
 
+/// What the panorama says to a key that wants its cursor.
+const NO_CURSOR: &str = "put the cursor where to listen first: ← →";
+
+/// What the keys of the receiver say in a run without one.
+const NO_RECEIVER: &str = "no receiver in this run";
+
+/// How near the edge of the band, as a share of it, `Enter` still shows a
+/// signal without a retune: nearer, the receiver's filter takes it away.
+const EDGE: f64 = 0.02;
+
 /// What `n` says without the database: what is new is told by what it
 /// kept as usual (the reader judges only with it).
 const NOT_JUDGED: &str = "nothing is judged new without the event database (--db)";
@@ -378,9 +389,17 @@ impl App {
         self.panorama.set_sweeping(range.is_some());
     }
 
-    pub fn on_key(&mut self, key: KeyEvent) {
+    /// Whether a key was asked for again, to do what is not to be undone.
+    pub fn asking(&self) -> bool {
+        self.armed.is_some()
+    }
+
+    pub fn on_key(&mut self, mut key: KeyEvent) {
         if key.kind == KeyEventKind::Release {
             return;
+        }
+        if let KeyCode::Char(typed) = key.code {
+            key.code = KeyCode::Char(latin(typed));
         }
         let watched = self.screen == Screen::Density;
         self.handle_key(key);
@@ -593,6 +612,10 @@ impl App {
             }
             return;
         }
+        if armed.is_some() && key.code == KeyCode::Esc {
+            // No, and nothing else.
+            return;
+        }
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             self.quit = true;
             return;
@@ -603,35 +626,21 @@ impl App {
         }
         match key.code {
             KeyCode::Char('q') => self.quit = true,
-            KeyCode::Esc if self.help => self.help = false,
-            KeyCode::Esc if self.screen == Screen::Log && self.log.selected().is_some() => {
-                self.log.release();
-            }
-            KeyCode::Esc
-                if matches!(self.screen, Screen::Channels | Screen::Periodicity)
-                    && self.channels.selected().is_some() =>
-            {
-                self.channels.release();
-            }
-            KeyCode::Esc if self.screen == Screen::Mesh && self.mesh.selected().is_some() => {
-                self.mesh.release();
-            }
-            KeyCode::Esc
-                if self.screen == Screen::Decoders && self.decoders.selected().is_some() =>
-            {
-                self.decoders.release();
-            }
-            KeyCode::Esc if self.screen == Screen::Panorama && self.panorama.cursor().is_some() => {
-                self.panorama.release_cursor();
-            }
-            KeyCode::Esc if self.spectrum.cursor.is_some() => self.spectrum.cursor = None,
-            KeyCode::Esc => self.quit = true,
+            KeyCode::Esc => self.put_away(),
             KeyCode::Char('?') => self.help = !self.help,
             KeyCode::Tab => self.step_screen(1),
             KeyCode::BackTab => self.step_screen(Screen::ALL.len() - 1),
             KeyCode::Char(c @ '1'..='8') => {
                 self.screen = Screen::ALL[usize::from(c as u8 - b'1')];
             }
+            KeyCode::Char('l' | 'g' | 'G' | 'A' | 'f') if self.status.state == SourceState::Off => {
+                self.notice = Some(NO_RECEIVER.into());
+            }
+            KeyCode::Char('l') => self.on_listen_key(),
+            KeyCode::Char('g') => self.commands.push(Command::Gain(GainChange::Step(1))),
+            KeyCode::Char('G') => self.commands.push(Command::Gain(GainChange::Step(-1))),
+            KeyCode::Char('A') => self.commands.push(Command::Gain(GainChange::Auto)),
+            KeyCode::Char('f') => self.input = Some(String::new()),
             _ if self.screen == Screen::Spectrum => self.on_spectrum_key(key),
             _ if self.screen == Screen::Channels => self.on_channels_key(key),
             _ if self.screen == Screen::Periodicity => self.on_period_key(key),
@@ -641,6 +650,23 @@ impl App {
             _ if self.screen == Screen::Panorama => self.on_panorama_key(key),
             _ if self.screen == Screen::Decoders => self.on_decoders_key(key),
             _ => {}
+        }
+    }
+
+    /// `Esc`: the help, or else what is selected on the screen open. It
+    /// never quits: `q` does.
+    fn put_away(&mut self) {
+        if self.help {
+            self.help = false;
+            return;
+        }
+        match self.screen {
+            Screen::Spectrum | Screen::Density => self.spectrum.cursor = None,
+            Screen::Channels | Screen::Periodicity => self.channels.release(),
+            Screen::Log => self.log.release(),
+            Screen::Mesh => self.mesh.release(),
+            Screen::Panorama => self.panorama.release_cursor(),
+            Screen::Decoders => self.decoders.release(),
         }
     }
 
@@ -758,22 +784,19 @@ impl App {
             KeyCode::Left => self.panorama.move_cursor(-step),
             KeyCode::Right => self.panorama.move_cursor(step),
             // The reader says when it has begun or stopped.
-            KeyCode::Char('s') => {
+            KeyCode::Char(' ') => {
                 let range = self.panorama.range();
                 let sweep = (!self.panorama.sweeping()).then_some(range);
                 self.commands.push(Command::Sweep(sweep));
             }
             KeyCode::Char('m') => self.panorama.clear(),
-            KeyCode::Char('f') => self.input = Some(String::new()),
             KeyCode::Char('[') => self.set_panorama_range(step_range(self.panorama.range(), -1)),
             KeyCode::Char(']') => self.set_panorama_range(step_range(self.panorama.range(), 1)),
             KeyCode::Enter => match self.panorama.cursor() {
                 Some(at) => {
-                    let center_hz = self.panorama.hz(at);
-                    self.tune(center_hz);
-                    self.screen = Screen::Spectrum;
+                    self.show(self.panorama.hz(at));
                 }
-                None => self.notice = Some("put the cursor where to listen first: ← →".into()),
+                None => self.notice = Some(NO_CURSOR.into()),
             },
             _ => {}
         }
@@ -809,10 +832,9 @@ impl App {
         true
     }
 
-    fn tune_to_selected_channel(&mut self) {
+    fn show_selected_channel(&mut self) {
         if let Some(center_hz) = self.channels.selected().map(|channel| channel.center_hz) {
-            self.tune(center_hz);
-            self.screen = Screen::Spectrum;
+            self.show(center_hz);
         }
     }
 
@@ -825,7 +847,7 @@ impl App {
             KeyCode::Char('-') => {
                 self.delays = Some((self.delay_scale() + 1).min(DELAYS.len() - 1));
             }
-            KeyCode::Enter => self.tune_to_selected_channel(),
+            KeyCode::Enter => self.show_selected_channel(),
             _ => {}
         }
     }
@@ -866,8 +888,7 @@ impl App {
                     ));
                 }
             },
-            KeyCode::Enter => self.tune_to_selected_channel(),
-            KeyCode::Char('l') => self.listen_to_selected_channel(),
+            KeyCode::Enter => self.show_selected_channel(),
             KeyCode::Char('!') => self.alert_on_selected(false),
             KeyCode::Char('R') => self.record_on_selected_channel(false),
             KeyCode::Char('d') => {
@@ -1072,7 +1093,7 @@ impl App {
                 Some(_) => self.log.toggle_only_new(),
                 None => self.notice = Some(NOT_JUDGED.into()),
             },
-            KeyCode::Char('r') => self.save_selected(),
+            KeyCode::Char('w') => self.save_selected(),
             // The event's band as a channel made for it would have it.
             KeyCode::Char('!') => self.alert_on_selected(false),
             // Not to be undone: asked twice.
@@ -1091,8 +1112,7 @@ impl App {
             },
             KeyCode::Enter => {
                 if let Some(center_hz) = self.log.selected_event().map(|event| event.center_hz()) {
-                    self.tune(center_hz);
-                    self.screen = Screen::Spectrum;
+                    self.show(center_hz);
                 }
             }
             _ => {}
@@ -1166,7 +1186,6 @@ impl App {
         match key.code {
             KeyCode::Left => self.step_cursor(-step),
             KeyCode::Right => self.step_cursor(step),
-            KeyCode::Char('l') => self.toggle_listening(),
             KeyCode::Char('M') => self.step_mode(),
             KeyCode::Char(',') => self.tune_finely(-FINE_STEP_HZ),
             KeyCode::Char('.') => self.tune_finely(FINE_STEP_HZ),
@@ -1174,10 +1193,6 @@ impl App {
             KeyCode::Char('m') => self.spectrum.reset_max_hold(),
             KeyCode::Char('+' | '=') => self.spectrum.zoom_in(),
             KeyCode::Char('-') => self.spectrum.zoom_out(),
-            KeyCode::Char('f') => self.input = Some(String::new()),
-            KeyCode::Char('g') => self.commands.push(Command::Gain(GainChange::Step(1))),
-            KeyCode::Char('G') => self.commands.push(Command::Gain(GainChange::Step(-1))),
-            KeyCode::Char('a') => self.commands.push(Command::Gain(GainChange::Auto)),
             KeyCode::Char('[') => self.tune_by_view(-0.5),
             KeyCode::Char(']') => self.tune_by_view(0.5),
             KeyCode::Enter => self.tune_to_cursor(),
@@ -1193,34 +1208,61 @@ impl App {
     /// Typing a frequency: digits, a point and, for another unit than
     /// megahertz, a k/M/G suffix.
     fn on_input_key(&mut self, key: KeyEvent) {
-        // On the panorama a range is typed, elsewhere a frequency.
+        // On the panorama a range may be typed too.
         let range = self.screen == Screen::Panorama;
         let Some(typed) = &mut self.input else { return };
         match key.code {
             KeyCode::Char(c) if c.is_ascii_digit() || ".kKmMgG".contains(c) => typed.push(c),
+            KeyCode::Char(',') => typed.push('.'),
             KeyCode::Char('-') if range => typed.push('-'),
             KeyCode::Backspace => {
                 typed.pop();
             }
             KeyCode::Esc => self.input = None,
-            KeyCode::Enter if range => {
+            KeyCode::Enter if range && typed.contains('-') => {
                 let typed = self.input.take().unwrap_or_default();
                 match parse_range(&typed) {
-                    Some(range) => self.set_panorama_range(range),
-                    None if typed.is_empty() => {}
+                    Some((low_hz, high_hz)) => {
+                        if self.within_reach(low_hz) && self.within_reach(high_hz) {
+                            self.set_panorama_range((low_hz, high_hz));
+                        }
+                    }
                     None => self.notice = Some(format!("not a range: {typed} (try 430-440)")),
                 }
             }
             KeyCode::Enter => {
                 let typed = self.input.take().unwrap_or_default();
                 match parse_mhz(&typed) {
-                    Some(hz) => self.tune(hz),
+                    Some(hz) => {
+                        if self.within_reach(hz) {
+                            self.tune(hz);
+                            if range {
+                                // The sweep ends there.
+                                self.screen = Screen::Spectrum;
+                            }
+                        }
+                    }
                     None if typed.is_empty() => {}
                     None => self.notice = Some(format!("not a frequency: {typed}")),
                 }
             }
             _ => {}
         }
+    }
+
+    /// Whether a receiver's tuner reaches the frequency typed; says so when
+    /// it does not, in megahertz, as what was typed was read.
+    fn within_reach(&mut self, hz: f64) -> bool {
+        let reached = (LOWEST_HZ..=HIGHEST_HZ).contains(&hz);
+        if !reached {
+            self.notice = Some(format!(
+                "{:.3} MHz is beyond the receiver's {:.0}–{:.0} MHz: type megahertz, as 433.92",
+                hz / 1e6,
+                LOWEST_HZ / 1e6,
+                HIGHEST_HZ / 1e6
+            ));
+        }
+        reached
     }
 
     /// The panorama's range: a sweep going on goes on over the new one at
@@ -1238,6 +1280,41 @@ impl App {
         self.spectrum.recenter();
         // The sound goes where the cursor does: to the middle.
         self.listen_at(center_hz);
+    }
+
+    /// `l` on the screen open: silence, or what is chosen there — the
+    /// selected channel or event, the panorama's cursor —, elsewhere at the
+    /// spectrum's cursor.
+    fn on_listen_key(&mut self) {
+        let listening = self.listening.is_some();
+        match self.screen {
+            Screen::Channels | Screen::Periodicity
+                if !listening || self.channels.selected().is_some() =>
+            {
+                self.listen_to_selected_channel();
+            }
+            Screen::Log if self.log.selected_event().is_some() => self.listen_to_selected_event(),
+            Screen::Panorama if !listening => match self.panorama.cursor() {
+                Some(at) => self.listen_on_spectrum(self.panorama.hz(at), None),
+                None => self.notice = Some(NO_CURSOR.into()),
+            },
+            _ => self.toggle_listening(),
+        }
+    }
+
+    /// `l` in the log: the selected event's frequency on the spectrum, and
+    /// its sound; on the one listened to, silence.
+    fn listen_to_selected_event(&mut self) {
+        let Some(event) = self.log.selected_event() else {
+            return;
+        };
+        let hz = event.center_hz();
+        let same = |listening: &Listening| (event.low_hz..=event.high_hz).contains(&listening.hz);
+        if self.listening.as_ref().is_some_and(same) {
+            self.toggle_listening();
+        } else {
+            self.listen_on_spectrum(hz, None);
+        }
     }
 
     /// `l`: listen at the cursor — in the middle of the view when there
@@ -1265,8 +1342,7 @@ impl App {
 
     /// `l` on the strip: the spectrum, its cursor on the selected channel,
     /// and its sound, in the mode it was told to be heard in; on the channel
-    /// listened to, silence. The receiver is retuned only when its band does
-    /// not hold the channel whole.
+    /// listened to, silence.
     fn listen_to_selected_channel(&mut self) {
         let Some(index) = self.channels.selected_index() else {
             self.notice = Some("select a channel first: ↑ ↓".into());
@@ -1280,36 +1356,68 @@ impl App {
             self.commands.push(Command::Listen(None));
             return;
         }
+        let hz = (self.channels.heard_hz(index)).unwrap_or(list[index].center_hz);
+        self.listen_on_spectrum(hz, self.channels.heard_mode(index));
+    }
+
+    /// Listens at `hz`, in the mode `told` of the signal there if it was,
+    /// and shows it on the spectrum.
+    fn listen_on_spectrum(&mut self, hz: f64, told: Option<Mode>) {
         let listening = Listening {
-            hz: (self.channels.heard_hz(index)).unwrap_or(list[index].center_hz),
+            hz,
             chosen: None,
-            told: self.channels.heard_mode(index),
+            told,
         };
         let listen = listening.listen();
+        self.go_to(hz, |center_hz, rate| listen.heard_in(center_hz, rate));
+        self.listening = Some(listening);
+        self.commands.push(Command::Listen(Some(listen)));
+    }
+
+    /// `Enter` on a row, or on the panorama: the spectrum with the cursor
+    /// on `hz`, and the sound there, when something is listened to.
+    fn show(&mut self, hz: f64) {
+        let heard = self.listening.map(|listening| {
+            let there = Listening {
+                hz,
+                told: None,
+                ..listening
+            };
+            there.listen()
+        });
+        self.go_to(hz, |center_hz, rate| {
+            let half = f64::from(rate) * (0.5 - EDGE);
+            (hz - center_hz).abs() <= half
+                && heard.is_none_or(|listen| listen.heard_in(center_hz, rate))
+        });
+        self.listen_at(hz);
+    }
+
+    /// The spectrum, its cursor on `hz`. The receiver is retuned only when
+    /// its band does not hold what is there.
+    fn go_to(&mut self, hz: f64, holds: impl Fn(f64, u32) -> bool) {
         if self.panorama.sweeping() {
-            // Back to the band the strip is of.
+            // Back to the band received before.
             self.commands.push(Command::Sweep(None));
         }
         let (mut center_hz, rate) = (self.source.center_hz, self.source.sample_rate);
-        if !listen.heard_in(center_hz, rate) {
-            // Not onto the channel: the receiver's spike is there.
+        if !holds(center_hz, rate) {
+            // Not onto the signal: the receiver's spike is there.
             let aside = f64::from(rate) / 4.0;
-            center_hz = match listen.hz > center_hz {
-                true => listen.hz - aside,
-                false => listen.hz + aside,
+            center_hz = match hz > center_hz {
+                true => hz - aside,
+                false => hz + aside,
             };
             self.commands.push(Command::Tune(center_hz));
         }
-        self.listening = Some(listening);
-        self.commands.push(Command::Listen(Some(listen)));
         self.screen = Screen::Spectrum;
         self.entering = None;
         if (self.spectrum.latest()).is_some_and(|latest| latest.center_hz == center_hz) {
-            self.spectrum.show(listen.hz);
+            self.spectrum.show(hz);
         } else {
             self.entering = Some(Entering {
                 center_hz,
-                cursor: Entry::At(listen.hz),
+                cursor: Entry::At(hz),
             });
         }
     }
@@ -1692,8 +1800,8 @@ mod tests {
         assert!(app.channels.selected().is_none() && !app.quit);
         press(&mut app, KeyCode::Home);
         press(&mut app, KeyCode::Enter);
-        let center = app.channels.selected().unwrap().center_hz;
-        assert_eq!(app.commands, [Command::Tune(center)]);
+        // In the band already: shown there, not tuned to.
+        assert!(app.commands.is_empty());
         assert_eq!(app.screen, Screen::Spectrum);
     }
 
@@ -1786,14 +1894,14 @@ mod tests {
         assert_eq!(app.spectrum.magnification(), 1);
         press(&mut app, KeyCode::Down);
         assert_eq!(app.delay_scale(), 2);
-        // Enter tunes to the channel; Esc lets it go before it quits.
+        // Enter shows the channel; Esc lets it go.
         press(&mut app, KeyCode::Char('3'));
         press(&mut app, KeyCode::Esc);
         assert!(app.channels.selected().is_none() && !app.quit);
         press(&mut app, KeyCode::Home);
         press(&mut app, KeyCode::Enter);
-        let center = app.channels.selected().unwrap().center_hz;
-        assert_eq!(app.commands, [Command::Tune(center)]);
+        // In the band already: shown there, not tuned to.
+        assert!(app.commands.is_empty());
         assert_eq!(app.screen, Screen::Spectrum);
     }
 
@@ -2116,17 +2224,17 @@ mod tests {
     }
 
     #[test]
-    fn s_on_the_panorama_sweeps_its_range_and_again_stops_it() {
+    fn space_on_the_panorama_sweeps_its_range_and_again_stops_it() {
         let mut app = app();
         press(&mut app, KeyCode::Char('7'));
-        press(&mut app, KeyCode::Char('s'));
+        press(&mut app, KeyCode::Char(' '));
         assert_eq!(app.commands, [Command::Sweep(Some((430e6, 440e6)))]);
         // Sweeping is what the reader says.
         assert!(!app.panorama.sweeping());
         app.on_sweep(Some((430e6, 440e6)));
         assert!(app.panorama.sweeping());
         app.commands.clear();
-        press(&mut app, KeyCode::Char('s'));
+        press(&mut app, KeyCode::Char(' '));
         assert_eq!(app.commands, [Command::Sweep(None)]);
         app.on_sweep(None);
         assert!(!app.panorama.sweeping());
@@ -2158,15 +2266,29 @@ mod tests {
         assert_eq!(app.commands, [Command::Sweep(Some((430e6, 440e6)))]);
         // What is not a range is said so.
         press(&mut app, KeyCode::Char('f'));
-        press(&mut app, KeyCode::Char('4'));
+        type_keys(&mut app, "440-430");
         press(&mut app, KeyCode::Enter);
-        assert_eq!(app.notice.as_deref(), Some("not a range: 4 (try 430-440)"));
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("not a range: 440-430 (try 430-440)")
+        );
         assert_eq!(app.panorama.range(), (430e6, 440e6));
         // A frequency on the spectrum takes no dash.
         press(&mut app, KeyCode::Char('1'));
         press(&mut app, KeyCode::Char('f'));
         press(&mut app, KeyCode::Char('-'));
         assert_eq!(app.input.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn a_frequency_typed_on_the_panorama_ends_the_sweep_there() {
+        let mut app = app();
+        press(&mut app, KeyCode::Char('7'));
+        app.on_sweep(Some((430e6, 440e6)));
+        type_keys(&mut app, "f162");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.commands, [Command::Tune(162e6)]);
+        assert_eq!(app.screen, Screen::Spectrum);
     }
 
     #[test]
@@ -2198,9 +2320,10 @@ mod tests {
         press(&mut app, KeyCode::Right);
         app.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
         press(&mut app, KeyCode::Enter);
-        assert_eq!(app.commands, [Command::Tune(434.5e6)]);
+        // In the receiver's band: nothing to tune.
+        assert!(app.commands.is_empty());
         assert_eq!(app.screen, Screen::Spectrum);
-        // Esc puts the cursor away before it quits.
+        // Esc puts the cursor away.
         press(&mut app, KeyCode::Char('7'));
         press(&mut app, KeyCode::Esc);
         assert_eq!(app.panorama.cursor(), None);
@@ -2219,14 +2342,13 @@ mod tests {
     }
 
     #[test]
-    fn escape_on_the_log_lets_the_list_go_before_it_quits() {
+    fn escape_on_the_log_lets_the_list_go_and_never_quits() {
         let mut app = app_on_the_log();
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Esc);
         assert_eq!(app.log.selected(), None);
-        assert!(!app.quit);
         press(&mut app, KeyCode::Esc);
-        assert!(app.quit);
+        assert!(!app.quit);
     }
 
     #[test]
@@ -2239,12 +2361,16 @@ mod tests {
         press(&mut app, KeyCode::Down);
         app.commands.clear();
         press(&mut app, KeyCode::Enter);
-        assert_eq!(app.commands, [Command::Tune(433.1e6)]);
+        assert!(app.commands.is_empty(), "in the band already");
         assert_eq!(app.screen, Screen::Spectrum);
+        app.on_frame(frame(), Levels::default());
+        let cursor = app.spectrum.cursor.expect("a cursor");
+        let at = (433.1e6 - 433.92e6) / 2.4e6 + 0.5;
+        assert!((cursor - at).abs() < 1e-6, "{cursor}");
     }
 
     #[test]
-    fn r_on_a_log_row_asks_for_the_events_samples() {
+    fn w_on_a_log_row_asks_for_the_events_samples() {
         use crate::log::tests::{event, noon};
         let mut app = app();
         app.screen = Screen::Log;
@@ -2256,20 +2382,20 @@ mod tests {
         let hour = std::time::Duration::from_secs(3600);
         app.log
             .load_history([(noon() - hour, event(50, 10, 700.0, 40.0))]);
-        press(&mut app, KeyCode::Char('r'));
+        press(&mut app, KeyCode::Char('w'));
         assert!(app.commands.is_empty());
         assert_eq!(app.notice.as_deref(), Some("select an event first: ↑ ↓"));
         press(&mut app, KeyCode::Down);
         assert_eq!(app.notice, None);
         app.commands.clear();
-        press(&mut app, KeyCode::Char('r'));
+        press(&mut app, KeyCode::Char('w'));
         assert_eq!(app.commands, [Command::SaveIq(event(300, 400, 50.0, 30.0))]);
         // The list stays held, for the next one.
         assert_eq!(app.log.selected(), Some(0));
         // What the database remembers of an earlier run has no samples.
         app.commands.clear();
         press(&mut app, KeyCode::End);
-        press(&mut app, KeyCode::Char('r'));
+        press(&mut app, KeyCode::Char('w'));
         assert!(app.commands.is_empty());
         assert_eq!(
             app.notice.as_deref(),
@@ -2663,6 +2789,8 @@ mod tests {
         press(&mut app, KeyCode::Esc);
         assert!(!app.help && !app.quit);
         press(&mut app, KeyCode::Esc);
+        assert!(!app.quit);
+        press(&mut app, KeyCode::Char('q'));
         assert!(app.quit);
     }
 
@@ -2679,7 +2807,7 @@ mod tests {
         assert!(app.spectrum.paused);
         press(&mut app, KeyCode::Char(' '));
         assert!(!app.spectrum.paused);
-        // Escape puts the cursor away before it quits.
+        // Escape puts the cursor away.
         press(&mut app, KeyCode::Esc);
         assert_eq!(app.spectrum.cursor, None);
         assert!(!app.quit);
@@ -3001,7 +3129,7 @@ mod tests {
         // tune asked for, not from where the band still is.
         press(&mut app, KeyCode::Char(']'));
         assert_eq!(tunes(&app), [434.22e6, 1090e6]);
-        assert_eq!(app.done.as_deref(), Some("ADS-B at 1.090 GHz"));
+        assert_eq!(app.done.as_deref(), Some("ADS-B at 1090.000 MHz"));
         app.commands.clear();
         app.source.center_hz = 1090e6;
         press(&mut app, KeyCode::Char(']'));
@@ -3399,7 +3527,7 @@ mod tests {
     #[test]
     fn gain_keys_ask_the_source() {
         let mut app = app();
-        type_keys(&mut app, "gGa");
+        type_keys(&mut app, "gGA");
         assert_eq!(
             app.commands,
             [
@@ -3460,5 +3588,219 @@ mod tests {
     fn the_periodicity_comes_right_after_the_channels_it_reads() {
         assert_eq!(Screen::Periodicity.key(), Screen::Channels.key() + 1);
         assert_eq!(Screen::Density.key(), Screen::Periodicity.key() + 1);
+    }
+
+    #[test]
+    fn escape_never_quits_whatever_the_screen() {
+        for screen in Screen::ALL {
+            let mut app = app();
+            app.screen = screen;
+            press(&mut app, KeyCode::Esc);
+            assert!(!app.quit, "{screen:?}");
+            app.mesh.map.shown = true;
+            app.decoders.map.shown = true;
+            press(&mut app, KeyCode::Esc);
+            assert!(!app.quit, "{screen:?}, its map");
+        }
+        // Nor does it put away the cursor of a screen not seen.
+        let mut app = app();
+        app.spectrum.cursor = Some(0.3);
+        press(&mut app, KeyCode::Char('5'));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.spectrum.cursor, Some(0.3));
+    }
+
+    #[test]
+    fn escape_answers_a_question_with_no_and_does_nothing_else() {
+        let mut app = app_on_the_log();
+        press(&mut app, KeyCode::Down);
+        app.commands.clear();
+        press(&mut app, KeyCode::Char('X'));
+        assert!(app.asking());
+        press(&mut app, KeyCode::Esc);
+        assert!(!app.asking() && app.notice.is_none() && !app.quit);
+        assert!(app.log.selected().is_some(), "the selection stays");
+        // And the next X asks again.
+        press(&mut app, KeyCode::Char('X'));
+        assert!(app.asking() && app.commands.is_empty());
+    }
+
+    #[test]
+    fn the_gain_and_silence_are_at_hand_on_every_screen() {
+        for screen in Screen::ALL {
+            let mut app = app();
+            app.on_frame(frame(), Levels::default());
+            press(&mut app, KeyCode::Char('l'));
+            app.screen = screen;
+            app.commands.clear();
+            press(&mut app, KeyCode::Char('l'));
+            assert_eq!(app.commands, [Command::Listen(None)], "{screen:?}");
+            assert_eq!(app.listening(), None);
+            app.commands.clear();
+            press(&mut app, KeyCode::Char('g'));
+            press(&mut app, KeyCode::Char('G'));
+            assert_eq!(
+                app.commands,
+                [
+                    Command::Gain(GainChange::Step(1)),
+                    Command::Gain(GainChange::Step(-1))
+                ],
+                "{screen:?}"
+            );
+            assert_eq!(app.screen, screen);
+        }
+    }
+
+    #[test]
+    fn a_frequency_and_the_automatic_gain_are_asked_for_on_every_screen() {
+        for screen in Screen::ALL {
+            let mut app = app();
+            app.screen = screen;
+            press(&mut app, KeyCode::Char('A'));
+            assert_eq!(app.commands, [Command::Gain(GainChange::Auto)]);
+            app.commands.clear();
+            type_keys(&mut app, "f145.5");
+            assert_eq!(app.input.as_deref(), Some("145.5"), "{screen:?}");
+            press(&mut app, KeyCode::Enter);
+            assert_eq!(app.commands, [Command::Tune(145.5e6)], "{screen:?}");
+            // The screen stays, for the new band.
+            if screen != Screen::Panorama {
+                assert_eq!(app.screen, screen);
+            }
+        }
+    }
+
+    #[test]
+    fn a_key_given_to_another_does_nothing_where_it_was() {
+        for (screen, key) in [
+            (Screen::Spectrum, 'a'),
+            (Screen::Density, 'a'),
+            (Screen::Panorama, 's'),
+            (Screen::Log, 'r'),
+        ] {
+            let mut app = app_on_the_log();
+            app.screen = screen;
+            press(&mut app, KeyCode::Char(key));
+            assert!(app.commands.is_empty() && app.notice.is_none());
+        }
+    }
+
+    #[test]
+    fn without_a_receiver_the_common_keys_say_so() {
+        for key in ['l', 'g', 'G', 'A', 'f'] {
+            let mut app = app();
+            app.status.state = SourceState::Off;
+            app.screen = Screen::Mesh;
+            press(&mut app, KeyCode::Char(key));
+            assert!(app.commands.is_empty() && app.listening().is_none());
+            assert_eq!(app.input, None);
+            assert_eq!(app.notice.as_deref(), Some("no receiver in this run"));
+        }
+    }
+
+    #[test]
+    fn l_in_the_log_listens_to_the_selected_event_on_the_spectrum() {
+        let mut app = app_on_the_log();
+        app.on_frame(frame(), Levels::default());
+        press(&mut app, KeyCode::Down);
+        let hz = app.log.selected_event().unwrap().center_hz();
+        app.commands.clear();
+        press(&mut app, KeyCode::Char('l'));
+        assert_eq!(listens(&app), [Some((hz, Mode::Nfm))]);
+        assert!(tunes(&app).is_empty());
+        assert_eq!(app.screen, Screen::Spectrum);
+    }
+
+    #[test]
+    fn l_on_the_panorama_listens_at_its_cursor() {
+        let mut app = app();
+        app.on_frame(frame(), Levels::default());
+        app.screen = Screen::Panorama;
+        press(&mut app, KeyCode::Char('l'));
+        assert!(app.commands.is_empty());
+        assert!(app.notice.is_some());
+        press(&mut app, KeyCode::Right);
+        app.on_sweep(Some((430e6, 440e6)));
+        press(&mut app, KeyCode::Char('l'));
+        // 435 MHz, the middle: in the receiver's band.
+        assert_eq!(app.commands[0], Command::Sweep(None));
+        assert_eq!(listens(&app), [Some((435e6, Mode::Nfm))]);
+        assert_eq!(app.screen, Screen::Spectrum);
+    }
+
+    #[test]
+    fn enter_on_a_row_out_of_the_band_tunes_beside_it_and_the_sound_goes_there() {
+        let mut app = app_on_the_log();
+        app.on_frame(frame_at(100e6), Levels::default());
+        app.set_source(SourceInfo {
+            sample_rate: 2_400_000,
+            center_hz: 100e6,
+            description: "test".into(),
+        });
+        press(&mut app, KeyCode::Char('1'));
+        press(&mut app, KeyCode::Char('l'));
+        press(&mut app, KeyCode::Char('5'));
+        press(&mut app, KeyCode::Down);
+        let hz = app.log.selected_event().unwrap().center_hz();
+        app.commands.clear();
+        press(&mut app, KeyCode::Enter);
+        // Not onto the event: the receiver's spike is there.
+        assert_eq!(tunes(&app), [hz - 0.6e6]);
+        assert_eq!(listens(&app), [Some((hz, Mode::Nfm))]);
+        app.on_frame(frame_at(hz - 0.6e6), Levels::default());
+        let cursor = app.spectrum.cursor.expect("a cursor");
+        assert!((cursor - 0.75).abs() < 1e-6, "{cursor}");
+    }
+
+    #[test]
+    fn a_comma_is_a_point_in_a_typed_frequency() {
+        let mut app = app();
+        type_keys(&mut app, "f433,92");
+        assert_eq!(app.input.as_deref(), Some("433.92"));
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.commands, [Command::Tune(433.92e6)]);
+    }
+
+    #[test]
+    fn a_frequency_no_receiver_reaches_is_refused_with_what_it_was_read_as() {
+        for (typed, read) in [("433920", "433920.000 MHz"), ("5", "5.000 MHz")] {
+            let mut app = app();
+            type_keys(&mut app, &format!("f{typed}"));
+            press(&mut app, KeyCode::Enter);
+            assert!(app.commands.is_empty());
+            let notice = app.notice.clone().unwrap();
+            assert_eq!(
+                notice,
+                format!("{read} is beyond the receiver's 24–1766 MHz: type megahertz, as 433.92")
+            );
+        }
+        // The panorama's range too.
+        let mut app = app();
+        app.screen = Screen::Panorama;
+        let before = app.panorama.range();
+        type_keys(&mut app, "f430-440000");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.panorama.range(), before);
+        assert!(app.notice.unwrap().starts_with("440000.000 MHz is beyond"));
+    }
+
+    #[test]
+    fn the_keys_work_in_another_layout_by_their_place() {
+        let mut app = app();
+        // f 1 4 4 . 8 on a Russian keyboard, the point by its own key.
+        for key in ['а', '1', '4', '4', 'ю', '8'] {
+            press(&mut app, KeyCode::Char(key));
+        }
+        assert_eq!(app.input.as_deref(), Some("144.8"));
+        press(&mut app, KeyCode::Esc);
+        // l and G, M; and q in Hebrew is not reached by a slash.
+        press(&mut app, KeyCode::Char('П'));
+        assert_eq!(app.commands, [Command::Gain(GainChange::Step(-1))]);
+        press(&mut app, KeyCode::Char('ך'));
+        assert!(app.listening().is_some());
+        press(&mut app, KeyCode::Char('/'));
+        assert!(!app.quit);
+        press(&mut app, KeyCode::Char('й'));
+        assert!(app.quit);
     }
 }

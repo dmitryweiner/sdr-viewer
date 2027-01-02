@@ -7,12 +7,13 @@ use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 
 use crate::axis::TimeAxis;
+use crate::style::DIM;
 
 /// The axis over `columns` that begin `label` columns into `area`.
 pub(crate) fn draw(frame: &mut Frame, axis: &TimeAxis, label: u16, columns: usize, area: Rect) {
     let scale = Line::from(vec![
         Span::raw(format!(" {}", axis.scale_name())),
-        Span::raw(" a column").dark_gray(),
+        Span::raw(" a column").fg(DIM),
     ]);
     frame.render_widget(scale, area);
     let strip = Rect {
@@ -20,7 +21,7 @@ pub(crate) fn draw(frame: &mut Frame, axis: &TimeAxis, label: u16, columns: usiz
         width: columns as u16,
         ..area
     };
-    frame.render_widget(Line::from("now").dark_gray().right_aligned(), strip);
+    frame.render_widget(Line::from("now").fg(DIM).right_aligned(), strip);
     // A mark begins at its column, apart from the next and short of "now".
     let mut free = 0;
     for (column, time) in axis.marks(columns) {
@@ -32,7 +33,7 @@ pub(crate) fn draw(frame: &mut Frame, axis: &TimeAxis, label: u16, columns: usiz
             width: time.len() as u16,
             ..strip
         };
-        frame.render_widget(Line::from(time.clone()).dark_gray(), at);
+        frame.render_widget(Line::from(time.clone()).fg(DIM), at);
         free = column + time.len() + 1;
     }
 }

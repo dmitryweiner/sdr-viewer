@@ -55,8 +55,11 @@ with everything above, both `.deb`s and the Mac's archive. `v0.1.2` was released
 same day at the user's word, with both `.deb`s and no archive for a Mac:
 GitHub gave no machine, and the user said not to wait.
 
-Next: the user picks from [plans/BACKLOG.md](plans/BACKLOG.md): every
-phase of the plan is done. On the uConsole a release's package is not
+Next: the interface, in seven steps as the user decided (2027-01-02;
+[plans/2027-01-02-ui-ux.md](plans/2027-01-02-ui-ux.md)): step 1, the traps
+(PR #92), step 2, reading and 79×20 (#93), and step 3, the keys, are built,
+not tried by the user yet; next step 4, the hints and the wording. After them the user picks from
+[plans/BACKLOG.md](plans/BACKLOG.md): every phase of the plan is done. On the uConsole a release's package is not
 installed yet;
 installing one on the device changes the system there
 (`/usr/bin/sdr-viewer`, the udev rule; before v1.0.0 a blacklist of the
@@ -115,12 +118,12 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   frequency is 100 ppm low.
 - With any source: `--iq-buffer SECS` (30; 0 = none) is the IQ ring in
   memory, `--iq-dir DIR` (default `~/.local/share/sdr-viewer/iq`) is where
-  `r` in the log saves an event's samples as SigMF.
+  `w` in the log saves an event's samples as SigMF.
 - `cargo run --release -- [FILE … | --demo | --rtlsdr …] --snapshot 160x45 [--secs 10]`
   — no terminal: analyses the start of the stream (unpaced for files and
   the generator), prints the spectrum screen as text, the max-hold
   peaks and the detector's events. The way to look at a recording, at the air, or at the picture from
-  a script. Below 80x24 it prints only "too small". `--screen 2` prints the channel strip, `--screen 3` the
+  a script. Below 79x20 it prints only "too small". `--screen 2` prints the channel strip, `--screen 3` the
   periodicity of the channel that repeats most surely (or of the first
   row), `--screen 4` the density screen instead. `--alerts FILE` lists
   the alerts of its rules after the events, and the strip marks the
@@ -281,7 +284,7 @@ the SigMF test did, and the raise to 0.1.1 broke it.
   terminal. Enter is `\r` (`--keys $'f100M\r'`). `--bin PATH` runs a given
   binary; on the uConsole it needs only Python 3. `--words` prints the
   pieces of text the app wrote, to grep for what must be on the screen. An
-  escape sequence in `--keys` is one key (`$'5\x1b[Br'`: log, down, save
+  escape sequence in `--keys` is one key (`$'5\x1b[Bw'`: log, down, save
   IQ). The default keys walk all eight screens and end on the
   spectrum under the help: to measure a screen pass its digit alone
   (`--keys 1` spectrum, `2` channels, `4` density, `5` log;
@@ -875,7 +878,9 @@ a crate is added in the phase that needs it):
   source; no drawing), `ui` (frame of the interface, `render_text`),
   `axis` (`TimeAxis`: the wall clock's columns on round times, their
   counts, the clock's marks, the scale — the pulse's and the decoders'),
-  `axis_ui`, `decoders` (`DecodersView`: the devices — a car's tyres'
+  `axis_ui`, `ticks` (round frequencies under a spectrum, ages beside the
+  waterfall), `style`, `layout` (another keyboard layout's letters as keys),
+  `decoders` (`DecodersView`: the devices — a car's tyres'
   sensors one row (`CAR_WITHIN_S`, `DeviceRow::sensors`, `name` — a
   broadcast station's its frequency) — each one's ticks
   of the last day and last message, the feed in time order, the link,
@@ -1184,8 +1189,25 @@ a crate is added in the phase that needs it):
   the client's updates (`MeshKept::EraseAll`), and its moment is kept
   (`mesh_erased`): a node the node's database knows from before it is
   no row until it is heard again.
+- `Esc` puts away or says no, and never quits (`App::put_away`); a key
+  common to every screen (`l`, `f`, `g`, `G`, `A`) is handled before the screen's own.
+  Keys come through `layout::latin`: a letter of a Russian or Hebrew
+  layout is its key's.
+- A message (`notice`, `done`) is drawn whole over the body's last rows
+  (`ui::draw_message`), never on the status line, whose parts go by what
+  they matter (`Part::matters`) when it is narrow.
+- `Enter` on a row and `l` go to a signal through `App::go_to`: no retune
+  while the band holds it (a retune clears the IQ ring), a quarter of the
+  band beside it otherwise. Only the spectrum's `Enter`, `f`, `[` `]` tune
+  to a frequency exactly.
 - The help shows the open screen's keys and the global ones: all keys at
-  once do not fit 80×24 (a test renders every screen's help there).
+  once do not fit 79×20, the smallest terminal, the uConsole's default (a
+  test renders every screen and its help there: 11 keys of a screen's own
+  are the most).
+- Words beside what they explain are `style::DIM`, what is to be looked
+  through (dots, the cursor's line) `style::FAINT`; never the terminal's own
+  dark gray, 2 : 1 on its background. A frequency is told in megahertz,
+  never gigahertz (`units::format_hz`).
 - `unsafe_code = "forbid"` across the workspace.
 - On Linux only `dvb_usb_rtl28xxu` is ever detached from the receiver:
   a program that receives holds it as `usbfs`, and the same request

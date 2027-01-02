@@ -14,7 +14,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
-use sdr_core::units::{format_hz, format_rate};
+use sdr_core::units::format_hz;
 use sdr_decode::Message;
 use sdr_decode::bridge::Decoder;
 use sdr_decode::window::WIDTH_HZ;
@@ -24,17 +24,24 @@ use crate::channels::format_ago;
 use crate::decoders::{DecodersView, DeviceRow, Link, id_of, summary_from};
 use crate::map_ui;
 use crate::spectrum::BARS;
+use crate::style::DIM;
 
-/// Columns for the model and the id: "LaCrosse-TX141THBv2 636021575" and
-/// a space — an MMSI is nine digits, a tyre's sensor eight.
+/// Columns for the model and the id of what `rtl_433` reads:
+/// "LaCrosse-TX141THBv2 636021575" and a space; a tyre's sensor is eight
+/// digits.
 const LABEL: u16 = 30;
 const MODEL: usize = 19;
 
-/// Columns right of the ticks before the values: "  16 m    96 ".
-const FIGURES: u16 = 13;
+/// Columns for the name alone: every row of another decoder is of the one
+/// model. An MMSI, a station's callsign are nine.
+const NAME: u16 = 12;
 
-/// The values' columns: a third of what is left, within these.
-const VALUES: (u16, u16) = (14, 34);
+/// Columns right of the ticks before the values: "   16 m    96 ".
+const FIGURES: u16 = 14;
+
+/// The values' columns: three fifths of what is left — they are what the
+/// screen is for —, within these.
+const VALUES: (u16, u16) = (14, 90);
 
 const HEARD: Color = Color::Rgb(90, 200, 120);
 
@@ -113,18 +120,19 @@ pub(crate) fn draw(frame: &mut Frame, view: &DecodersView, area: Rect) {
         let text = Paragraph::new(empty_text(&view.link))
             .centered()
             .wrap(Wrap { trim: true })
-            .dark_gray();
+            .fg(DIM);
         frame.render_widget(text, list);
         return;
     }
-    let values = values_width(area.width);
-    let columns = usize::from(area.width.saturating_sub(LABEL + FIGURES + values));
-    axis_ui::draw(frame, view.axis(), LABEL, columns, axis);
+    let label = label_width(view.decoder());
+    let values = values_width(area.width, label);
+    let columns = usize::from(area.width.saturating_sub(label + FIGURES + values));
+    axis_ui::draw(frame, view.axis(), label, columns, axis);
     let names = Line::from(vec![
         Span::raw(format!(" {:>6} {:>5} ", "heard", "n")),
         Span::raw(format!("{:<width$}", "last", width = usize::from(values))),
     ])
-    .dark_gray();
+    .fg(DIM);
     let figures = Rect {
         x: area.x + area.width - FIGURES - values,
         width: FIGURES + values,
@@ -148,14 +156,30 @@ pub(crate) fn draw(frame: &mut Frame, view: &DecodersView, area: Rect) {
     }
 }
 
-fn values_width(width: u16) -> u16 {
-    (width.saturating_sub(LABEL + FIGURES) / 3).clamp(VALUES.0, VALUES.1)
+fn label_width(decoder: Decoder) -> u16 {
+    match decoder {
+        Decoder::Rtl433 => LABEL,
+        _ => NAME,
+    }
 }
 
-/// " rtl_433 · 433.920 MHz ± 125 kHz · 300.000 kS/s · 2 devices, 14
-/// messages in 24 h", or why it does not hear.
+fn values_width(width: u16, label: u16) -> u16 {
+    (width.saturating_sub(label + FIGURES) * 3 / 5).clamp(VALUES.0, VALUES.1)
+}
+
+/// `text` in `width` columns, "…" at the end when that is not all of it.
+fn cut(text: &str, width: usize) -> String {
+    if text.chars().count() <= width {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(width.saturating_sub(1)).collect();
+    format!("{}…", kept.trim_end())
+}
+
+/// " rtl_433 · 433.920 MHz ± 125 kHz · 2 devices, 14 messages in 24 h", or
+/// why it does not hear.
 fn header_line(view: &DecodersView) -> Line<'static> {
-    let dim = |text: String| Span::raw(text).dark_gray();
+    let dim = |text: String| Span::raw(text).fg(DIM);
     // Why a decoder stopped names it.
     let decoder = match &view.link {
         Link::Listening { decoder, .. } => Some(decoder.name()),
@@ -171,24 +195,12 @@ fn header_line(view: &DecodersView) -> Line<'static> {
         Link::Starting => spans.push(Span::raw("starting…").yellow()),
         Link::Stopped(why) => spans.push(Span::raw(why.clone()).red()),
         Link::Listening {
-            decoder: Decoder::Rtl433,
-            center_hz,
-            rate,
+            decoder, center_hz, ..
         } => {
             spans.push(Span::raw(format_hz(*center_hz)));
-            spans.push(dim(format!(
-                " ± {} · {}",
-                format_hz(WIDTH_HZ / 2.0),
-                format_rate(*rate)
-            )));
-        }
-        Link::Listening {
-            decoder: _,
-            center_hz,
-            rate,
-        } => {
-            spans.push(Span::raw(format_hz(*center_hz)));
-            spans.push(dim(format!(" · {}", format_rate(*rate))));
+            if *decoder == Decoder::Rtl433 {
+                spans.push(dim(format!(" ± {:.0} kHz", WIDTH_HZ / 2e3)));
+            }
         }
     }
     let devices = view.known();
@@ -227,9 +239,9 @@ fn empty_text(link: &Link) -> String {
             center_hz,
             ..
         } => format!(
-            "Nothing decoded yet. rtl_433 hears {} ± {}; {moves} {adsb}",
+            "Nothing decoded yet. rtl_433 hears {} ± {:.0} kHz; {moves} {adsb}",
             format_hz(*center_hz),
-            format_hz(WIDTH_HZ / 2.0)
+            WIDTH_HZ / 2e3
         ),
         Link::Listening {
             decoder: Decoder::Adsb,
@@ -304,30 +316,33 @@ fn draw_row(
     area: Rect,
 ) {
     let mut style = match view.messages(row) {
-        0 => Style::new().fg(Color::DarkGray),
+        0 => Style::new().fg(DIM),
         _ => Style::new(),
     };
     if selected {
         style = style.add_modifier(Modifier::REVERSED);
     }
-    let width = usize::from(LABEL) - 1;
-    let model: String = row.device.model.chars().take(MODEL).collect();
-    let label = format!("{model:<MODEL$} {}", row.name());
+    let column = label_width(view.decoder());
+    let width = usize::from(column) - 1;
+    let label = match view.decoder() {
+        Decoder::Rtl433 => {
+            let model: String = row.device.model.chars().take(MODEL).collect();
+            format!("{model:<MODEL$} {}", row.name())
+        }
+        _ => row.name(),
+    };
     let label: String = label.chars().take(width).collect();
     frame.render_widget(Span::styled(format!("{label:<width$}"), style), area);
-    let values = values_width(area.width);
+    let values = values_width(area.width, column);
     let ago = format_ago(Duration::from_secs(
         view.now().saturating_sub(row.last_heard),
     ));
-    let said: String = format!(
+    let said = format!(
         "{}{}",
         tyres(row).trim_start(),
         summary_from(&row.said, view.here())
-    )
-    .trim_start()
-    .chars()
-    .take(usize::from(values))
-    .collect();
+    );
+    let said = cut(said.trim_start(), usize::from(values));
     let figures = Line::from(vec![
         Span::raw(format!(" {ago:>6} {:>5} ", view.messages(row))),
         Span::raw(said),
@@ -340,8 +355,8 @@ fn draw_row(
             ..area
         },
     );
-    for (column, &count) in cells.iter().enumerate() {
-        let at = &mut frame.buffer_mut()[(area.x + LABEL + column as u16, area.y)];
+    for (at, &count) in cells.iter().enumerate() {
+        let at = &mut frame.buffer_mut()[(area.x + column + at as u16, area.y)];
         if count > 0 {
             // One message is half a cell; three or more fill it.
             let eighths = (2 + 2 * count as usize).min(8);
@@ -391,7 +406,7 @@ fn feed_lines(
         head_len
     };
     let mut lines = wrap(&said, first, width.saturating_sub(indent)).into_iter();
-    let mut spans = vec![Span::raw(head).dark_gray()];
+    let mut spans = vec![Span::raw(head).fg(DIM)];
     spans.extend(name.map(|name| Span::raw(name).bold()));
     spans.extend(lines.next().map(Span::raw));
     let mut shown = vec![Line::from(spans)];
@@ -403,7 +418,7 @@ fn feed_lines(
 /// `rest`: a field is kept on one line when it fits one, else it fills
 /// the line and goes on, broken at spaces — inside a word longer than a
 /// line.
-fn wrap(fields: &[String], first: usize, rest: usize) -> Vec<String> {
+pub(crate) fn wrap(fields: &[String], first: usize, rest: usize) -> Vec<String> {
     let mut lines = Lines {
         done: Vec::new(),
         line: String::new(),

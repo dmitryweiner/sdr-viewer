@@ -13,7 +13,8 @@ use crate::channels_ui::BUSY;
 use crate::density_ui::percent;
 use crate::panorama::{BINS, PanoramaView, format_range as span, range_name};
 use crate::spectrum::{BARS, bar_eighths, cursor_column, heat, level};
-use crate::spectrum_ui::{BAND, GUTTER, draw_scale};
+use crate::spectrum_ui::{BAND, GUTTER, draw_frequencies, draw_scale};
+use crate::style::{DIM, FAINT};
 
 /// How busy a column was, from never to always.
 const SHADES: [&str; 5] = ["·", "░", "▒", "▓", "█"];
@@ -41,9 +42,9 @@ pub(crate) fn draw(frame: &mut Frame, view: &PanoramaView, input: Option<&str>, 
         let (low, high) = view.range();
         let text = match view.sweeping() {
             true => format!("Sweeping {}: the first pieces are coming.", span(low, high)),
-            false => format!("Not swept yet: s sweeps {}.", span(low, high)),
+            false => format!("Not swept yet: Space sweeps {}.", span(low, high)),
         };
-        frame.render_widget(Paragraph::new(text).centered().dark_gray(), body);
+        frame.render_widget(Paragraph::new(text).centered().fg(DIM), body);
         return;
     };
     let bars_height = (body.height.saturating_sub(1) * 2 / 5).max(3);
@@ -60,10 +61,10 @@ pub(crate) fn draw(frame: &mut Frame, view: &PanoramaView, input: Option<&str>, 
     };
     draw_scale(frame, range, bars);
     draw_bars(frame, &held, range, plot(bars));
-    frame.render_widget(Line::from(" busy").dark_gray(), busy);
+    frame.render_widget(Line::from(" busy").fg(DIM), busy);
     draw_busy(frame, view, plot(busy));
     if passes.height > 0 {
-        frame.render_widget(Line::from(" pass").dark_gray(), passes);
+        frame.render_widget(Line::from(" pass").fg(DIM), passes);
         draw_passes(frame, view, range, plot(passes));
     }
 }
@@ -74,7 +75,7 @@ fn header_line(
     cursor: Option<usize>,
     width: usize,
 ) -> Line<'static> {
-    let dim = |text: &str| Span::raw(text.to_string()).dark_gray();
+    let dim = |text: &str| Span::raw(text.to_string()).fg(DIM);
     let (low, high) = view.range();
     let mut spans = Vec::new();
     if let Some(name) = range_name(low, high) {
@@ -94,7 +95,7 @@ fn header_line(
     spans.push(dim(" · "));
     spans.push(match view.sweeping() {
         true => Span::raw("sweeping").yellow(),
-        false => Span::raw("s sweeps").dark_gray(),
+        false => Span::raw("Space sweeps").fg(DIM),
     });
     if let Some(column) = cursor {
         let hz = view.hz((column as f64 + 0.5) / width.max(1) as f64);
@@ -113,9 +114,9 @@ fn header_line(
 
 fn input_line(typed: &str) -> Line<'static> {
     Line::from(vec![
-        Span::raw(" range ").dark_gray(),
+        Span::raw(" range or frequency ").fg(DIM),
         Span::raw(format!("{typed}▏")).bold(),
-        Span::raw("  e.g. 430-440 (MHz) · Enter takes it · Esc cancels").dark_gray(),
+        Span::raw("  e.g. 430-440, MHz · Enter · Esc cancels").fg(DIM),
     ])
 }
 
@@ -184,7 +185,7 @@ fn draw_busy(frame: &mut Frame, view: &PanoramaView, area: Rect) {
         } else {
             0
         };
-        let colour = if shade == 0 { Color::DarkGray } else { BUSY };
+        let colour = if shade == 0 { FAINT } else { BUSY };
         buffer[(area.x + column as u16, area.y)]
             .set_symbol(SHADES[shade])
             .set_style(Style::new().fg(colour));
@@ -221,10 +222,8 @@ fn draw_axis(frame: &mut Frame, view: &PanoramaView, cursor: Option<usize>, area
         width: area.width.saturating_sub(GUTTER),
         ..area
     };
-    let [left, center, right] = [0.0, 0.5, 1.0].map(|at| format_hz(view.hz(at)));
-    frame.render_widget(Line::from(left).dark_gray(), strip);
-    frame.render_widget(Line::from(center).dark_gray().centered(), strip);
-    frame.render_widget(Line::from(right).dark_gray().right_aligned(), strip);
+    let taken: Vec<(usize, usize)> = cursor.map(|at| (at, at)).into_iter().collect();
+    draw_frequencies(frame, view.range(), &taken, strip);
     if let Some(column) = cursor {
         frame.buffer_mut()[(strip.x + column as u16, strip.y)]
             .set_symbol("▲")

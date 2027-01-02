@@ -1,6 +1,6 @@
 ---
 source: crates/sdr-tui/src/ui.rs
-expression: "render(&app, 80, 24).backend()"
+expression: terminal.backend()
 ---
 "1 Spectrum 2 Channels 3 Period 4 Density 5 Log 6 Mesh 7 Panorama 8 Decoders     "
 " 6 events · 0 hidden below +10 dB · 2 new · 1 on now · by time                  "
@@ -25,4 +25,4 @@ expression: "render(&app, 80, 24).backend()"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-"generator │ 433.920 MHz │ 2.400 MS/s │ rx 2.398 MS/s              ? help  q quit"
+"generator │ 433.920 MHz │ rx 2.398 MS/s                           ? help  q quit"
