@@ -989,9 +989,7 @@ mod tests {
         .unwrap();
         let screen: Vec<&str> = text.lines().take(30).collect();
         assert!(
-            screen[1].starts_with(
-                " rtl_433 · 433.920 MHz ± 125.000 kHz · 300.000 kS/s · 1 device, 1 message in 24 h"
-            ),
+            screen[1].starts_with(" rtl_433 · 433.920 MHz ± 125 kHz · 1 device, 1 message in 24 h"),
             "{text}"
         );
         assert!(screen[3].starts_with("Generic-Remote      23100"), "{text}");
@@ -1053,7 +1051,7 @@ mod tests {
         let screen: Vec<&str> = text.lines().take(30).collect();
         let row = screen
             .iter()
-            .find(|line| line.starts_with("ADS-B"))
+            .find(|line| line.starts_with("738de0"))
             .unwrap();
         assert!(row.contains("DEMO1  1.1 km away  12000 ft"), "{text}");
         assert!(screen[29].contains("│ GPS 3D·7"), "{text}");

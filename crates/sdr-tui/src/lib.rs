@@ -13,6 +13,7 @@ mod density_ui;
 pub mod fragment;
 pub mod gps;
 pub mod kind;
+mod layout;
 mod lines;
 pub mod log;
 mod log_ui;
@@ -27,6 +28,8 @@ mod period_ui;
 pub mod spectrum;
 mod spectrum_ui;
 pub mod stops;
+mod style;
+mod ticks;
 pub mod trail;
 pub mod ui;
 

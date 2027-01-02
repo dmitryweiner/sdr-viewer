@@ -3,9 +3,9 @@ source: crates/sdr-tui/src/ui.rs
 expression: shown.backend()
 ---
 "1 Spectrum 2 Channels 3 Period 4 Density 5 Log 6 Mesh 7 Panorama 8 Decoders     "
-" rtl_433 · 433.920 MHz ± 125.000 kHz · 300.000 kS/s · 1 device, 1 message in 24 "
-" 1 m a column                        15:15        now  heard     n last         "
-"POCSAG              2000043                        ▄    50 s     1 the pump of t"
+" rtl_433 · 433.920 MHz ± 125 kHz · 1 device, 1 message in 24 h                  "
+" 1 m a column     15:15        now  heard     n last                            "
+"2000043                         ▄    50 s     1 the pump of the second floor st…"
 "                                                                                "
 "                                                                                "
 "                                                                                "
@@ -25,4 +25,4 @@ expression: shown.backend()
 "                                    water of the building is off meanwhile, call"
 "                                    0123 for anything urgent and the caretaker  "
 "                                    for the rest                                "
-"generator │ 433.920 MHz │ 2.400 MS/s │ rx 2.398 MS/s              ? help  q quit"
+"generator │ 433.920 MHz │ rx 2.398 MS/s                           ? help  q quit"

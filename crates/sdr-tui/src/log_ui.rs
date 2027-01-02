@@ -13,6 +13,7 @@ use crate::log::{
     LogView, Row, WallClock, format_clock, format_duration, format_time, format_width, is_new,
 };
 use crate::spectrum::{cursor_column, heat, level};
+use crate::style::DIM;
 use sdr_detect::Event;
 
 /// Columns for when an event began: the time in the stream, or the date
@@ -48,7 +49,7 @@ pub(crate) fn draw(frame: &mut Frame, log: &LogView, picture: Option<&Picture>, 
     if rows.is_empty() {
         let new = if log.only_new() { "new " } else { "" };
         let text = format!("No {new}events above +{:.0} dB yet.", log.min_above_db());
-        frame.render_widget(Paragraph::new(text).centered().dark_gray(), list);
+        frame.render_widget(Paragraph::new(text).centered().fg(DIM), list);
         return;
     }
     let clock = log.clock();
@@ -61,7 +62,7 @@ pub(crate) fn draw(frame: &mut Frame, log: &LogView, picture: Option<&Picture>, 
             "  {:>time_width$}  {:>8}  {:>13}  {:>9}  {:>10}  above floor",
             "start", "duration", "centre", "width", "peak"
         ))
-        .dark_gray(),
+        .fg(DIM),
         header,
     );
     let height = usize::from(list.height);
@@ -97,7 +98,7 @@ fn draw_picture(frame: &mut Frame, event: &Event, picture: &Picture, area: Rect)
                 Constraint::Fill(1),
             ])
             .areas(area);
-            frame.render_widget(Paragraph::new(text).centered().dark_gray(), middle);
+            frame.render_widget(Paragraph::new(text).centered().fg(DIM), middle);
             return;
         }
     };
@@ -119,7 +120,7 @@ fn draw_picture(frame: &mut Frame, event: &Event, picture: &Picture, area: Rect)
             format_time(fragment.start),
             format_width(fragment.high_hz - fragment.low_hz)
         ))
-        .dark_gray(),
+        .fg(DIM),
         plot(title),
     );
     for (y, hz) in [
@@ -132,7 +133,7 @@ fn draw_picture(frame: &mut Frame, event: &Event, picture: &Picture, area: Rect)
             width: PICTURE_GUTTER,
             ..rows
         };
-        frame.render_widget(Line::from(format_hz(hz)).dark_gray(), label);
+        frame.render_widget(Line::from(format_hz(hz)).fg(DIM), label);
     }
     draw_pixels(frame, fragment, plot(rows));
     // Where the event begins and ends.
@@ -166,16 +167,22 @@ fn draw_pixels(frame: &mut Frame, fragment: &Fragment, area: Rect) {
 }
 
 fn summary_line(log: &LogView, shown: usize) -> Line<'static> {
-    let separator = || Span::raw(" · ").dark_gray();
-    let mut spans = vec![
-        Span::raw(format!(" {shown} events")).bold(),
+    let separator = || Span::raw(" · ").fg(DIM);
+    let mut spans = vec![Span::raw(format!(" {shown} events")).bold()];
+    // Before the rest, which a narrow screen cuts.
+    if log.selected().is_some() {
+        let more = log.arrived_since_held();
+        spans.push(separator());
+        spans.push(Span::raw(format!("held, {more} more — Esc follows again")).yellow());
+    }
+    spans.extend([
         separator(),
         Span::raw(format!(
             "{} hidden below +{:.0} dB",
             log.hidden(),
             log.min_above_db()
         )),
-    ];
+    ]);
     // Only with the database is anything judged new.
     if log.clock().is_some() {
         let new = log.new_events();
@@ -192,16 +199,6 @@ fn summary_line(log: &LogView, shown: usize) -> Line<'static> {
         separator(),
         Span::raw(format!("by {}", log.sort().name())),
     ]);
-    if log.selected().is_some() {
-        spans.push(separator());
-        spans.push(
-            Span::raw(format!(
-                "held, {} more — Esc follows again",
-                log.arrived_since_held()
-            ))
-            .yellow(),
-        );
-    }
     Line::from(spans)
 }
 
