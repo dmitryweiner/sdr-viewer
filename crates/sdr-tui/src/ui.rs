@@ -13,7 +13,7 @@ use crate::app::{App, Screen, SourceState};
 use crate::decoders_ui::wrap;
 use crate::gps::GpsState;
 use crate::mesh::Link;
-use crate::spectrum_ui::LISTENED;
+use crate::spectrum_ui::{LISTENED, draw_input};
 use crate::style::DIM;
 
 /// The smallest terminal: what the uConsole's opens with by default. A
@@ -22,23 +22,22 @@ pub const MIN_WIDTH: u16 = 79;
 pub const MIN_HEIGHT: u16 = 20;
 
 /// Keys that work on every screen.
-const KEYS: [(&str, &str); 5] = [
+const KEYS: [(&str, &str); 6] = [
     ("l", "listen: the cursor, or what is selected; or silence"),
-    ("g, G", "the receiver's gain up, down"),
+    ("f", "type a frequency, in MHz"),
+    ("g, G, A", "the receiver's gain: up, down, automatic"),
     ("1–8, Tab", "switch screens; the next (Shift: the previous)"),
     ("Esc", "put away: the help, the cursor, the selection"),
     ("?, q", "this help; quit"),
 ];
 
 /// The spectrum's keys but the last; the density has them too.
-const BAND_KEYS: [(&str, &str); 10] = [
+const BAND_KEYS: [(&str, &str); 8] = [
     ("←, →", "move the cursor, on over the edge (Shift: faster)"),
     ("Enter", "tune to the cursor"),
     ("d", "rtl_433 hears around the cursor"),
-    ("f", "type a frequency, in MHz"),
     ("[, ]", "tune down, up by half the view"),
     ("+, -", "zoom in, out"),
-    ("a", "automatic gain"),
     ("M", "the sound's: auto, NFM, AM, WFM, USB, LSB, CW"),
     (",, .", "tune the sound by 50 Hz down, up"),
     ("Space", "pause"),
@@ -98,8 +97,11 @@ const DECODER_KEYS: [(&str, &str); 8] = [
 ];
 
 const PANORAMA_KEYS: [(&str, &str); 5] = [
-    ("s", "sweep the range; again, back where it listened before"),
-    ("f", "type a range: 430-440 (MHz)"),
+    (
+        "Space",
+        "sweep the range; again, back where it listened before",
+    ),
+    ("f", "a range too: 430-440"),
     (
         "[, ]",
         "the band before, after (of the table; the whole tuner)",
@@ -114,7 +116,7 @@ const LOG_KEYS: [(&str, &str); 8] = [
     ("s", "sort by time, level, duration, frequency"),
     ("n", "only the new events (✦), or all"),
     ("Enter", "show the selected event on the spectrum"),
-    ("r", "save the selected event's IQ samples"),
+    ("w", "save the selected event's IQ samples"),
     ("!", "alert on the selected event's band, or no more"),
     ("X, X", "erase the ended events, in the database too"),
 ];
@@ -186,6 +188,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         draw_help(frame, app.screen, body);
     }
     draw_message(frame, app, body);
+    draw_input_over(frame, app, body);
 }
 
 /// The screen as plain text, one line per row, without colours: for
@@ -373,6 +376,30 @@ fn received(app: &App) -> Span<'static> {
         true => Span::raw(format!("rx {} of {}", format_rate(rate), format_rate(full))).yellow(),
         false => Span::raw(format!("rx {}", format_rate(rate))),
     }
+}
+
+/// The frequency being typed, on a screen whose header has no place for it:
+/// where a message stands.
+fn draw_input_over(frame: &mut Frame, app: &App, body: Rect) {
+    let Some(typed) = &app.input else { return };
+    if matches!(
+        app.screen,
+        Screen::Spectrum | Screen::Density | Screen::Panorama
+    ) {
+        return;
+    }
+    let area = Rect {
+        y: body.bottom().saturating_sub(1),
+        height: 1,
+        ..body
+    };
+    frame.render_widget(Clear, area);
+    let inside = Rect {
+        x: area.x + 1,
+        width: area.width.saturating_sub(1),
+        ..area
+    };
+    draw_input(frame, typed, inside);
 }
 
 /// What went wrong, was asked or was done, until the next key: whole,
@@ -1041,7 +1068,7 @@ mod tests {
         app.screen = Screen::Panorama;
         let text = render_text(&app, 80, 24);
         assert!(
-            text.contains("Not swept yet: s sweeps 430.000–440.000 MHz."),
+            text.contains("Not swept yet: Space sweeps 430.000–440.000 MHz."),
             "{text}"
         );
         app.on_sweep(Some((430e6, 440e6)));
@@ -1072,7 +1099,7 @@ mod tests {
         let text = render_text(&app, 80, 24);
         let header = text.lines().nth(1).unwrap();
         assert!(
-            header.starts_with(" range 902-9▏  e.g. 430-440 (MHz)"),
+            header.starts_with(" range or frequency 902-9▏  e.g. 430-440, MHz"),
             "{header}"
         );
     }
@@ -1355,7 +1382,7 @@ mod tests {
         app.source.description = "rtl-sdr r820t, 29.7 dB".into();
         app.on_key(KeyEvent::from(KeyCode::Char('l')));
         app.on_key(KeyEvent::from(KeyCode::Char('5')));
-        app.on_key(KeyEvent::from(KeyCode::Char('r')));
+        app.on_key(KeyEvent::from(KeyCode::Char('w')));
         let text = render_text(&app, 80, 24);
         assert!(text.contains("\n select an event first: ↑ ↓\n"), "{text}");
         // A question says how to say no.
@@ -1386,6 +1413,17 @@ mod tests {
         let terminal = render(&app(), 80, 24);
         let cell = &terminal.backend().buffer()[(2, 0)];
         assert_eq!((cell.fg, cell.bg), (Color::Rgb(0, 0, 0), Color::Cyan));
+    }
+
+    #[test]
+    fn a_frequency_being_typed_is_seen_on_every_screen() {
+        for screen in Screen::ALL {
+            let mut app = app_with_signal();
+            app.screen = screen;
+            app.input = Some("145.5".into());
+            let text = render_text(&app, MIN_WIDTH, MIN_HEIGHT);
+            assert!(text.contains("frequency 145.5▏"), "{text}");
+        }
     }
 
     #[test]

@@ -136,7 +136,7 @@ pub struct Args {
     #[arg(long, value_name = "SECS", default_value_t = 30.0, value_parser = parse_buffer_arg)]
     pub iq_buffer: f64,
 
-    /// Where the log's `r` saves an event's samples, as a SigMF pair of
+    /// Where the log's `w` saves an event's samples, as a SigMF pair of
     /// files. Without it: sdr-viewer/iq under $XDG_DATA_HOME or
     /// ~/.local/share (Windows: %LOCALAPPDATA%).
     #[arg(long, value_name = "DIR")]

@@ -42,7 +42,7 @@ pub(crate) fn draw(frame: &mut Frame, view: &PanoramaView, input: Option<&str>, 
         let (low, high) = view.range();
         let text = match view.sweeping() {
             true => format!("Sweeping {}: the first pieces are coming.", span(low, high)),
-            false => format!("Not swept yet: s sweeps {}.", span(low, high)),
+            false => format!("Not swept yet: Space sweeps {}.", span(low, high)),
         };
         frame.render_widget(Paragraph::new(text).centered().fg(DIM), body);
         return;
@@ -95,7 +95,7 @@ fn header_line(
     spans.push(dim(" · "));
     spans.push(match view.sweeping() {
         true => Span::raw("sweeping").yellow(),
-        false => Span::raw("s sweeps").fg(DIM),
+        false => Span::raw("Space sweeps").fg(DIM),
     });
     if let Some(column) = cursor {
         let hz = view.hz((column as f64 + 0.5) / width.max(1) as f64);
@@ -114,9 +114,9 @@ fn header_line(
 
 fn input_line(typed: &str) -> Line<'static> {
     Line::from(vec![
-        Span::raw(" range ").fg(DIM),
+        Span::raw(" range or frequency ").fg(DIM),
         Span::raw(format!("{typed}▏")).bold(),
-        Span::raw("  e.g. 430-440 (MHz) · Enter takes it · Esc cancels").fg(DIM),
+        Span::raw("  e.g. 430-440, MHz · Enter · Esc cancels").fg(DIM),
     ])
 }
 

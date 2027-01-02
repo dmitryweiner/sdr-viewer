@@ -57,8 +57,8 @@ GitHub gave no machine, and the user said not to wait.
 
 Next: the interface, in seven steps as the user decided (2027-01-02;
 [plans/2027-01-02-ui-ux.md](plans/2027-01-02-ui-ux.md)): step 1, the traps
-(PR #92), and step 2, reading and 79×20, are built, not tried by the user
-yet; next step 3, the keys, its table agreed. After them the user picks from
+(PR #92), step 2, reading and 79×20 (#93), and step 3, the keys, are built,
+not tried by the user yet; next step 4, the hints and the wording. After them the user picks from
 [plans/BACKLOG.md](plans/BACKLOG.md): every phase of the plan is done. On the uConsole a release's package is not
 installed yet;
 installing one on the device changes the system there
@@ -118,7 +118,7 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   frequency is 100 ppm low.
 - With any source: `--iq-buffer SECS` (30; 0 = none) is the IQ ring in
   memory, `--iq-dir DIR` (default `~/.local/share/sdr-viewer/iq`) is where
-  `r` in the log saves an event's samples as SigMF.
+  `w` in the log saves an event's samples as SigMF.
 - `cargo run --release -- [FILE … | --demo | --rtlsdr …] --snapshot 160x45 [--secs 10]`
   — no terminal: analyses the start of the stream (unpaced for files and
   the generator), prints the spectrum screen as text, the max-hold
@@ -284,7 +284,7 @@ the SigMF test did, and the raise to 0.1.1 broke it.
   terminal. Enter is `\r` (`--keys $'f100M\r'`). `--bin PATH` runs a given
   binary; on the uConsole it needs only Python 3. `--words` prints the
   pieces of text the app wrote, to grep for what must be on the screen. An
-  escape sequence in `--keys` is one key (`$'5\x1b[Br'`: log, down, save
+  escape sequence in `--keys` is one key (`$'5\x1b[Bw'`: log, down, save
   IQ). The default keys walk all eight screens and end on the
   spectrum under the help: to measure a screen pass its digit alone
   (`--keys 1` spectrum, `2` channels, `4` density, `5` log;
@@ -1190,7 +1190,7 @@ a crate is added in the phase that needs it):
   (`mesh_erased`): a node the node's database knows from before it is
   no row until it is heard again.
 - `Esc` puts away or says no, and never quits (`App::put_away`); a key
-  common to every screen (`l`, `g`, `G`) is handled before the screen's own.
+  common to every screen (`l`, `f`, `g`, `G`, `A`) is handled before the screen's own.
   Keys come through `layout::latin`: a letter of a Russian or Hebrew
   layout is its key's.
 - A message (`notice`, `done`) is drawn whole over the body's last rows

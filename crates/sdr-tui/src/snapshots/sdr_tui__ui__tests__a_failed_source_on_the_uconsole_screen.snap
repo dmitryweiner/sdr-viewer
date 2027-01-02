@@ -3,8 +3,8 @@ source: crates/sdr-tui/src/ui.rs
 expression: "render(&app, 160, 45).backend()"
 ---
 "1 Spectrum 2 Channels 3 Period 4 Density 5 Log 6 Mesh 7 Panorama 8 Decoders                                                                                     "
-" amateur 70 cm · 430.000–440.000 MHz · s sweeps                                                                                                                 "
-"                                                          Not swept yet: s sweeps 430.000–440.000 MHz.                                                          "
+" amateur 70 cm · 430.000–440.000 MHz · Space sweeps                                                                                                             "
+"                                                        Not swept yet: Space sweeps 430.000–440.000 MHz.                                                        "
 "                                                                                                                                                                "
 "                                                                                                                                                                "
 "                                                                                                                                                                "
