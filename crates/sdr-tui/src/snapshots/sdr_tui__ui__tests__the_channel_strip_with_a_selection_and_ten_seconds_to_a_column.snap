@@ -46,4 +46,4 @@ expression: terminal.backend()
 "                                                                                                                                                                "
 "                                                                                                                                                                "
 "                      −19 m                                                    −9 m                                                      now                    "
-"generator │ 433.920 MHz │ 2.400 MS/s │ rx 2.398 MS/s                                                                                              ? help  q quit"
+"generator │ 433.920 MHz │ rx 2.398 MS/s                                                                                                           ? help  q quit"

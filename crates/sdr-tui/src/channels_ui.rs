@@ -19,6 +19,7 @@ use crate::density_ui::percent;
 use crate::kind::Kind;
 use crate::period::format_period;
 use crate::spectrum::BARS;
+use crate::style::{DIM, FAINT};
 
 /// Columns for the marks: the alert's "!R", "✦" and a space.
 const MARK: u16 = 4;
@@ -60,7 +61,7 @@ pub(crate) fn draw(
     // The first to go where there is no room.
     let hint = " · l listens";
     if !rows.is_empty() && line.width() + hint.chars().count() <= usize::from(header.width) {
-        line.push_span(Span::raw(hint).dark_gray());
+        line.push_span(Span::raw(hint).fg(DIM));
     }
     frame.render_widget(line, header);
     if rows.is_empty() {
@@ -72,7 +73,7 @@ pub(crate) fn draw(
         } else {
             "No channels in this band yet: one is made where a signal is found."
         };
-        frame.render_widget(Paragraph::new(text).centered().dark_gray(), list);
+        frame.render_widget(Paragraph::new(text).centered().fg(DIM), list);
         return;
     }
     // The selection is kept in view, in the middle when it can be.
@@ -100,7 +101,7 @@ pub(crate) fn draw(
 }
 
 fn header_line(view: &ChannelsView, rows: usize, columns: usize, judged: bool) -> Line<'static> {
-    let dim = |text: String| Span::raw(text).dark_gray();
+    let dim = |text: String| Span::raw(text).fg(DIM);
     let mut spans = vec![
         Span::raw(format!(" {rows}")).bold(),
         dim(format!(" channel{}", if rows == 1 { "" } else { "s" })),
@@ -200,7 +201,7 @@ fn draw_row(
         (Some(Kind::Heard(mode)), _) => Span::raw(mode.name()).fg(BUSY),
         (Some(Kind::Data), _) => Span::raw(Kind::Data.word()),
         (None, Some(mode)) => Span::raw(format!("{}?", mode.name())),
-        (None, None) => Span::raw("?").dark_gray(),
+        (None, None) => Span::raw("?").fg(DIM),
     };
     let place = Rect {
         x: area.x + MARK + NAME,
@@ -236,8 +237,7 @@ pub(crate) fn draw_bar(frame: &mut Frame, share: f32, colour: Color, x: u16, y: 
         at.set_symbol(BARS[eighths])
             .set_style(Style::new().fg(colour));
     } else {
-        at.set_symbol("·")
-            .set_style(Style::new().fg(Color::DarkGray));
+        at.set_symbol("·").set_style(Style::new().fg(FAINT));
     }
 }
 
@@ -254,7 +254,7 @@ fn draw_axis(frame: &mut Frame, view: &ChannelsView, columns: usize, area: Rect)
         let time = std::time::Duration::from_secs(columns as u64 * scale);
         format!("−{}", format_ago(time))
     };
-    frame.render_widget(Line::from(ago(columns)).dark_gray(), strip);
-    frame.render_widget(Line::from(ago(columns / 2)).dark_gray().centered(), strip);
-    frame.render_widget(Line::from("now").dark_gray().right_aligned(), strip);
+    frame.render_widget(Line::from(ago(columns)).fg(DIM), strip);
+    frame.render_widget(Line::from(ago(columns / 2)).fg(DIM).centered(), strip);
+    frame.render_widget(Line::from("now").fg(DIM).right_aligned(), strip);
 }

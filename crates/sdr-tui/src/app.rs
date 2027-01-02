@@ -3113,7 +3113,7 @@ mod tests {
         // tune asked for, not from where the band still is.
         press(&mut app, KeyCode::Char(']'));
         assert_eq!(tunes(&app), [434.22e6, 1090e6]);
-        assert_eq!(app.done.as_deref(), Some("ADS-B at 1.090 GHz"));
+        assert_eq!(app.done.as_deref(), Some("ADS-B at 1090.000 MHz"));
         app.commands.clear();
         app.source.center_hz = 1090e6;
         press(&mut app, KeyCode::Char(']'));

@@ -14,20 +14,20 @@ use crate::decoders_ui::wrap;
 use crate::gps::GpsState;
 use crate::mesh::Link;
 use crate::spectrum_ui::LISTENED;
+use crate::style::DIM;
 
-/// The plan's minimum terminal; the uConsole gives about 160×45.
-pub const MIN_WIDTH: u16 = 80;
-pub const MIN_HEIGHT: u16 = 24;
+/// The smallest terminal: what the uConsole's opens with by default. A
+/// smaller font there gives about 160×45.
+pub const MIN_WIDTH: u16 = 79;
+pub const MIN_HEIGHT: u16 = 20;
 
 /// Keys that work on every screen.
-const KEYS: [(&str, &str); 7] = [
+const KEYS: [(&str, &str); 5] = [
     ("l", "listen: the cursor, or what is selected; or silence"),
     ("g, G", "the receiver's gain up, down"),
-    ("?", "this help"),
-    ("1–8", "switch screens"),
-    ("Tab, Shift+Tab", "next, previous screen"),
+    ("1–8, Tab", "switch screens; the next (Shift: the previous)"),
     ("Esc", "put away: the help, the cursor, the selection"),
-    ("q", "quit"),
+    ("?, q", "this help; quit"),
 ];
 
 /// The spectrum's keys but the last; the density has them too.
@@ -223,7 +223,8 @@ fn tab_bar(current: Screen) -> Line<'static> {
         let selected = screen == current;
         let base = if selected {
             Style::new()
-                .fg(Color::Black)
+                // Not the palette's black, which bold makes gray.
+                .fg(Color::Rgb(0, 0, 0))
                 .bg(Color::Cyan)
                 .add_modifier(Modifier::BOLD)
         } else {
@@ -245,8 +246,8 @@ fn no_receiver(screen: Screen) -> Paragraph<'static> {
     let text = Text::from(vec![
         Line::from(screen.question()).bold(),
         Line::default(),
-        Line::from("No receiver in this run: it was started with --mesh alone.").dark_gray(),
-        Line::from("A recording or --rtlsdr beside --mesh fills this screen.").dark_gray(),
+        Line::from("No receiver in this run: it was started with --mesh alone.").fg(DIM),
+        Line::from("A recording or --rtlsdr beside --mesh fills this screen.").fg(DIM),
     ]);
     Paragraph::new(text)
         .centered()
@@ -280,7 +281,7 @@ fn fitted(mut parts: Vec<Part>, width: usize) -> Line<'static> {
         for part in &parts {
             let between = if part.joined { " · " } else { " │ " };
             if !line.spans.is_empty() {
-                line.spans.push(Span::raw(between).dark_gray());
+                line.spans.push(Span::raw(between).fg(DIM));
             }
             line.spans.push(part.span.clone());
         }
@@ -348,12 +349,8 @@ fn status_parts(app: &App) -> Vec<Part> {
             Span::raw(format!("♪ {listened}")).fg(LISTENED),
         ));
     }
-    let rate = format_rate(f64::from(app.source.sample_rate));
-    parts.push(Part::new(1, Span::raw(rate)));
     parts.push(match &app.status.state {
-        SourceState::Running => {
-            Part::new(2, Span::raw(format!("rx {}", format_rate(app.status.rate))))
-        }
+        SourceState::Running => Part::new(2, received(app)),
         SourceState::Ended => Part::new(7, Span::raw("ended").yellow()),
         SourceState::Failed(message) => Part::new(8, Span::raw(format!("error: {message}")).red()),
         SourceState::Off => Part::new(7, Span::raw("no receiver").yellow()),
@@ -364,6 +361,18 @@ fn status_parts(app: &App) -> Vec<Part> {
     }));
     parts.extend(gps);
     parts
+}
+
+/// The rate samples come at; beside it the one they should, when that is
+/// more: samples are lost, or the machine is too slow for the source. A
+/// sweep's retunes take time of their own.
+fn received(app: &App) -> Span<'static> {
+    let (rate, full) = (app.status.rate, f64::from(app.source.sample_rate));
+    let short = rate > 0.0 && rate < full * ENOUGH_RATE && !app.panorama.sweeping();
+    match short {
+        true => Span::raw(format!("rx {} of {}", format_rate(rate), format_rate(full))).yellow(),
+        false => Span::raw(format!("rx {}", format_rate(rate))),
+    }
 }
 
 /// What went wrong, was asked or was done, until the next key: whole,
@@ -473,6 +482,9 @@ fn draw_help(frame: &mut Frame, screen: Screen, body: Rect) {
         area,
     );
 }
+
+/// Less than this share of the source's rate is told beside it.
+const ENOUGH_RATE: f64 = 0.95;
 
 /// Clipped samples from this share on are told; from `OVERLOAD` in red.
 const CLIP_WORTH_TELLING: f64 = 0.001;
@@ -590,7 +602,7 @@ mod tests {
 
     #[test]
     fn spectrum_and_waterfall_at_the_minimum_size() {
-        insta::assert_snapshot!(render(&app_with_signal(), 80, 24).backend());
+        insta::assert_snapshot!(render(&app_with_signal(), MIN_WIDTH, MIN_HEIGHT).backend());
     }
 
     #[test]
@@ -727,7 +739,7 @@ mod tests {
 
     #[test]
     fn periodicity_at_the_minimum_size() {
-        insta::assert_snapshot!(render(&app_on_the_periodicity(), 80, 24).backend());
+        insta::assert_snapshot!(render(&app_on_the_periodicity(), MIN_WIDTH, MIN_HEIGHT).backend());
     }
 
     #[test]
@@ -844,7 +856,7 @@ mod tests {
                 text.contains(&format!("┌ Keys: {} ", screen.title())),
                 "{text}"
             );
-            assert!(text.contains("│ q ") && text.contains("┘"), "{text}");
+            assert!(text.contains("│ ?, q ") && text.contains("┘"), "{text}");
             let has = |what: &str| text.contains(what);
             assert_eq!(
                 has("zoom in, out"),
@@ -944,7 +956,7 @@ mod tests {
 
     #[test]
     fn the_channel_strip_at_the_minimum_size() {
-        insta::assert_snapshot!(render(&app_on_the_channels(), 80, 24).backend());
+        insta::assert_snapshot!(render(&app_on_the_channels(), MIN_WIDTH, MIN_HEIGHT).backend());
     }
 
     #[test]
@@ -1178,7 +1190,7 @@ mod tests {
 
     #[test]
     fn density_at_the_minimum_size() {
-        insta::assert_snapshot!(render(&app_on_the_density(), 80, 24).backend());
+        insta::assert_snapshot!(render(&app_on_the_density(), MIN_WIDTH, MIN_HEIGHT).backend());
     }
 
     #[test]
@@ -1229,7 +1241,7 @@ mod tests {
         let text = render_text(&app, 80, 24);
         assert!(text.contains("half-life 30 s  ×2  paused"), "{text}");
         assert!(
-            text.contains("433.664 MHz") && text.contains("434.176 MHz"),
+            text.contains("╵433.7 ") && !text.contains("╵433.6") && !text.contains("╵434.2"),
             "{text}"
         );
         app.input = Some("433.5".into());
@@ -1295,14 +1307,14 @@ mod tests {
     }
 
     #[test]
-    fn a_zoomed_view_names_its_magnification_and_its_own_edges() {
+    fn a_zoomed_view_names_its_magnification_and_marks_its_own_band() {
         let mut app = app_with_signal();
         app.spectrum.zoom_in();
         let text = render_text(&app, 80, 24);
         assert!(text.contains("×2"), "{text}");
         // Half of 1.024 MHz around 433.92.
         assert!(
-            text.contains("433.664 MHz") && text.contains("434.176 MHz"),
+            text.contains("╵433.7 ") && !text.contains("╵433.6") && !text.contains("╵434.2"),
             "{text}"
         );
     }
@@ -1354,6 +1366,72 @@ mod tests {
     }
 
     #[test]
+    fn every_screen_is_drawn_in_the_smallest_terminal_and_none_below_it() {
+        for screen in Screen::ALL {
+            let mut app = app_with_signal();
+            app.screen = screen;
+            app.input = (screen == Screen::Spectrum).then(|| "433.9".into());
+            let text = render_text(&app, MIN_WIDTH, MIN_HEIGHT);
+            assert!(text.starts_with("1 Spectrum"), "{text}");
+            assert!(text.contains("8 Decoders"), "{text}");
+            for (width, height) in [(MIN_WIDTH - 1, MIN_HEIGHT), (MIN_WIDTH, MIN_HEIGHT - 1)] {
+                let text = render_text(&app, width, height);
+                assert!(text.contains("needs at least 79×20"), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_open_screens_tab_is_black_on_its_colour_in_any_palette() {
+        let terminal = render(&app(), 80, 24);
+        let cell = &terminal.backend().buffer()[(2, 0)];
+        assert_eq!((cell.fg, cell.bg), (Color::Rgb(0, 0, 0), Color::Cyan));
+    }
+
+    #[test]
+    fn a_rate_short_of_the_source_s_is_told_beside_it() {
+        let mut app = app();
+        app.status.rate = 1_920_000.0;
+        let text = render_text(&app, 80, 24);
+        assert!(text.contains("rx 1.920 MS/s of 2.400 MS/s"), "{text}");
+        // A sweep's retunes take time in which nothing comes.
+        app.on_sweep(Some((430e6, 440e6)));
+        assert!(!render_text(&app, 80, 24).contains(" of 2.400"));
+        // Before the first samples there is nothing to be short of.
+        app.on_sweep(None);
+        app.status.rate = 0.0;
+        assert!(!render_text(&app, 80, 24).contains(" of 2.400"));
+    }
+
+    #[test]
+    fn a_device_s_words_cut_short_end_in_dots_and_an_aircraft_has_room_for_all() {
+        use crate::decoders::tests::{message, view};
+        use sdr_decode::bridge::DecoderUpdate;
+        let mut app = app();
+        app.screen = Screen::Decoders;
+        app.decoders = view(200);
+        let fields = [
+            ("flight", "CRUISE2"),
+            ("altitude_ft", "36089"),
+            ("speed_kt", "480"),
+            ("track_deg", "65"),
+            ("vertical_rate_fpm", "-1200"),
+        ];
+        let plane = message("ADS-B", "a00002", 150.0, &fields);
+        app.decoders.on_update(DecoderUpdate::Message(plane));
+        app.decoders.set_decoder(sdr_decode::bridge::Decoder::Adsb);
+        let row = |width| {
+            let text = render_text(&app, width, 24);
+            let row = text.lines().find(|line| line.starts_with("a00002 "));
+            row.unwrap().to_string()
+        };
+        assert!(row(160).ends_with("65°  -1200 ft/min"), "{}", row(160));
+        let narrow = row(79);
+        assert!(narrow.ends_with('…'), "{narrow}");
+        assert!(narrow.contains("CRUISE2  36089 ft  480 kt"), "{narrow}");
+    }
+
+    #[test]
     fn a_narrow_status_line_lets_go_of_the_rate_before_what_matters() {
         use ratatui::crossterm::event::{KeyCode, KeyEvent};
         let mut app = app_with_signal();
@@ -1365,7 +1443,7 @@ mod tests {
             text.lines().last().unwrap().to_string()
         };
         let wide = status(&app, 160);
-        assert!(wide.contains("MS/s │ rx 2.398 MS/s · clip 13%"), "{wide}");
+        assert!(wide.contains("│ rx 2.398 MS/s · clip 13%"), "{wide}");
         let narrow = status(&app, 80);
         assert!(narrow.contains("♪ auto NFM 433.92000 MHz"), "{narrow}");
         assert!(narrow.contains("clip 13%"), "{narrow}");
@@ -1427,10 +1505,7 @@ mod tests {
         assert!(app.on_alerts(&[alert(1.0), alert(2.0)]));
         let text = render_text(&app, 80, 24);
         let status = text.lines().last().unwrap();
-        assert!(
-            status.ends_with("rx 2.398 MS/s   ! gate ×2  ? help  q quit"),
-            "{status}"
-        );
+        assert!(status.ends_with(" ! gate ×2  ? help  q quit"), "{status}");
         let colours = |app: &App| {
             let terminal = render(app, 80, 24);
             let buffer = terminal.backend().buffer();
@@ -1534,7 +1609,7 @@ mod tests {
             noon() - Duration::from_secs(86_400),
             event(2_040, 307, 1_200.0, 46.2),
         )]);
-        insta::assert_snapshot!(render(&app, 80, 24).backend());
+        insta::assert_snapshot!(render(&app, MIN_WIDTH, MIN_HEIGHT).backend());
     }
 
     #[test]
@@ -1779,7 +1854,7 @@ mod tests {
         let mut app = decoders_app();
         app.decoders.move_selection(1);
         app.decoders.move_selection(1);
-        insta::assert_snapshot!(render(&app, 80, 24).backend());
+        insta::assert_snapshot!(render(&app, MIN_WIDTH, MIN_HEIGHT).backend());
     }
 
     #[test]
@@ -1825,7 +1900,10 @@ mod tests {
         app.decoders.set_decoder(sdr_decode::bridge::Decoder::Ais);
         let row = |app: &App| {
             let text = render_text(app, 160, 24);
-            let row = text.lines().find(|line| line.starts_with("AIS ")).unwrap();
+            let row = text
+                .lines()
+                .find(|line| line.starts_with("636021575 "))
+                .unwrap();
             row.to_string()
         };
         assert!(
@@ -1833,14 +1911,16 @@ mod tests {
             "{}",
             row(&app)
         );
-        // The place is the first to be cut short, not the distance.
         app.set_wall_clock(NOON + 200);
         app.on_gps(fix(Mode::ThreeD), GPS_MS);
         assert!(
-            row(&app).ends_with("ILAN I  1.1 km away  12.5 kt  32."),
+            row(&app).ends_with("ILAN I  1.1 km away  12.5 kt  32.82°  34.99°"),
             "{}",
             row(&app)
         );
+        // The place is the first to be cut short, not the distance.
+        let text = render_text(&app, MIN_WIDTH, MIN_HEIGHT);
+        assert!(text.contains("ILAN I  1.1 km away  12.5 kt"), "{text}");
         // A fix gone stale measures nothing.
         app.set_wall_clock(NOON + 206);
         assert!(
@@ -1897,10 +1977,7 @@ mod tests {
             rate: 24e3,
         });
         let text = render_text(&app, 100, 24);
-        assert!(
-            text.contains(" APRS · 144.800 MHz · 24.000 kS/s · 0 devices"),
-            "{text}"
-        );
+        assert!(text.contains(" APRS · 144.800 MHz · 0 devices"), "{text}");
         assert!(
             text.contains("No station heard yet. direwolf hears 144.800 MHz"),
             "{text}"
@@ -1918,10 +1995,7 @@ mod tests {
             rate: 96e3,
         });
         let text = render_text(&app, 100, 24);
-        assert!(
-            text.contains(" AIS · 162.000 MHz · 96.000 kS/s · 0 devices"),
-            "{text}"
-        );
+        assert!(text.contains(" AIS · 162.000 MHz · 0 devices"), "{text}");
         assert!(
             text.contains("No ship heard yet. AIS-catcher hears 161.975 and 162.025 MHz"),
             "{text}"
@@ -1939,9 +2013,12 @@ mod tests {
             rate: 300e3,
         });
         let text = render_text(&app, 100, 24);
-        assert!(text.contains(" rtl_433 · 433.920 MHz ± 125.000 kHz · 300.000 kS/s · 0 devices, 0 messages in 24 h"), "{text}");
         assert!(
-            text.contains("Nothing decoded yet. rtl_433 hears 433.920 MHz ± 125.000 kHz"),
+            text.contains(" rtl_433 · 433.920 MHz ± 125 kHz · 0 devices, 0 messages in 24 h"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Nothing decoded yet. rtl_433 hears 433.920 MHz ± 125 kHz"),
             "{text}"
         );
         let why = "rtl_433 is not installed: sudo apt install rtl-433";

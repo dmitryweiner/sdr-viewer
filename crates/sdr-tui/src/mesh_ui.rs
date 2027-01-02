@@ -25,6 +25,7 @@ use crate::gps::format_metres;
 use crate::map_ui;
 use crate::mesh::{ACTIVE_S, Link, MeshView, NodeRow, Order};
 use crate::spectrum::BARS;
+use crate::style::{DIM, FAINT};
 
 /// Columns for the names: "HG1  Haifa Gate" and a space.
 const LABEL: u16 = 22;
@@ -58,7 +59,7 @@ pub(crate) fn draw(frame: &mut Frame, view: &MeshView, area: Rect) {
             let texts = view.texts_from(row.num, lines);
             let none = (texts.is_empty() && lines > 0 && !view.texts(1).is_empty()).then(|| {
                 let name = node_name(view, row.num);
-                Line::from(format!(" No text heard from {name}.")).dark_gray()
+                Line::from(format!(" No text heard from {name}.")).fg(DIM)
             });
             let texts = texts.into_iter().map(|text| feed_line(view, text));
             texts.chain(none).collect()
@@ -100,7 +101,7 @@ pub(crate) fn draw(frame: &mut Frame, view: &MeshView, area: Rect) {
         let text = Paragraph::new(empty_text(&view.link))
             .centered()
             .wrap(Wrap { trim: true })
-            .dark_gray();
+            .fg(DIM);
         frame.render_widget(text, list);
         return;
     }
@@ -135,14 +136,14 @@ fn feed_line(view: &MeshView, text: &Packet) -> Line<'static> {
         _ => String::new(),
     };
     Line::from(vec![
-        Span::raw(format!(" {}  ", view.time_of_day(text.received))).dark_gray(),
+        Span::raw(format!(" {}  ", view.time_of_day(text.received))).fg(DIM),
         Span::raw(node_name(view, text.from)).bold(),
         Span::raw(format!(
             " → {} · {}  ",
             to_name(view, text.to),
             view.channel_name(text)
         ))
-        .dark_gray(),
+        .fg(DIM),
         Span::raw(said),
     ])
 }
@@ -230,13 +231,13 @@ fn shown_line(view: &MeshView, shown: usize) -> Option<Line<'static>> {
     if view.order() == Order::Hops {
         parts.push("the fewest hops first (s)".to_string());
     }
-    (!parts.is_empty()).then(|| Line::from(format!(" {}", parts.join(" · "))).dark_gray())
+    (!parts.is_empty()).then(|| Line::from(format!(" {}", parts.join(" · "))).fg(DIM))
 }
 
 /// The node itself and its radio, or what is wrong with the connection,
 /// and how many nodes there are.
 fn header_line(view: &MeshView) -> Line<'static> {
-    let dim = |text: String| Span::raw(text).dark_gray();
+    let dim = |text: String| Span::raw(text).fg(DIM);
     let mut spans = vec![Span::raw(" ")];
     match &view.link {
         Link::Connected => {}
@@ -285,7 +286,7 @@ fn draw_row(
 ) {
     let mut style = match (is_own(view, row), view.packets(row)) {
         (true, _) => Style::new().fg(OWN).add_modifier(Modifier::BOLD),
-        (false, 0) => Style::new().fg(Color::DarkGray),
+        (false, 0) => Style::new().fg(DIM),
         (false, _) => Style::new(),
     };
     if selected {
@@ -329,8 +330,7 @@ fn draw_row(
         } else if app_only > 0 {
             at.set_symbol("•").set_style(Style::new().fg(APP_ONLY));
         } else if listened {
-            at.set_symbol("·")
-                .set_style(Style::new().fg(Color::DarkGray));
+            at.set_symbol("·").set_style(Style::new().fg(FAINT));
         }
     }
 }
@@ -354,7 +354,7 @@ fn draw_axis(frame: &mut Frame, view: &MeshView, columns: usize, area: Rect) {
         if name == sorted {
             Span::raw(text).bold()
         } else {
-            Span::raw(text).dark_gray()
+            Span::raw(text).fg(DIM)
         }
     };
     let names = Line::from(vec![
@@ -369,7 +369,7 @@ fn draw_axis(frame: &mut Frame, view: &MeshView, columns: usize, area: Rect) {
 /// Who the selected node is, its battery and airtime, where it is and what
 /// its last packet was.
 fn card_lines(view: &MeshView, row: &NodeRow) -> Vec<Line<'static>> {
-    let dim = |text: String| Span::raw(text).dark_gray();
+    let dim = |text: String| Span::raw(text).fg(DIM);
     let mut who = vec![Span::raw(" ")];
     if let Some(user) = &row.user {
         who.push(Span::raw(format!("{} {}", user.short_name, user.long_name)).bold());
@@ -426,13 +426,13 @@ fn card_lines(view: &MeshView, row: &NodeRow) -> Vec<Line<'static>> {
 /// " · 2 m ago", when it is known when.
 fn told_ago(view: &MeshView, at: Option<u64>) -> Option<Span<'static>> {
     let ago = Duration::from_secs(view.now().saturating_sub(at?));
-    Some(Span::raw(format!(" · {} ago", format_ago(ago))).dark_gray())
+    Some(Span::raw(format!(" · {} ago", format_ago(ago))).fg(DIM))
 }
 
 /// " battery 80% 3.95 V · channel 12.5% · air 1.5% · 2 m ago".
 fn device_line(view: &MeshView, row: &NodeRow) -> Option<Line<'static>> {
     let (device, at): &(DeviceMetrics, Option<u64>) = row.device.as_ref()?;
-    let dim = |text: String| Span::raw(text).dark_gray();
+    let dim = |text: String| Span::raw(text).fg(DIM);
     let mut spans = vec![Span::raw(" ")];
     let mut part = |label: &str, value: String| {
         if spans.len() > 1 {
@@ -466,7 +466,7 @@ fn device_line(view: &MeshView, row: &NodeRow) -> Option<Line<'static>> {
 /// " at 32.82000, 34.99000 ±365 m · 1.1 km away · 10 m ago".
 fn position_line(view: &MeshView, row: &NodeRow) -> Option<Line<'static>> {
     let (position, at): &(Position, Option<u64>) = row.position.as_ref()?;
-    let dim = |text: String| Span::raw(text).dark_gray();
+    let dim = |text: String| Span::raw(text).fg(DIM);
     let mut spans = vec![
         dim(" at ".into()),
         Span::raw(format!(
@@ -489,7 +489,7 @@ fn position_line(view: &MeshView, row: &NodeRow) -> Option<Line<'static>> {
 
 /// The node's own count of what it sent on the air, acknowledgements too.
 fn count_line(view: &MeshView, row: &NodeRow) -> Line<'static> {
-    let dim = |text: String| Span::raw(text).dark_gray();
+    let dim = |text: String| Span::raw(text).fg(DIM);
     let Some(count) = row.tx_count else {
         return Line::from(dim(
             " Its own count of what it sends comes every 15 minutes.".into(),
@@ -518,7 +518,7 @@ fn is_own(view: &MeshView, row: &NodeRow) -> bool {
 }
 
 fn packet_line(view: &MeshView, packet: &Packet) -> Line<'static> {
-    let dim = |text: String| Span::raw(text).dark_gray();
+    let dim = |text: String| Span::raw(text).fg(DIM);
     let kind = match &packet.content {
         Content::Encrypted => "encrypted".to_string(),
         Content::User(_) => "node info".to_string(),

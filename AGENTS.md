@@ -56,8 +56,9 @@ same day at the user's word, with both `.deb`s and no archive for a Mac:
 GitHub gave no machine, and the user said not to wait.
 
 Next: the interface, in seven steps as the user decided (2027-01-02;
-[plans/2027-01-02-ui-ux.md](plans/2027-01-02-ui-ux.md)): step 1, the traps,
-is built, not tried by the user yet. After them the user picks from
+[plans/2027-01-02-ui-ux.md](plans/2027-01-02-ui-ux.md)): step 1, the traps
+(PR #92), and step 2, reading and 79×20, are built, not tried by the user
+yet; next step 3, the keys, its table agreed. After them the user picks from
 [plans/BACKLOG.md](plans/BACKLOG.md): every phase of the plan is done. On the uConsole a release's package is not
 installed yet;
 installing one on the device changes the system there
@@ -122,7 +123,7 @@ Open questions are in the plan's section 13. SDR and LoRa stay apart
   — no terminal: analyses the start of the stream (unpaced for files and
   the generator), prints the spectrum screen as text, the max-hold
   peaks and the detector's events. The way to look at a recording, at the air, or at the picture from
-  a script. Below 80x24 it prints only "too small". `--screen 2` prints the channel strip, `--screen 3` the
+  a script. Below 79x20 it prints only "too small". `--screen 2` prints the channel strip, `--screen 3` the
   periodicity of the channel that repeats most surely (or of the first
   row), `--screen 4` the density screen instead. `--alerts FILE` lists
   the alerts of its rules after the events, and the strip marks the
@@ -877,7 +878,9 @@ a crate is added in the phase that needs it):
   source; no drawing), `ui` (frame of the interface, `render_text`),
   `axis` (`TimeAxis`: the wall clock's columns on round times, their
   counts, the clock's marks, the scale — the pulse's and the decoders'),
-  `axis_ui`, `decoders` (`DecodersView`: the devices — a car's tyres'
+  `axis_ui`, `ticks` (round frequencies under a spectrum, ages beside the
+  waterfall), `style`, `layout` (another keyboard layout's letters as keys),
+  `decoders` (`DecodersView`: the devices — a car's tyres'
   sensors one row (`CAR_WITHIN_S`, `DeviceRow::sensors`, `name` — a
   broadcast station's its frequency) — each one's ticks
   of the last day and last message, the feed in time order, the link,
@@ -1198,7 +1201,13 @@ a crate is added in the phase that needs it):
   band beside it otherwise. Only the spectrum's `Enter`, `f`, `[` `]` tune
   to a frequency exactly.
 - The help shows the open screen's keys and the global ones: all keys at
-  once do not fit 80×24 (a test renders every screen's help there).
+  once do not fit 79×20, the smallest terminal, the uConsole's default (a
+  test renders every screen and its help there: 11 keys of a screen's own
+  are the most).
+- Words beside what they explain are `style::DIM`, what is to be looked
+  through (dots, the cursor's line) `style::FAINT`; never the terminal's own
+  dark gray, 2 : 1 on its background. A frequency is told in megahertz,
+  never gigahertz (`units::format_hz`).
 - `unsafe_code = "forbid"` across the workspace.
 - On Linux only `dvb_usb_rtl28xxu` is ever detached from the receiver:
   a program that receives holds it as `usbfs`, and the same request

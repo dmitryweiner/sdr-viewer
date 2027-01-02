@@ -24,8 +24,12 @@ pub fn parse_mhz(text: &str) -> Option<f64> {
     }
 }
 
-/// "433.920 MHz", "100.000 kHz", "950 Hz" — three decimals above hertz.
+/// "433.920 MHz", "1090.000 MHz", "100.000 kHz", "950 Hz" — three decimals
+/// above hertz. Never gigahertz: a kilohertz is what tells signals apart.
 pub fn format_hz(hz: f64) -> String {
+    if hz.abs() >= 1e9 {
+        return format!("{:.3} MHz", hz / 1e6);
+    }
     with_unit(hz, ["Hz", "kHz", "MHz", "GHz"])
 }
 
@@ -94,9 +98,9 @@ mod tests {
     }
 
     #[test]
-    fn formats_with_the_largest_fitting_unit() {
+    fn formats_with_the_largest_fitting_unit_up_to_megahertz() {
         assert_eq!(format_hz(433_920_000.0), "433.920 MHz");
-        assert_eq!(format_hz(1_090_000_000.0), "1.090 GHz");
+        assert_eq!(format_hz(1_090_000_000.0), "1090.000 MHz");
         assert_eq!(format_hz(100_000.0), "100.000 kHz");
         assert_eq!(format_hz(950.0), "950 Hz");
         assert_eq!(format_hz(0.0), "0 Hz");

@@ -123,7 +123,7 @@ The app itself needs nothing more. What it runs when it is there:
 | aircraft (ADS-B) | — | the app's own |
 | distances, with a USB GPS | gpsd | `brew install gpsd`; without a GPS no distances are told |
 
-Use a terminal with 24-bit colour: iTerm2, WezTerm, Ghostty and kitty
+Use a terminal with 24-bit colour, 79 columns by 20 rows or more: iTerm2, WezTerm, Ghostty and kitty
 have it, Apple's Terminal only since macOS 26. `scripts/term-check.sh`
 shows what yours draws. For a long watch keep the Mac awake: `caffeinate
 -i sdr-viewer …`.
@@ -305,8 +305,9 @@ next key.
 
 ### The status line
 
-The status line at the bottom names the source and the rate samples
-arrive at. Beside it, only when there is something to tell: `clip 2.4%` —
+The status line at the bottom names the source, its frequency and the rate
+samples arrive at — yellow, with the rate they should, when that is over 5%
+less: samples are lost, or the machine is too slow. Beside it, only when there is something to tell: `clip 2.4%` —
 the share of samples at full scale, the receiver is overloaded (yellow
 from 0.1%, red from 1%: lower the gain with `G`); `lost 0.05 s` — samples
 the receiver delivered and the app did not take in time, since the start.
@@ -317,6 +318,8 @@ In a narrow terminal the rate goes first; an error, `clip` and `lost` stay.
 ### 1 Spectrum
 
 The spectrum of the band received, with its max hold, over the waterfall.
+Under the spectrum are the round frequencies, each right of its tick; left
+of the waterfall, how long ago its rows were.
 
 | Key | What |
 |---|---|
@@ -619,7 +622,7 @@ runs whenever the app receives, unless `--no-rtl433`, and needs
 `rtl_433` installed (see [Install](#install); the screen says how when it is
 missing). While the panorama sweeps it hears nothing, like the detector.
 
-One row a device, its model and id: a tick for each message on the wall
+One row a device, by its id — for what `rtl_433` reads, its model too: a tick for each message on the wall
 clock's axis, now at the right, how long ago it was last heard, how many
 messages in the last day and what its last one said, short (`23.4°C
 61% batt ok`). A transmitter's copies of one transmission — a remote

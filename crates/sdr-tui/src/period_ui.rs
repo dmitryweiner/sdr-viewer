@@ -13,6 +13,7 @@ use crate::channels::{ChannelsView, format_ago};
 use crate::channels_ui::{BUSY, draw_bar};
 use crate::lines::{dot, symbol};
 use crate::period::{Analysis, ENOUGH, Period, TURNS, format_period};
+use crate::style::DIM;
 
 /// The plot's top is all of the signal coming again; under nothing there
 /// is room for a quarter as much the other way.
@@ -29,7 +30,7 @@ pub(crate) fn draw(frame: &mut Frame, view: &ChannelsView, scale: usize, area: R
         } else {
             "Select a channel: ↑ ↓, here or on the channel strip."
         };
-        frame.render_widget(Paragraph::new(text).centered().dark_gray(), area);
+        frame.render_widget(Paragraph::new(text).centered().fg(DIM), area);
         return;
     };
     let [header, found, envelope, envelope_axis, plot, plot_axis] = Layout::vertical([
@@ -43,7 +44,7 @@ pub(crate) fn draw(frame: &mut Frame, view: &ChannelsView, scale: usize, area: R
     .areas(area);
     let analysis = view.analysis(index, scale);
     let delays = analysis.delays();
-    let dim = |text: String| Span::raw(text).dark_gray();
+    let dim = |text: String| Span::raw(text).fg(DIM);
     let longest = std::time::Duration::from_secs(delays.longest_s);
 
     let mut title = vec![Span::raw(" ")];
@@ -88,7 +89,7 @@ pub(crate) fn draw(frame: &mut Frame, view: &ChannelsView, scale: usize, area: R
 
 /// What was found: the main period, then the others.
 fn found_line(analysis: &Analysis) -> Line<'static> {
-    let dim = |text: String| Span::raw(text).dark_gray();
+    let dim = |text: String| Span::raw(text).fg(DIM);
     let longest = format_ago(std::time::Duration::from_secs(analysis.delays().longest_s));
     let known = analysis.envelope.len();
     if known < ENOUGH {
@@ -122,9 +123,9 @@ fn found_line(analysis: &Analysis) -> Line<'static> {
 
 /// A line of dim words: at the left end, in the middle, at the right end.
 fn draw_ends(frame: &mut Frame, left: &str, middle: &str, right: &str, area: Rect) {
-    frame.render_widget(Line::from(middle.to_string()).dark_gray().centered(), area);
-    frame.render_widget(Line::from(left.to_string()).dark_gray(), area);
-    let right = Line::from(right.to_string()).dark_gray().right_aligned();
+    frame.render_widget(Line::from(middle.to_string()).fg(DIM).centered(), area);
+    frame.render_widget(Line::from(left.to_string()).fg(DIM), area);
+    let right = Line::from(right.to_string()).fg(DIM).right_aligned();
     frame.render_widget(right, area);
 }
 

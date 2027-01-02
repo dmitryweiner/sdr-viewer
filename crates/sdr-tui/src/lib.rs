@@ -28,6 +28,8 @@ mod period_ui;
 pub mod spectrum;
 mod spectrum_ui;
 pub mod stops;
+mod style;
+mod ticks;
 pub mod trail;
 pub mod ui;
 
